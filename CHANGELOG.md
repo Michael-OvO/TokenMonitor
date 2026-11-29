@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## v0.22.0 — 没有实时读数时估算 Claude 限额，弹窗内一键登录
+
+### 新增
+- **估算的 Claude 限额**：只在 Claude 桌面应用中使用 Claude Code（其登录只存在于应用进程的环境变量中），或命令行 Claude Code 已退出登录时，此前 Claude 限额条只显示错误与「xx 分钟后重试」。现在每个限额按其上一次真实读数加上此后的花费估算，花费按 TokenMonitor 为每个模型学到的预算折算；5 小时窗口在重置后的第一次请求所在的整点重新开始，每周窗口按整周顺延。估算的限额条显示为 `~27%`，上方提示「Estimated: …」，且不会记录为读数。每个限额最近学到的预算保存在 `claude-estimate-budgets.json`，读数中断时沿用；没有学到预算的限额不显示，不做猜测（`plan_budget::estimate_claude`）
+- **弹窗内登录 Claude Code**：命令行 Claude Code 退出登录时，错误改为「Claude Code is signed out」，弹窗提供 **Sign in** 按钮，运行 Claude Code 自己的 `claude auth login`（在浏览器中登录）。未安装命令行版本时使用 Claude 桌面应用自带的 Claude Code（取最新版本，桌面应用更新后重新查找）
+- 登录完成后直接通过用量 API 取第一次读数（一次往返，失败时再用 CLI），保存后才返回，弹窗只读取缓存：登录后的等待从约 4.5 秒降到约 0.3 秒
+
+### 修复
+- 服务器冷却期间，若弹窗显示的窗口都已重置或为估算值，弹窗仍会读取后端缓存，不再停留在旧读数上（冷却仍只限制后端自己的 API 请求）
+
 ## v0.21.0 — Gemini CLI 与 Antigravity、更快的启动与弹窗
 
 ### 新增
