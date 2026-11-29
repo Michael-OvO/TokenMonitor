@@ -11,14 +11,17 @@
 use crate::models::{ProviderRateLimits, RateLimitWindow};
 use chrono::{DateTime, Datelike, Local, TimeZone};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::OnceLock;
+use std::sync::Mutex;
 use tokio::process::Command as TokioCommand;
 use tokio::time::timeout;
 
 use super::{claude::claude_window_label, RateLimitFetchError};
 
-static CACHED_CLAUDE_CLI_PATH: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+/// The resolved CLI, looked up again once it no longer exists (the desktop
+/// app replaces its bundled copy on update).
+static CACHED_CLAUDE_CLI_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 const CLAUDE_CLI_PATH_ENV: &str = "CLAUDE_CLI_PATH";
 const CLAUDE_USAGE_TIMEOUT_SECONDS: u64 = 30;
@@ -105,9 +108,15 @@ fn common_claude_cli_paths() -> Vec<PathBuf> {
 }
 
 pub(crate) fn resolve_claude_cli_path() -> Result<PathBuf, String> {
-    CACHED_CLAUDE_CLI_PATH
-        .get_or_init(resolve_claude_cli_path_uncached)
-        .clone()
+    let mut cached = CACHED_CLAUDE_CLI_PATH
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(path) = cached.as_ref().filter(|p| p.is_file()) {
+        return Ok(path.clone());
+    }
+    let path = resolve_claude_cli_path_uncached()?;
+    *cached = Some(path.clone());
+    Ok(path)
 }
 
 fn resolve_claude_cli_path_uncached() -> Result<PathBuf, String> {
@@ -124,7 +133,134 @@ fn resolve_claude_cli_path_uncached() -> Result<PathBuf, String> {
     common_claude_cli_paths()
         .into_iter()
         .find(|candidate| candidate.is_file())
+        .or_else(|| crate::paths::claude_desktop_cli_root().and_then(|r| desktop_bundled_cli(&r)))
         .ok_or_else(|| "Claude CLI was not found on this system".to_string())
+}
+
+/// Whether the resolved CLI is the desktop app's bundled copy.
+pub(crate) fn cli_is_desktop_bundled(path: &std::path::Path) -> bool {
+    crate::paths::claude_desktop_cli_root().is_some_and(|root| path.starts_with(root))
+}
+
+/// The newest Claude Code the desktop app bundles under `root`
+/// (`<version>/<build>/…/claude`).
+fn desktop_bundled_cli(root: &std::path::Path) -> Option<PathBuf> {
+    let mut versions: Vec<(Vec<u64>, PathBuf)> = std::fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let parts: Option<Vec<u64>> = name.split('.').map(|p| p.parse().ok()).collect();
+            Some((parts?, entry.path()))
+        })
+        .collect();
+    versions.sort_by(|a, b| b.0.cmp(&a.0));
+    versions.into_iter().find_map(|(_, dir)| {
+        std::fs::read_dir(dir).ok()?.flatten().find_map(|build| {
+            let build = build.path();
+            [
+                build
+                    .join("claude.app")
+                    .join("Contents")
+                    .join("MacOS")
+                    .join("claude"),
+                build.join("claude.exe"),
+                build.join("claude"),
+            ]
+            .into_iter()
+            .find(|candidate| candidate.is_file())
+        })
+    })
+}
+
+const AUTH_STATUS_TIMEOUT_SECONDS: u64 = 15;
+/// Long enough to sign in in the browser, short enough that an abandoned
+/// sign-in does not hold the button forever.
+const AUTH_LOGIN_TIMEOUT_SECONDS: u64 = 600;
+static SIGN_IN_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// A Claude Code child: no stdin, killed with its future, run from home (so
+/// any transcript lands in the same project directory however TokenMonitor
+/// was started), and windowless on Windows.
+fn claude_command(cli: &PathBuf) -> TokioCommand {
+    let mut command = TokioCommand::new(cli);
+    command.kill_on_drop(true);
+    command.stdin(std::process::Stdio::null());
+    if let Some(home) = dirs::home_dir() {
+        command.current_dir(home);
+    }
+    #[cfg(target_os = "windows")]
+    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    command
+}
+
+/// `loggedIn` from `claude auth status --json`.
+fn parse_auth_status(stdout: &str) -> Option<bool> {
+    let value: serde_json::Value = serde_json::from_str(stdout.trim()).ok()?;
+    value.get("loggedIn")?.as_bool()
+}
+
+/// Whether Claude Code's own sign-in (the CLI's, not the desktop app's) is
+/// in place; `None` when that cannot be told (no CLI, or an older CLI
+/// without `auth status`).
+pub(crate) async fn claude_code_signed_in() -> Option<bool> {
+    let cli = resolve_claude_cli_path().ok()?;
+    let mut command = claude_command(&cli);
+    command.args(["auth", "status", "--json"]);
+    command.stdout(std::process::Stdio::piped());
+    command.stderr(std::process::Stdio::null());
+    let output = timeout(
+        std::time::Duration::from_secs(AUTH_STATUS_TIMEOUT_SECONDS),
+        command.output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    parse_auth_status(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// Run Claude Code's own sign-in (`claude auth login`), which opens the
+/// browser and stores the CLI's credentials where Claude Code keeps them. One
+/// at a time; returns once it ends.
+pub(crate) async fn sign_in_claude_code() -> Result<(), String> {
+    if SIGN_IN_RUNNING.swap(true, Ordering::SeqCst) {
+        return Err("A sign-in is already open in your browser".to_string());
+    }
+    struct Release;
+    impl Drop for Release {
+        fn drop(&mut self) {
+            SIGN_IN_RUNNING.store(false, Ordering::SeqCst);
+        }
+    }
+    let _release = Release;
+    let cli = resolve_claude_cli_path()?;
+    let mut command = claude_command(&cli);
+    command.args(["auth", "login"]);
+    command.stdout(std::process::Stdio::piped());
+    command.stderr(std::process::Stdio::piped());
+    let output = timeout(
+        std::time::Duration::from_secs(AUTH_LOGIN_TIMEOUT_SECONDS),
+        command.output(),
+    )
+    .await
+    .map_err(|_| "Sign-in timed out".to_string())?
+    .map_err(|e| format!("Failed to run Claude Code: {e}"))?;
+    // A clean exit is a completed sign-in; only a failed one is worth a
+    // second process to tell an abandoned sign-in from an odd exit code.
+    if output.status.success() || claude_code_signed_in().await == Some(true) {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let detail = stderr
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("");
+    Err(if detail.is_empty() {
+        "Sign-in did not complete".to_string()
+    } else {
+        format!("Sign-in did not complete: {}", detail.trim())
+    })
 }
 
 // ── Output parsing ──
@@ -300,24 +436,13 @@ async fn run_usage_command(
     cli: &PathBuf,
     form: ProbeForm,
 ) -> Result<(Vec<RateLimitWindow>, bool), RateLimitFetchError> {
-    let mut command = TokioCommand::new(cli);
-    command.kill_on_drop(true);
+    let mut command = claude_command(cli);
     command.arg("-p").arg("/usage").args(form.args());
-    command.stdin(std::process::Stdio::null());
     command.stdout(std::process::Stdio::piped());
     // Captured, not discarded: a bad session id or a logged-out CLI only
     // explains itself on stderr, and swallowing it turns every failure into
     // an indistinguishable "no recognizable rows".
     command.stderr(std::process::Stdio::piped());
-
-    // Run from home so the probe's transcript always lands in the same
-    // project directory regardless of where TokenMonitor was started.
-    if let Some(home) = dirs::home_dir() {
-        command.current_dir(home);
-    }
-
-    #[cfg(target_os = "windows")]
-    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
 
     let output = timeout(
         std::time::Duration::from_secs(CLAUDE_USAGE_TIMEOUT_SECONDS),
@@ -580,6 +705,28 @@ Last 24h · 827 requests · 8 sessions
                 window.window_id
             );
         }
+    }
+
+    #[test]
+    fn reads_logged_in_from_auth_status() {
+        assert_eq!(
+            parse_auth_status(r#"{"loggedIn": false, "authMethod": "none"}"#),
+            Some(false)
+        );
+        assert_eq!(parse_auth_status("{\"loggedIn\":true}\n"), Some(true));
+        assert_eq!(parse_auth_status("Not a JSON line"), None);
+    }
+
+    #[test]
+    fn picks_the_newest_bundled_cli() {
+        let root = tempfile::tempdir().unwrap();
+        for version in ["2.1.9", "2.1.10", "notes"] {
+            let bin = root.path().join(version).join("abc123");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("claude"), b"").unwrap();
+        }
+        let got = desktop_bundled_cli(root.path()).unwrap();
+        assert!(got.starts_with(root.path().join("2.1.10")), "{got:?}");
     }
 
     #[test]

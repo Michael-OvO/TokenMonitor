@@ -166,6 +166,10 @@ pub struct RateLimitWindow {
     /// Dollar size of the pool when the vendor states it (Cursor API pool).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub budget_usd: Option<f64>,
+    /// Worked out from tracked spend and the learned plan budget
+    /// (`plan_budget::estimate_claude`), not read from the vendor.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub estimated: bool,
 }
 
 impl RateLimitWindow {
@@ -183,6 +187,7 @@ impl RateLimitWindow {
             resets_at,
             window_minutes: None,
             budget_usd: None,
+            estimated: false,
         }
     }
 

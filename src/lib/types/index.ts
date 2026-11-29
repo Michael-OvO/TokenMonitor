@@ -206,6 +206,18 @@ export interface RateLimitWindow {
   windowMinutes?: number;
   /** Dollar size of the pool when the vendor states it (Cursor API pool). */
   budgetUsd?: number;
+  /** Worked out from tracked spend and the learned plan budget, not read
+   * from the vendor (`plan_budget::estimate_claude`). */
+  estimated?: boolean;
+}
+
+/** Mirrors `rate_limits::ClaudeSignIn`. */
+export interface ClaudeSignIn {
+  cliFound: boolean;
+  /** The CLI found is the copy bundled with the Claude desktop app. */
+  desktopBundled: boolean;
+  /** null when that cannot be told (no CLI, or one without `auth status`). */
+  signedIn: boolean | null;
 }
 
 /** Mirrors `plan_budget::PlanBudget`. */

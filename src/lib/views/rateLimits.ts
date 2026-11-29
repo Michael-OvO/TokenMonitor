@@ -319,3 +319,19 @@ export function rateLimitWindowResetLabel(
 
   return formatResetsIn(resetsAt);
 }
+
+/** The error a Claude payload carries when Claude Code itself is signed out
+ * (`CLAUDE_SIGNED_OUT` in `src-tauri/src/rate_limits/mod.rs`). */
+export const CLAUDE_SIGNED_OUT = "Claude Code is signed out";
+
+export function isClaudeSignedOut(rateLimits: ProviderRateLimits | null | undefined): boolean {
+  return rateLimits?.provider === "claude" && rateLimits.error === CLAUDE_SIGNED_OUT;
+}
+
+/** What a Claude payload with estimated bars says about where they come from. */
+export function estimateNotice(rateLimits: ProviderRateLimits | null | undefined): string | null {
+  if (!rateLimits?.windows.some((w) => w.estimated)) return null;
+  return isClaudeSignedOut(rateLimits)
+    ? "Estimated: Claude Code is signed out"
+    : "Estimated: no live reading";
+}

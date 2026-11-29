@@ -128,7 +128,9 @@ pub fn record(payload: &RateLimitsPayload) {
             continue;
         }
         let t = reading_time(&limits.fetched_at, now);
-        for w in &limits.windows {
+        // An estimate is worked out from these samples; recording it would
+        // feed the guess back in as a reading.
+        for w in limits.windows.iter().filter(|w| !w.estimated) {
             let reading = (w.utilization, w.resets_at.clone());
             let key = (limits.provider.clone(), w.window_id.clone());
             if last.get(&key) == Some(&reading) {
@@ -831,6 +833,263 @@ fn codex_samples(t: DateTime<Utc>, rl: &serde_json::Value) -> impl Iterator<Item
         })
 }
 
+// ── Estimated Claude limits ────────────────────────────────────────────────
+//
+// Claude Code run from the desktop app, or by a user whose CLI is signed out,
+// leaves no reading TokenMonitor can use: no statusline, no usage cache, no
+// token. Its spend still reaches the logs, so each meter is estimated from
+// the last real reading of it plus the spend since, priced at the budget this
+// module learned per model. Windows without a learned budget are left out
+// rather than guessed.
+
+/// One estimated Claude meter.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct EstimatedWindow {
+    pub window_id: String,
+    pub utilization: f64,
+    pub resets_at: Option<DateTime<Utc>>,
+}
+
+/// A weekly meter last read longer ago than this has gone (a retired model
+/// pool) and is not estimated.
+const ESTIMATE_MAX_READING_AGE_DAYS: i64 = 8;
+/// An estimate is recomputed when its inputs change, and at least this often
+/// (windows start and reset as time passes).
+const ESTIMATE_RECOMPUTE: StdDuration = StdDuration::from_secs(300);
+
+/// The last estimate, with the inputs it was worked out from and when.
+type Estimate = (Inputs, Instant, Vec<EstimatedWindow>);
+static ESTIMATE: OnceLock<Mutex<Option<Estimate>>> = OnceLock::new();
+
+fn claude_window_len(window_id: &str) -> Option<Duration> {
+    match window_id {
+        "five_hour" => Some(Duration::hours(5)),
+        "seven_day" => Some(Duration::days(7)),
+        id if id.starts_with("seven_day_") => Some(Duration::days(7)),
+        _ => None,
+    }
+}
+
+fn floor_to_hour(t: DateTime<Utc>) -> DateTime<Utc> {
+    let secs = t.timestamp();
+    DateTime::from_timestamp(secs - secs.rem_euclid(3_600), 0).unwrap_or(t)
+}
+
+/// Where a meter stands now: from when to add spend, the meter's value at
+/// that moment, and when the window resets (unknown for a rolling stand-in).
+///
+/// The window of the last reading is used while it runs. After it resets, a
+/// weekly window moves on by whole weeks (its reset keeps the weekday and
+/// time); a five-hour window starts at the hour of the first request after
+/// the reset, which is how Claude opens a session window.
+fn current_window(
+    last: Option<&Sample>,
+    len: Duration,
+    times: &[DateTime<Utc>],
+    now: DateTime<Utc>,
+) -> (DateTime<Utc>, f64, Option<DateTime<Utc>>) {
+    if let Some(s) = last {
+        if let Some(r) = s.r.filter(|r| *r > now) {
+            return (s.t, s.u, Some(r));
+        }
+    }
+    let ended = last.and_then(|s| s.r);
+    if len > Duration::hours(5) {
+        return match ended {
+            Some(r) => {
+                let weeks = (now - r).num_seconds() / len.num_seconds() + 1;
+                let reset = r + len * weeks as i32;
+                (reset - len, 0.0, Some(reset))
+            }
+            None => (now - len, 0.0, None),
+        };
+    }
+    let mut from = ended.unwrap_or(now - len);
+    loop {
+        let Some(first) = times.iter().find(|t| **t >= from && **t <= now) else {
+            return (now, 0.0, None);
+        };
+        let start = floor_to_hour(*first).max(from);
+        let end = start + len;
+        if end > now {
+            return (start, 0.0, Some(end));
+        }
+        from = end;
+    }
+}
+
+/// Every Claude meter worth estimating, from its readings over the lookback
+/// and the priced entries (sorted by time) over the same span.
+fn estimate_windows(
+    samples: &[Sample],
+    entries: &[Priced],
+    remembered: &Remembered,
+    now: DateTime<Utc>,
+) -> (Vec<EstimatedWindow>, Remembered) {
+    let mut ids: Vec<String> = vec!["five_hour".into(), "seven_day".into()];
+    for s in samples {
+        if !ids.contains(&s.w)
+            && claude_window_len(&s.w).is_some()
+            && s.t > now - Duration::days(ESTIMATE_MAX_READING_AGE_DAYS)
+        {
+            ids.push(s.w.clone());
+        }
+    }
+    let times: Vec<DateTime<Utc>> = entries.iter().map(|e| e.0).collect();
+    let mut learned = Remembered::new();
+    let windows = ids
+        .into_iter()
+        .filter_map(|window_id| {
+            let len = claude_window_len(&window_id)?;
+            let mut window: Vec<Sample> = samples
+                .iter()
+                .filter(|s| s.w == window_id)
+                .cloned()
+                .collect();
+            window.sort_by_key(|s| s.t);
+            let mut models = calibrate(&window, entries);
+            if models.is_empty() {
+                // No stretches in the lookback (readings stopped): the last
+                // budget learned for this meter.
+                models = remembered
+                    .get(&window_id)
+                    .into_iter()
+                    .flatten()
+                    .map(|(key, usd)| ModelBudget {
+                        key: key.clone(),
+                        model: key.clone(),
+                        usd: *usd,
+                        low_usd: *usd,
+                        high_usd: *usd,
+                    })
+                    .collect();
+            } else {
+                learned.insert(
+                    window_id.clone(),
+                    models.iter().map(|m| (m.key.clone(), m.usd)).collect(),
+                );
+            }
+            let fallback = median_usd(&models)?;
+            let (from, base, resets_at) = current_window(window.last(), len, &times, now);
+            let scope = window_scope(&window_id);
+            let points: f64 = entries
+                .iter()
+                .filter(|(t, _, key, _)| {
+                    *t >= from && *t <= now && scope.is_none_or(|f| key.contains(f))
+                })
+                .map(|(_, _, key, usd)| {
+                    let per_window = models
+                        .iter()
+                        .find(|m| m.key == *key)
+                        .map_or(fallback, |m| m.usd);
+                    100.0 * usd / per_window
+                })
+                .sum();
+            Some(EstimatedWindow {
+                window_id,
+                utilization: (base + points).clamp(0.0, 100.0).round(),
+                resets_at,
+            })
+        })
+        .collect();
+    (windows, learned)
+}
+
+/// Per meter, the last per-model budgets the estimate learned: (model key, USD).
+type Remembered = HashMap<String, Vec<(String, f64)>>;
+const REMEMBERED_FILE: &str = "claude-estimate-budgets.json";
+
+fn remembered_path() -> Option<PathBuf> {
+    Some(SAMPLES_FILE.get()?.parent()?.join(REMEMBERED_FILE))
+}
+
+fn read_remembered() -> Remembered {
+    remembered_path()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Keep what was learned now, and the remembered budgets of meters that
+/// learned nothing this time.
+fn remember(mut remembered: Remembered, learned: Remembered) {
+    if learned.is_empty() {
+        return;
+    }
+    remembered.extend(learned);
+    if let (Some(path), Ok(text)) = (remembered_path(), serde_json::to_string(&remembered)) {
+        let tmp = path.with_extension("json.tmp");
+        if fs::write(&tmp, text).is_ok() {
+            let _ = fs::rename(&tmp, path);
+        }
+    }
+}
+
+/// The middle learned budget, for spend on a model without one of its own.
+fn median_usd(models: &[ModelBudget]) -> Option<f64> {
+    let mut usd: Vec<f64> = models.iter().map(|m| m.usd).filter(|u| *u > 0.0).collect();
+    usd.sort_by(f64::total_cmp);
+    usd.get(usd.len() / 2).copied()
+}
+
+/// Claude's meters estimated from tracked spend (this machine plus the
+/// remote devices counted in the main total). Reused while its inputs hold,
+/// for up to [`ESTIMATE_RECOMPUTE`]. The caller must not hold the compute gate.
+pub(crate) async fn estimate_claude(state: &AppState) -> Vec<EstimatedWindow> {
+    if !state.usage_access_enabled.load(Ordering::SeqCst) {
+        return Vec::new();
+    }
+    let provider = "claude".to_string();
+    let now_inputs = inputs(&state.parser, &provider);
+    if let Some((then, at, windows)) = lock(&ESTIMATE).as_ref() {
+        if *then == now_inputs && at.elapsed() < ESTIMATE_RECOMPUTE {
+            return windows.clone();
+        }
+    }
+    let _gate = state.compute.lock().await;
+    // The same two weeks the bars' budgets come from: older stretches
+    // overstated the weekly meter by half when checked against a live reading.
+    // A meter with no stretches in them falls back to its remembered budget.
+    let start = Utc::now() - Duration::days(LOOKBACK_DAYS);
+    let bounds = crate::commands::period::PeriodBounds::from_range(
+        start.with_timezone(&Local),
+        Local::now() + Duration::seconds(1),
+        String::new(),
+    );
+    let remote: Vec<Priced> =
+        crate::usage::device_aggregation::included_remote_rows(state, &provider, &bounds)
+            .await
+            .into_iter()
+            .map(|r| {
+                (
+                    r.ts.with_timezone(&Utc),
+                    r.display_name,
+                    r.model_key,
+                    r.cost,
+                )
+            })
+            .collect();
+    let parser = state.parser.clone();
+    let windows = tokio::task::spawn_blocking(move || {
+        let mut entries: Vec<Priced> = parser
+            .priced_entries_since("claude", start.with_timezone(&Local))
+            .into_iter()
+            .map(|(t, name, key, usd)| (t.with_timezone(&Utc), name, key, usd))
+            .chain(remote)
+            .collect();
+        entries.sort_by_key(|e| e.0);
+        let samples = meter_samples(&parser, "claude", start);
+        let remembered = read_remembered();
+        let (windows, learned) = estimate_windows(&samples, &entries, &remembered, Utc::now());
+        remember(remembered, learned);
+        windows
+    })
+    .await
+    .unwrap_or_default();
+    *lock(&ESTIMATE) = Some((now_inputs, Instant::now(), windows.clone()));
+    windows
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -871,20 +1130,95 @@ mod tests {
         }
     }
 
+    fn reading(w: &str, h: i64, u: f64, reset_h: i64) -> Sample {
+        Sample {
+            t: at(h),
+            p: "claude".into(),
+            w: w.into(),
+            u,
+            r: Some(at(reset_h)),
+        }
+    }
+
+    /// Readings that teach `opus` a $100 five-hour budget: 10 points per $10
+    /// over three single-model stretches.
+    fn learned(w: &str, reset_h: i64) -> (Vec<Sample>, Vec<Priced>) {
+        let samples = (0..4)
+            .map(|h| reading(w, h, h as f64 * 10.0, reset_h))
+            .collect();
+        let entries = (0..3).map(|h| spend(h, "opus", 10.0)).collect();
+        (samples, entries)
+    }
+
     #[test]
-    fn untracked_flags_points_local_spend_cannot_explain() {
-        let samples: Vec<Sample> = (0..7).map(|h| sample(h, h as f64 * 10.0)).collect();
-        let entries: Vec<_> = (0..6).map(|h| spend(h, "opus", 1.0)).collect();
-        let got = untracked(
-            &samples,
-            &entries,
-            &[budget_for("opus", 100.0)],
-            "five_hour",
-            at(0),
-        )
-        .unwrap();
-        assert!((got.points - 54.0).abs() < 1e-9);
-        assert!((got.share - 0.9).abs() < 1e-9);
+    fn estimate_adds_spend_since_the_last_reading_of_a_running_window() {
+        let (samples, mut entries) = learned("five_hour", 9);
+        entries.push(spend(4, "opus", 15.0));
+        let got = estimate_windows(&samples, &entries, &Remembered::new(), at(5)).0;
+        let five = got.iter().find(|w| w.window_id == "five_hour").unwrap();
+        assert_eq!(five.utilization, 45.0);
+        assert_eq!(five.resets_at, Some(at(9)));
+    }
+
+    #[test]
+    fn estimate_opens_a_new_five_hour_window_at_the_first_request_after_reset() {
+        let (samples, mut entries) = learned("five_hour", 4);
+        // Reset at at(4) (02:00); next request at at(7)+1min (03:31).
+        entries.push(spend(7, "opus", 20.0));
+        let got = estimate_windows(&samples, &entries, &Remembered::new(), at(8)).0;
+        let five = got.iter().find(|w| w.window_id == "five_hour").unwrap();
+        assert_eq!(five.utilization, 20.0);
+        assert_eq!(five.resets_at, Some(at(6) + Duration::hours(5)));
+    }
+
+    #[test]
+    fn estimate_moves_a_weekly_reset_on_by_whole_weeks() {
+        let (samples, entries) = learned("seven_day", 4);
+        let now = at(4) + Duration::days(9);
+        let got = estimate_windows(&samples, &entries, &Remembered::new(), now).0;
+        let week = got.iter().find(|w| w.window_id == "seven_day").unwrap();
+        assert_eq!(week.resets_at, Some(at(4) + Duration::days(14)));
+        assert_eq!(week.utilization, 0.0);
+    }
+
+    #[test]
+    fn estimate_leaves_out_windows_without_a_learned_budget() {
+        let entries = vec![spend(1, "opus", 10.0)];
+        assert!(estimate_windows(&[], &entries, &Remembered::new(), at(2))
+            .0
+            .is_empty());
+    }
+
+    #[test]
+    fn estimate_prices_unlearned_models_at_the_median_budget() {
+        let (samples, mut entries) = learned("five_hour", 9);
+        entries.push(spend(4, "sonnet", 30.0));
+        let got = estimate_windows(&samples, &entries, &Remembered::new(), at(5)).0;
+        let five = got.iter().find(|w| w.window_id == "five_hour").unwrap();
+        assert_eq!(five.utilization, 60.0);
+    }
+
+    #[test]
+    fn estimate_falls_back_to_the_remembered_budget_and_learns_new_ones() {
+        let entries = vec![spend(1, "opus", 25.0)];
+        let remembered =
+            Remembered::from([("five_hour".to_string(), vec![("opus".to_string(), 50.0)])]);
+        let (got, none_learned) = estimate_windows(&[], &entries, &remembered, at(2));
+        assert_eq!(got[0].window_id, "five_hour");
+        assert_eq!(got[0].utilization, 50.0);
+        assert!(none_learned.is_empty());
+
+        let (samples, entries) = learned("five_hour", 9);
+        let (_, learned) = estimate_windows(&samples, &entries, &Remembered::new(), at(5));
+        assert_eq!(learned["five_hour"], vec![("opus".to_string(), 100.0)]);
+    }
+
+    #[test]
+    fn estimate_caps_at_the_limit() {
+        let (samples, mut entries) = learned("five_hour", 9);
+        entries.push(spend(4, "opus", 500.0));
+        let got = estimate_windows(&samples, &entries, &Remembered::new(), at(5)).0;
+        assert_eq!(got[0].utilization, 100.0);
     }
 
     #[test]
