@@ -197,12 +197,26 @@ export function providerDeferredUntil(
   return activeCooldownUntil ?? throttleUntil;
 }
 
+/** Providers a non-forced fetch asks the backend for: those not deferred.
+ * A server cooldown does not hold back one whose every window has reset, or
+ * whose bars are estimates: a non-forced fetch only reads the backend's cache
+ * (the backend holds its own API calls to the cooldown), and that cache may
+ * already hold an estimate or a newer one. */
 export function eligibleProviders(
   payload: RateLimitsPayload | null,
   scope: RateLimitScope,
+  now = Date.now(),
 ): RateLimitProvider[] {
   return requestedProviders(scope).filter((provider) => {
-    return providerDeferredUntil(providerPayload(payload, provider), provider) === null;
+    const rateLimits = providerPayload(payload, provider);
+    const shown = rateLimits?.windows ?? [];
+    // By the clock alone: during a cooldown the view keeps reset windows.
+    const allReset = shown.length > 0
+      && shown.every((w) => w.resetsAt !== null && new Date(w.resetsAt).getTime() <= now);
+    if (allReset || shown.some((w) => w.estimated)) {
+      return providerThrottleUntil(rateLimits, provider, now) === null;
+    }
+    return providerDeferredUntil(rateLimits, provider, now) === null;
   });
 }
 

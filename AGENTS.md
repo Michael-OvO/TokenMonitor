@@ -71,7 +71,13 @@ statusline carries only the 5h and 7d windows, so while it is live the model-spe
 Claude Code's cache while under 15 min old, else from the probe every 15 min, and are carried forward in between
 (`overlay_live_windows`). The usage API lists those windows in `limits` (`weekly_scoped`); they keep the
 `seven_day_<model>` ids. The usage-credit balance
-comes hourly from `prepaid/credits`, with the organization id read from `~/.claude.json`, as Claude Code does. Codex
+comes hourly from `prepaid/credits`, with the organization id read from `~/.claude.json`, as Claude Code does.
+With no live reading (Claude Code used only from the desktop app, whose login lives in its process env, or a
+signed-out CLI), `plan_budget::estimate_claude` estimates each meter as its last real reading plus the spend
+since, priced at the learned per-model budget; those windows are marked `estimated` and never recorded as
+samples, and a window without a learned budget is left out. A signed-out CLI turns the error into
+`CLAUDE_SIGNED_OUT`, and the popover offers Sign in (`claude auth login`, run from the desktop app's bundled
+Claude Code when no CLI is installed). Codex
 limits use the newest meters Codex logged (`token_count`) when newer than the last reading and under 285 s old,
 else the `codex app-server` probe, which on Windows starts the vendored `codex.exe` behind the npm shim; only
 the probe reports usage-limit resets, so it still runs at launch and every 15 min, and a logged reading keeps

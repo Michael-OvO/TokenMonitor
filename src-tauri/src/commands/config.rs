@@ -769,7 +769,8 @@ pub(crate) async fn rate_limits_for(
     )
     .await;
 
-    let merged = crate::rate_limits::merge_rate_limits(fresh, cached.as_ref());
+    let mut merged = crate::rate_limits::merge_rate_limits(fresh, cached.as_ref());
+    crate::rate_limits::estimate_missing_claude(state, selection, &mut merged).await;
     crate::plan_budget::record(&merged);
 
     *state.cached_rate_limits.write().await = Some(merged.clone());

@@ -7,6 +7,8 @@
   import { formatCost, formatCostRange, formatCreditAmount, formatDuration, formatRetryIn } from "../utils/format.js";
   import {
     currentRateLimitWindows,
+    estimateNotice,
+    isClaudeSignedOut,
     providerHasActiveCooldown,
     providerRateLimitViewState,
     rateLimitWindowResetLabel,
@@ -20,6 +22,7 @@
   import { budgetAsks, budgetRange, untrackedLabel, untrackedTitle, windowSpan, windowStart, type BudgetAsk } from "../views/planBudget.js";
   import { activeResetForecast, planToday, startOfLocalDay, type DailyPlan } from "../views/dailyQuota.js";
   import { popoverVisible } from "../visibility.js";
+  import { fetchRateLimits } from "../stores/rateLimits.js";
   import ResetTimeline from "./ResetTimeline.svelte";
 
   interface Props {
@@ -46,6 +49,27 @@
     }
     return () => { cancelled = true; };
   });
+
+  // Claude Code signed out: its own browser sign-in, run from here.
+  let notice = $derived(estimateNotice(rateLimits));
+  let signedOut = $derived(isClaudeSignedOut(rateLimits));
+  let signingIn = $state(false);
+  let signInError = $state<string | null>(null);
+  async function signIn() {
+    if (signingIn) return;
+    signingIn = true;
+    signInError = null;
+    try {
+      // The backend takes and stores the first reading; this only reads it.
+      await invoke("sign_in_claude_code");
+      await fetchRateLimits("claude");
+    } catch (e) {
+      signInError = String(e);
+    } finally {
+      signingIn = false;
+    }
+  }
+  const signInTitle = "Opens Claude Code's sign-in in your browser. Same as running `claude auth login`; works when you use Claude Code only from the desktop app.";
 
   let resetWatch = $state<ResetWatch | null>(null);
   let currentResetWatch = $derived.by(() => {
@@ -293,6 +317,18 @@
     </div>
   {/if}
 
+  {#if notice && viewState === "ready"}
+    <div class="ub-estimate" title="No live limit reading. Each bar is the last real reading plus the spend since, priced at the budget TokenMonitor learned for each model.">
+      <span class="ub-estimate-text">{notice}</span>
+      {#if signedOut}
+        <button type="button" class="ub-signin" disabled={signingIn} title={signInTitle} onclick={signIn}>
+          {signingIn ? "Waiting for browser…" : "Sign in"}
+        </button>
+      {/if}
+    </div>
+    {#if signInError}<div class="ub-signin-error">{signInError}</div>{/if}
+  {/if}
+
   {#if viewState === "ready"}
     {#each visibleWindows as w, i}
       {@const hours = windowHours(w)}
@@ -301,7 +337,7 @@
       {@const pace = plan ? "" : paceLabel(w, hours)}
       {@const tickAt = plan ? Math.min(w.utilization - plan.usedTodayPercent + plan.targetPercent, 100) : 0}
       {@const eta = etaToLimit(w, hours)}
-      {@const details = [budget, budget ? budgetTitle(w) : "", plan ? planTitle(plan) : "", eta, resetsIn(w.resetsAt)].filter(Boolean).join("\n")}
+      {@const details = [w.estimated ? "Estimated from tracked spend" : "", budget, budget ? budgetTitle(w) : "", plan ? planTitle(plan) : "", eta, resetsIn(w.resetsAt)].filter(Boolean).join("\n")}
       <div class="ub-row" title={details}>
         <div class="ub-head">
           <span class="ub-label">{w.label}</span>
@@ -312,7 +348,7 @@
                 style="color: {paceColor(w, hours)}"
               >{pace}</span>
             {/if}
-            <span class="ub-val" class:stale={rateLimits.stale}>{utilizationLabel(w.utilization)}</span>
+            <span class="ub-val" class:stale={rateLimits.stale} class:estimated={w.estimated}>{w.estimated ? "~" : ""}{utilizationLabel(w.utilization)}</span>
           </div>
         </div>
         <div class="ub-track">
@@ -373,6 +409,14 @@
         {/if}
       </div>
       <div class="ub-empty-text">{emptySummary()}</div>
+      {#if signedOut}
+        <div class="ub-empty-actions">
+          <button type="button" class="ub-signin" disabled={signingIn} title={signInTitle} onclick={signIn}>
+            {signingIn ? "Waiting for browser…" : "Sign in to Claude Code"}
+          </button>
+        </div>
+        {#if signInError}<div class="ub-signin-error">{signInError}</div>{/if}
+      {/if}
     </div>
   {/if}
 
@@ -479,6 +523,50 @@
   }
   .ub-val.stale {
     opacity: 0.55;
+  }
+  .ub-val.estimated {
+    color: var(--t2);
+  }
+  .ub-estimate {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 4px;
+    font: 500 8.5px/1.4 system-ui, sans-serif;
+    color: var(--t2);
+    background: var(--surface-2);
+    padding: 3px 6px;
+    border-radius: 3px;
+    cursor: help;
+  }
+  .ub-estimate-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ub-signin {
+    flex-shrink: 0;
+    font: 500 9px/1.4 system-ui, sans-serif;
+    color: var(--t1);
+    background: var(--surface-hover, var(--surface-2));
+    border: 1px solid var(--border, rgba(127, 127, 127, 0.3));
+    border-radius: 3px;
+    padding: 1px 6px;
+    cursor: pointer;
+  }
+  .ub-signin:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+  .ub-empty-actions {
+    margin-top: 6px;
+  }
+  .ub-signin-error {
+    margin-top: 3px;
+    font: 400 9px/1.4 system-ui, sans-serif;
+    color: var(--t3);
   }
   .ub-val-dim {
     margin-left: 0.4em;

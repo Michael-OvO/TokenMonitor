@@ -306,6 +306,18 @@ pub fn claude_otel_setup_file() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join(APP_IDENTIFIER).join("claude-otel-setup.json"))
 }
 
+/// Where the Claude desktop app keeps the copies of Claude Code it bundles
+/// (`<version>/<build>/claude.app/Contents/MacOS/claude` on macOS). Used to
+/// run `/usage`, `auth status` and `auth login` when no Claude CLI is
+/// installed, so a desktop-only user can still sign Claude Code in.
+pub fn claude_desktop_cli_root() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    let base = config();
+    #[cfg(not(target_os = "linux"))]
+    let base = dirs::data_dir();
+    base.map(|d| d.join("Claude").join("claude-code"))
+}
+
 /// Must match `identifier` in `tauri.conf.json` (checked by a test).
 pub const APP_IDENTIFIER: &str = "com.tokenmonitor.app";
 
@@ -325,6 +337,14 @@ pub fn accessed_paths() -> Vec<AccessedPath> {
             purpose: "Claude Code's cached usage and organization id for rate limits",
             path: p,
             env_override: Some("CLAUDE_CONFIG_DIR"),
+        });
+    }
+    if let Some(p) = claude_desktop_cli_root() {
+        out.push(AccessedPath {
+            purpose:
+                "Claude Code bundled with the Claude desktop app, run when no CLI is installed",
+            path: p,
+            env_override: None,
         });
     }
     if let Some(p) = claude_otel_ledger_dir() {

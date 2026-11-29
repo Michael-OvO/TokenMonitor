@@ -500,6 +500,8 @@ pub fn run() {
             commands::calendar::get_monthly_usage,
             commands::usage_query::get_known_models,
             plan_budget::get_plan_budget,
+            rate_limits::get_claude_sign_in,
+            rate_limits::sign_in_claude_code,
             usage::claude_otel::get_claude_otel_status,
             usage::claude_otel_setup::enable_claude_otel,
             usage::claude_otel_setup::disable_claude_otel,

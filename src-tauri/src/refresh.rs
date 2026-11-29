@@ -466,16 +466,18 @@ async fn refresh_rate_limits(state: &AppState) {
     let cached = state.cached_rate_limits.read().await.clone();
     // Only the integrations the user has switched on: the others would cost
     // a probe for numbers nobody sees.
+    let selection = RateLimitSelection::enabled(&enabled_integrations(state));
     let fresh = crate::rate_limits::fetch_selected_rate_limits_until(
         &codex_dir,
-        RateLimitSelection::enabled(&enabled_integrations(state)),
+        selection,
         cached.as_ref(),
         Some(deadline),
         false,
     )
     .await;
 
-    let merged = merge_rate_limits(fresh, cached.as_ref());
+    let mut merged = merge_rate_limits(fresh, cached.as_ref());
+    crate::rate_limits::estimate_missing_claude(state, selection, &mut merged).await;
     crate::plan_budget::record(&merged);
     *state.cached_rate_limits.write().await = Some(merged.clone());
     patch_tray_utilization(state, tray_utilization_from_rate_limits(Some(&merged))).await;

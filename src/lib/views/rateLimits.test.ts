@@ -10,6 +10,9 @@ import {
   placeChips,
   rateLimitWindowResetLabel,
   resetTimelineLayout,
+  CLAUDE_SIGNED_OUT,
+  estimateNotice,
+  isClaudeSignedOut,
 } from "./rateLimits.js";
 import type { ProviderRateLimits, UsageLimitReset, UsageLimitResets } from "../types/index.js";
 
@@ -425,5 +428,38 @@ describe("rateLimitWindowResetLabel", () => {
         Date.UTC(2026, 2, 17, 11, 0, 0),
       ),
     ).not.toMatch(/stale/);
+  });
+});
+
+describe("estimated Claude limits", () => {
+  const claude = (overrides: Partial<ProviderRateLimits>): ProviderRateLimits => ({
+    provider: "claude",
+    planTier: null,
+    windows: [],
+    extraUsage: null,
+    credits: null,
+    stale: false,
+    error: null,
+    retryAfterSeconds: null,
+    cooldownUntil: null,
+    fetchedAt: "2026-11-29T12:00:00Z",
+    ...overrides,
+  });
+  const estimated = { windowId: "five_hour", label: "Session", utilization: 30, resetsAt: null, estimated: true };
+
+  it("says nothing about a live reading", () => {
+    expect(estimateNotice(claude({ windows: [{ ...estimated, estimated: false }] }))).toBeNull();
+  });
+
+  it("names the signed-out CLI as the reason for an estimate", () => {
+    const rl = claude({ windows: [estimated], error: CLAUDE_SIGNED_OUT });
+    expect(isClaudeSignedOut(rl)).toBe(true);
+    expect(estimateNotice(rl)).toContain("signed out");
+  });
+
+  it("falls back to a generic reason", () => {
+    const rl = claude({ windows: [estimated], error: "Usage API returned 429" });
+    expect(isClaudeSignedOut(rl)).toBe(false);
+    expect(estimateNotice(rl)).toBe("Estimated: no live reading");
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createRateLimitsMonitorState,
+  eligibleProviders,
   mergeProviderRateLimits,
   providerDeferredUntil,
   scopeRateLimitRequestState,
@@ -177,5 +178,30 @@ describe("shouldSuppressProviderError", () => {
     expect(shouldSuppressProviderError(true, 0)).toBe(true);
     expect(shouldSuppressProviderError(true, 1)).toBe(false);
     expect(shouldSuppressProviderError(false, 0)).toBe(false);
+  });
+});
+
+describe("eligibleProviders", () => {
+  const now = Date.parse("2026-03-17T12:01:00.000Z");
+  const withClaude = (claude: ProviderRateLimits) => ({ claude, codex: null, cursor: null, kimi: null, gemini: null });
+  const cooling = {
+    error: "Usage API returned 429 Too Many Requests",
+    cooldownUntil: "2026-03-17T13:00:00.000Z",
+  };
+  const window = { windowId: "seven_day", label: "Weekly", utilization: 27, resetsAt: "2026-03-20T12:00:00.000Z" };
+
+  it("reads the backend cache during a cooldown once every shown window has reset", () => {
+    const rl = providerRateLimits("claude", { ...cooling, windows: [{ ...window, resetsAt: "2026-03-17T11:00:00.000Z" }] });
+    expect(eligibleProviders(withClaude(rl), "claude", now)).toEqual(["claude"]);
+  });
+
+  it("keeps reading estimated bars during a cooldown", () => {
+    const rl = providerRateLimits("claude", { ...cooling, windows: [{ ...window, estimated: true }] });
+    expect(eligibleProviders(withClaude(rl), "claude", now)).toEqual(["claude"]);
+  });
+
+  it("still defers real readings during a cooldown", () => {
+    const rl = providerRateLimits("claude", { ...cooling, windows: [window] });
+    expect(eligibleProviders(withClaude(rl), "claude", now)).toEqual([]);
   });
 });

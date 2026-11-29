@@ -28,7 +28,7 @@ fn store_access_token(token: &str) {
     }
 }
 
-fn invalidate_access_token_cache() {
+pub(super) fn invalidate_access_token_cache() {
     if let Ok(mut guard) = CACHED_ACCESS_TOKEN.lock() {
         *guard = None;
     }

@@ -468,15 +468,178 @@ async fn probe_claude_rich(
 
     match fetch_claude_rate_limits().await {
         Ok(rate_limits) => rate_limits,
-        Err(error) => {
+        Err(mut error) => {
             tracing::debug!(error = %error.message, "Claude OAuth API failed");
             tracing::warn!(
                 error = %error.message,
                 "Claude rate-limit: statusline + API both failed"
             );
+            // The usual cause, and one the user can fix: say so rather than
+            // pass on the API's 401/429.
+            let signed_in = claude_cli::claude_code_signed_in().await;
+            tracing::info!(
+                ?signed_in,
+                "Claude Code sign-in checked after a failed probe"
+            );
+            if signed_in == Some(false) {
+                error.message = CLAUDE_SIGNED_OUT.to_string();
+            }
             provider_rate_limit_error("claude", error)
         }
     }
+}
+
+/// The error a Claude payload carries when Claude Code itself is signed out.
+/// The page matches it to offer the sign-in (`CLAUDE_SIGNED_OUT` in
+/// `src/lib/views/rateLimits.ts`).
+pub(crate) const CLAUDE_SIGNED_OUT: &str = "Claude Code is signed out";
+
+/// Whether Claude Code is signed in, and whether it would run from the
+/// desktop app's bundled copy.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaudeSignIn {
+    pub cli_found: bool,
+    pub desktop_bundled: bool,
+    pub signed_in: Option<bool>,
+}
+
+#[tauri::command]
+pub async fn get_claude_sign_in() -> Result<ClaudeSignIn, String> {
+    let cli = claude_cli::resolve_claude_cli_path().ok();
+    Ok(ClaudeSignIn {
+        cli_found: cli.is_some(),
+        desktop_bundled: cli
+            .as_deref()
+            .is_some_and(claude_cli::cli_is_desktop_bundled),
+        signed_in: match cli {
+            Some(_) => claude_cli::claude_code_signed_in().await,
+            None => None,
+        },
+    })
+}
+
+/// Sign Claude Code in through its own browser sign-in, then take Claude's
+/// first reading with it and store it, so the page only reads the cache.
+#[tauri::command]
+pub async fn sign_in_claude_code(
+    state: tauri::State<'_, crate::commands::AppState>,
+) -> Result<(), String> {
+    claude_cli::sign_in_claude_code().await?;
+    // The token cached in memory is the signed-out one.
+    claude::invalidate_access_token_cache();
+    // The model windows would wait out their cadence otherwise.
+    *CLAUDE_MODEL_WINDOWS_REFRESHED_AT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+
+    let _io = state.rate_limits_io.lock().await;
+    let cached = state.cached_rate_limits.read().await.clone();
+    let reading = first_reading_after_sign_in().await;
+    let credits = cached
+        .as_ref()
+        .and_then(|p| p.claude.as_ref())
+        .and_then(|rl| rl.credits.clone());
+    let fresh = RateLimitsPayload {
+        claude: with_usage_credits(Some(reading), credits).await,
+        codex: None,
+        cursor: None,
+        kimi: None,
+        gemini: None,
+    };
+    let mut merged = merge_rate_limits(fresh, cached.as_ref());
+    let selection = RateLimitSelection::enabled(&[UsageIntegrationId::Claude]);
+    estimate_missing_claude(&state, selection, &mut merged).await;
+    crate::plan_budget::record(&merged);
+    *state.cached_rate_limits.write().await = Some(merged.clone());
+    crate::commands::tray::patch_tray_utilization(
+        &state,
+        crate::commands::tray::tray_utilization_from_rate_limits(Some(&merged)),
+    )
+    .await;
+    Ok(())
+}
+
+/// The OAuth API first: one round trip (usage and plan in parallel) against
+/// a CLI spawn of several seconds. Its cooldown came from the signed-out
+/// token, so it is not waited out. The CLI probe if the API fails.
+async fn first_reading_after_sign_in() -> ProviderRateLimits {
+    match fetch_claude_rate_limits().await {
+        Ok(reading) => reading,
+        Err(api) => {
+            tracing::debug!(error = %api.message, "Claude API after sign-in failed; trying the CLI");
+            claude_cli::fetch_claude_rate_limits_via_cli()
+                .await
+                .unwrap_or_else(|_| provider_rate_limit_error("claude", api))
+        }
+    }
+}
+
+/// Whether a Claude payload lacks a live reading: its probe failed (it may
+/// carry the last reading's windows, marked stale), or it is an earlier
+/// estimate carried forward.
+fn claude_needs_estimate(rate_limits: &ProviderRateLimits) -> bool {
+    rate_limits.error.is_some()
+        || rate_limits.stale
+        || rate_limits.windows.iter().any(|w| w.estimated)
+}
+
+/// Lay estimated windows over a Claude payload without a live reading. An
+/// estimate replaces the window of the same id; a window with no estimate
+/// stays as it was unless it has reset. The probe's error, cooldown and
+/// timestamp stay, so the reason shows and the probe floor still holds.
+fn apply_claude_estimate(
+    mut rate_limits: ProviderRateLimits,
+    estimate: &[crate::plan_budget::EstimatedWindow],
+    now: DateTime<Utc>,
+) -> ProviderRateLimits {
+    if estimate.is_empty() {
+        return rate_limits;
+    }
+    let mut windows: Vec<RateLimitWindow> = estimate
+        .iter()
+        .map(|e| {
+            let mut window = RateLimitWindow::new(
+                e.window_id.clone(),
+                claude::claude_window_label(&e.window_id),
+                e.utilization,
+                e.resets_at.map(|r| r.to_rfc3339()),
+            );
+            window.estimated = true;
+            window
+        })
+        .collect();
+    for window in rate_limits.windows.drain(..) {
+        let estimated = windows.iter().any(|w| w.window_id == window.window_id);
+        if !estimated && !window.estimated && !window_expired(&window, now) {
+            windows.push(window);
+        }
+    }
+    rate_limits.windows = windows;
+    rate_limits.stale = false;
+    rate_limits
+}
+
+/// Estimate Claude's meters when the fetch left it without a live reading
+/// (see [`crate::plan_budget::estimate_claude`]). The caller must not hold
+/// the compute gate.
+pub(crate) async fn estimate_missing_claude(
+    state: &crate::commands::AppState,
+    selection: RateLimitSelection,
+    payload: &mut RateLimitsPayload,
+) {
+    if !selection.includes_claude() || !payload.claude.as_ref().is_some_and(claude_needs_estimate) {
+        return;
+    }
+    let estimate = crate::plan_budget::estimate_claude(state).await;
+    tracing::debug!(
+        windows = ?estimate.iter().map(|w| (&w.window_id, w.utilization)).collect::<Vec<_>>(),
+        "Claude limits estimated from tracked spend"
+    );
+    payload.claude = payload
+        .claude
+        .take()
+        .map(|rl| apply_claude_estimate(rl, &estimate, Utc::now()));
 }
 
 pub fn merge_rate_limits(
@@ -925,6 +1088,64 @@ fn merge_gemini_sources(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn est(id: &str, u: f64) -> crate::plan_budget::EstimatedWindow {
+        crate::plan_budget::EstimatedWindow {
+            window_id: id.into(),
+            utilization: u,
+            resets_at: None,
+        }
+    }
+
+    fn failed_claude(windows: Vec<RateLimitWindow>) -> ProviderRateLimits {
+        ProviderRateLimits {
+            provider: "claude".into(),
+            plan_tier: Some("Max 5x".into()),
+            windows,
+            extra_usage: None,
+            credits: None,
+            stale: true,
+            error: Some(CLAUDE_SIGNED_OUT.into()),
+            retry_after_seconds: None,
+            cooldown_until: Some("2099-01-01T00:00:00Z".into()),
+            fetched_at: "2026-11-29T12:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn estimate_replaces_stale_windows_and_keeps_the_reason() {
+        let now = Utc::now();
+        let stale = vec![
+            RateLimitWindow::new("five_hour".into(), "Session".into(), 80.0, None),
+            RateLimitWindow::new("seven_day_opus".into(), "Weekly Opus".into(), 12.0, None),
+        ];
+        let got = apply_claude_estimate(failed_claude(stale), &[est("five_hour", 30.0)], now);
+        assert!(!got.stale);
+        assert_eq!(got.error.as_deref(), Some(CLAUDE_SIGNED_OUT));
+        assert!(got.cooldown_until.is_some());
+        assert_eq!(got.windows.len(), 2);
+        assert_eq!(got.windows[0].window_id, "five_hour");
+        assert_eq!(got.windows[0].utilization, 30.0);
+        assert!(got.windows[0].estimated);
+        // No estimate for this one: the last reading stays, unmarked.
+        assert!(!got.windows[1].estimated);
+        assert!(claude_needs_estimate(&got));
+    }
+
+    #[test]
+    fn no_estimate_leaves_the_payload_alone() {
+        let failed = failed_claude(vec![]);
+        let got = apply_claude_estimate(failed.clone(), &[], Utc::now());
+        assert!(got.windows.is_empty() && got.stale);
+    }
+
+    #[test]
+    fn a_live_reading_is_not_estimated() {
+        let mut live = failed_claude(vec![]);
+        live.error = None;
+        live.stale = false;
+        assert!(!claude_needs_estimate(&live));
+    }
 
     fn window(id: &str, utilization: f64, resets_at: Option<&str>) -> RateLimitWindow {
         RateLimitWindow::new(
