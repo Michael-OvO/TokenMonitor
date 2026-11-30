@@ -24,7 +24,6 @@ use std::time::Duration;
 #[cfg(target_os = "macos")]
 use tauri::tray::TrayIconEvent;
 use tauri::{
-    image::Image,
     menu::{MenuBuilder, MenuItemBuilder},
     tray::TrayIconBuilder,
     Emitter, Manager, WindowEvent,
@@ -282,15 +281,12 @@ pub fn run() {
                 .item(&quit)
                 .build()?;
 
-            // Build tray icon (44×44 @2x retina base icon)
-            let tray_icon = Image::new_owned(
-                include_bytes!("../icons/tray-icon@2x.rgba").to_vec(),
-                44,
-                44,
-            );
-            let _tray = TrayIconBuilder::with_id("main-tray")
-                .icon(tray_icon)
-                .icon_as_template(true)
+            // The face is drawn from `tray::scene`: natively on the status item
+            // on macOS (`tray::present::show_face` below), as a bitmap elsewhere.
+            let tray_builder = TrayIconBuilder::with_id(tray::present::TRAY_ID);
+            #[cfg(not(target_os = "macos"))]
+            let tray_builder = tray_builder.icon(tray::present::face_bitmap());
+            let _tray = tray_builder
                 .title("$--.--")
                 .tooltip("TokenMonitor")
                 .menu(&menu)
@@ -325,6 +321,7 @@ pub fn run() {
                                 } else {
                                     tracing::info!("tray click: showing the popover");
                                     emit_popover_visibility(&window, true);
+                                    tray::present::wink(app);
                                     #[cfg(target_os = "windows")]
                                     {
                                         platform::windows::window::position_near_tray(&window);
@@ -365,6 +362,7 @@ pub fn run() {
             // and present it ourselves on right click.
             #[cfg(target_os = "macos")]
             platform::macos::tray_menu::detach(&_tray);
+            tray::present::show_face(app.handle());
             tracing::info!("[PROFILE] setup:tray+window = {:?}", setup_t0.elapsed());
 
             // Hide window on focus loss (popover behavior), but not when
