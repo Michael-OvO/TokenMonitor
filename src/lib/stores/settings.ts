@@ -31,10 +31,17 @@ import {
 import { setCurrency } from "../utils/format.js";
 import { logger } from "../utils/logger.js";
 import { isLinux } from "../utils/platform.js";
+import {
+  DEFAULT_LANGUAGE,
+  SUPPORTED_LANGUAGES,
+  applyLanguage,
+  type LanguageSetting,
+} from "../i18n/locale.js";
 export type ClaudePlanTier = "Free" | "Pro" | "Max5x" | "Max20x" | "Custom";
 
 export interface Settings {
   theme: "light" | "dark" | "system";
+  language: LanguageSetting;
   defaultProvider: UsageProvider;
   defaultPeriod: DefaultPeriod;
   refreshInterval: number; // seconds: 30, 60, 300, 0 = off
@@ -164,6 +171,7 @@ export const DEFAULT_HEADER_TABS: HeaderTabs = createDefaultHeaderTabs();
 
 const DEFAULTS: Settings = {
   theme: SUPPORTED_THEMES[2],
+  language: DEFAULT_LANGUAGE,
   defaultProvider: DEFAULT_USAGE_PROVIDER,
   defaultPeriod: "day",
   refreshInterval: 30,
@@ -455,6 +463,7 @@ export function normalizeSettings(saved?: Partial<Settings> | null): Settings {
   const headerTabs = normalizeHeaderTabs(saved?.headerTabs);
   return {
     theme: normalizeStringChoice(saved?.theme, SUPPORTED_THEMES, DEFAULTS.theme),
+    language: normalizeStringChoice(saved?.language, SUPPORTED_LANGUAGES, DEFAULTS.language),
     defaultProvider: resolveVisibleProvider(saved?.defaultProvider ?? DEFAULTS.defaultProvider, headerTabs),
     defaultPeriod: normalizeStringChoice(
       saved?.defaultPeriod,
@@ -653,12 +662,14 @@ export async function loadSettings(): Promise<Settings> {
 
     settings.set(merged);
     setCurrency(merged.currency);
+    applyLanguage(merged.language);
     return merged;
   } catch (e) {
     const fallback = normalizeSettings();
     storeInstance = null;
     settings.set(fallback);
     setCurrency(fallback.currency);
+    applyLanguage(fallback.language);
     console.warn("Failed to load settings, using defaults:", e);
     return fallback;
   }
@@ -722,6 +733,10 @@ export async function updateSetting<K extends keyof Settings>(
     invoke("set_currency", { code: updated.currency }).catch((error) =>
       logger.warn("settings", `set_currency failed: ${error}`),
     );
+  }
+
+  if (key === "language") {
+    applyLanguage(updated.language);
   }
 
   if (key === "weekStart" || key === "rollingPeriods") {

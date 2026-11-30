@@ -87,6 +87,7 @@ describe("loadSettings", () => {
     expect(store.get).toHaveBeenCalledWith("settings");
     expect(loaded).toEqual({
       theme: "light",
+      language: "auto",
       defaultProvider: "codex",
       defaultPeriod: "day",
       refreshInterval: 300,
@@ -158,6 +159,7 @@ describe("loadSettings", () => {
 
     expect(fallback).toEqual({
       theme: "system",
+      language: "auto",
       defaultProvider: "claude",
       defaultPeriod: "day",
       refreshInterval: 30,
@@ -239,6 +241,20 @@ describe("loadSettings", () => {
     const { loadSettings } = await loadSettingsModule();
     const loaded = await loadSettings();
     expect(loaded.displayScale).toBe("auto");
+  });
+
+  it("defaults language to auto, preserves valid overrides, and rejects invalid values", async () => {
+    mockLoad.mockResolvedValueOnce(makePersistedStore({}));
+    const { loadSettings } = await loadSettingsModule();
+    expect((await loadSettings()).language).toBe("auto");
+
+    mockLoad.mockResolvedValueOnce(makePersistedStore({ language: "zh" }));
+    expect((await loadSettings()).language).toBe("zh");
+
+    mockLoad.mockResolvedValueOnce(
+      makePersistedStore({ language: "fr" as unknown as Settings["language"] }),
+    );
+    expect((await loadSettings()).language).toBe("auto");
   });
 
   it("normalizes ssh host include_in_stats flags", async () => {
@@ -554,6 +570,25 @@ describe("updateSetting", () => {
       }),
     );
     expect(mockSetCurrency).toHaveBeenCalledWith("USD");
+  });
+
+  it("persists language changes to settings.json and updates document lang", async () => {
+    const root = { lang: "en" };
+    vi.stubGlobal("document", { documentElement: root });
+    const store = makePersistedStore({ language: "auto" });
+    mockLoad.mockResolvedValueOnce(store);
+
+    const { loadSettings, settings, updateSetting } = await loadSettingsModule();
+    await loadSettings();
+
+    await updateSetting("language", "zh");
+
+    expect(get(settings).language).toBe("zh");
+    expect(root.lang).toBe("zh-CN");
+    expect(store.set).toHaveBeenCalledWith(
+      "settings",
+      expect.objectContaining({ language: "zh" }),
+    );
   });
 
   it("keeps the in-memory update and warns when persistence fails", async () => {

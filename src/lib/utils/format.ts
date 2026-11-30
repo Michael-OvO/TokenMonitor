@@ -1,3 +1,5 @@
+import { formatRelativeUnit, type Locale } from "../i18n/locale.js";
+
 const CURRENCY_SYMBOLS: Record<string, string> = {
   USD: "$",
   EUR: "€",
@@ -104,12 +106,12 @@ export function formatAxisTokens(count: number): string {
   return `${Number(count.toFixed(1))}`;
 }
 
-export function formatTimeAgo(isoString: string): string {
+export function formatTimeAgo(isoString: string, loc: Locale = "en"): string {
   const seconds = Math.floor((Date.now() - new Date(isoString).getTime()) / 1000);
-  if (seconds < 5) return "just now";
-  if (seconds < 60) return `${seconds}s ago`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  return `${Math.floor(seconds / 3600)}h ago`;
+  if (seconds < 5) return loc === "zh" ? "刚刚" : "just now";
+  if (seconds < 60) return formatRelativeUnit(seconds, "second", loc);
+  if (seconds < 3600) return formatRelativeUnit(Math.floor(seconds / 60), "minute", loc);
+  return formatRelativeUnit(Math.floor(seconds / 3600), "hour", loc);
 }
 
 export function formatResetsIn(isoString: string | null): string {

@@ -5,6 +5,7 @@
   import { setAutoExportConfig } from "../../stores/usageIo.js";
   import { modelColor } from "../../utils/format.js";
   import type { KnownModel } from "../../types/index.js";
+  import { tr } from "../../i18n/index.js";
   import ToggleSwitch from "../ToggleSwitch.svelte";
 
   let current = $derived($settings as SettingsType);
@@ -44,9 +45,9 @@
   }
 
   let countLabel = $derived.by(() => {
-    if (modelsLoaded) return `${availableModels.length - current.hiddenModels.length} of ${availableModels.length}`;
+    if (modelsLoaded) return $tr.ofCount(availableModels.length - current.hiddenModels.length, availableModels.length);
     if (modelsLoading) return "...";
-    return current.hiddenModels.length > 0 ? `${current.hiddenModels.length} hidden` : "";
+    return current.hiddenModels.length > 0 ? $tr.hiddenCount(current.hiddenModels.length) : "";
   });
 
 
@@ -66,7 +67,7 @@
 
 <div class="block">
   <button class="row collapsible-toggle" type="button" aria-expanded={modelsExpanded} onclick={toggleExpanded}>
-    <span class="label">Models</span>
+    <span class="label">{$tr.models}</span>
     <div class="collapsible-right">
       <span class="count">{countLabel}</span>
       <svg class="collapsible-chevron" class:open={modelsExpanded} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -76,9 +77,9 @@
   </button>
   <SettingsDisclosure open={modelsExpanded}>
     {#if modelsFailed}
-      <div class="model-empty">Couldn't load models. Collapse and expand to retry.</div>
+      <div class="model-empty">{$tr.modelsLoadFailed}</div>
     {:else if !modelsLoaded}
-      <div class="model-grid" aria-busy="true" aria-label="Loading models">
+      <div class="model-grid" aria-busy="true" aria-label={$tr.loadingModelsAria}>
         {#each Array(4) as _, i (i)}
           <div class="model-cell skeleton-cell">
             <div class="dot skeleton-block"></div>
@@ -102,7 +103,7 @@
         {/each}
       </div>
     {:else}
-      <div class="model-empty">No models discovered yet</div>
+      <div class="model-empty">{$tr.noModelsDiscovered}</div>
     {/if}
   </SettingsDisclosure>
 </div>

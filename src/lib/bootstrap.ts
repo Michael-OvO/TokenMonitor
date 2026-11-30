@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { activePeriod, activeProvider } from "./stores/usage.js";
 import { applyGlass, applyTheme, detectedProviders, hideUndetectedTabs, resolveVisibleProvider, updateSetting, type Settings } from "./stores/settings.js";
+import { applyLanguage } from "./i18n/locale.js";
 import { syncTrayConfig } from "./tray/sync.js";
 import { effectiveIntegrationIds } from "./providerMetadata.js";
 import {
@@ -66,6 +67,7 @@ type StartupDeps = {
   listenFn?: typeof listen;
   applyThemeFn?: typeof applyTheme;
   applyGlassFn?: typeof applyGlass;
+  applyLanguageFn?: typeof applyLanguage;
   syncNativeWindowThemeFn?: (theme: Settings["theme"]) => Promise<void>;
   syncNativeWindowSurfaceFn?: () => Promise<void>;
 };
@@ -78,6 +80,7 @@ export async function initializeRuntimeFromSettings(
   const listenFn = deps.listenFn ?? listen;
   const applyThemeFn = deps.applyThemeFn ?? applyTheme;
   const applyGlassFn = deps.applyGlassFn ?? applyGlass;
+  const applyLanguageFn = deps.applyLanguageFn ?? applyLanguage;
   const syncNativeWindowThemeFn =
     deps.syncNativeWindowThemeFn ?? syncNativeWindowTheme;
   const syncNativeWindowSurfaceFn =
@@ -121,6 +124,7 @@ export async function initializeRuntimeFromSettings(
 
   applyThemeFn(saved.theme);
   applyGlassFn(saved.glassEffect);
+  applyLanguageFn(saved.language);
   activeProvider.set(provider);
   activePeriod.set(saved.defaultPeriod);
 

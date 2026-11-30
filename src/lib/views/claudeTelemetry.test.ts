@@ -53,4 +53,17 @@ describe("telemetryAction / telemetryConflictMessage", () => {
     );
     expect(telemetryConflictMessage({ state: "on" })).toBeNull();
   });
+
+  it("localizes status, actions, and conflict messages when locale is zh", () => {
+    const now = new Date("2026-11-14T08:00:00Z");
+    expect(telemetryStatusView(null, status(), now, "zh")).toEqual({ label: "不可用", tone: "neutral" });
+    expect(telemetryStatusView({ state: "off" }, status(), now, "zh")).toEqual({ label: "已关闭", tone: "neutral" });
+    expect(telemetryStatusView({ state: "on" }, status({ lastEventAt: "2026-11-14T07:55:00Z" }), now, "zh")).toEqual({
+      label: "已开启 · 5分钟前",
+      tone: "ok",
+    });
+    expect(telemetryAction({ state: "on" }, "zh")).toBe("关闭");
+    expect(telemetryAction({ state: "off" }, "zh")).toBe("开启");
+    expect(telemetryConflictMessage({ state: "conflict", key: "K", value: "V" }, "zh")).toContain("settings.json");
+  });
 });
