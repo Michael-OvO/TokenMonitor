@@ -70,11 +70,16 @@ aes-gcm = "0.10"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
+block2 = "0.6"
 objc2-foundation = "0.3.2"
 objc2-app-kit = { version = "0.3.2", features = [
     "NSAppearance",
+    "NSBezierPath",
     "NSButton",
+    "NSCell",
+    "NSColor",
     "NSControl",
+    "NSImage",
     "NSMenu",
     "NSResponder",
     "NSScreen",
@@ -82,6 +87,8 @@ objc2-app-kit = { version = "0.3.2", features = [
     "NSStatusItem",
     "NSView",
     "NSWindow",
+    "NSWorkspace",
+    "block2",
 ] }
 security-framework = "3"
 keyring = { version = "3", default-features = false, features = ["apple-native"] }

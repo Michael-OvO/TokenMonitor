@@ -9,6 +9,9 @@ pub mod keychain;
 /// because macOS 27 swallows left clicks while a menu is attached.
 pub mod tray_menu;
 
+/// Draws the tray scene natively on the status item button.
+pub mod tray_image;
+
 /// Set Dock icon visibility via activation policy.
 pub fn set_dock_icon_visible(app: &tauri::AppHandle, visible: bool) -> Result<(), String> {
     use tauri::ActivationPolicy;

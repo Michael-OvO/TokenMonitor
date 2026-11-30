@@ -5,8 +5,6 @@ use crate::usage::integrations::UsageIntegrationId;
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use tauri::Emitter;
-#[cfg(target_os = "macos")]
-use tauri::Runtime;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -365,83 +363,7 @@ fn should_update_tray_icon(config: &TrayConfig, utilization: TrayUtilization) ->
     config.bar_display == BarDisplay::Off || utilization.has_any()
 }
 
-#[cfg(target_os = "macos")]
-fn tray_status_item_is_dark<R: Runtime>(tray: &tauri::tray::TrayIcon<R>) -> bool {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::{
-        NSAppearanceCustomization, NSAppearanceNameAccessibilityHighContrastAqua,
-        NSAppearanceNameAccessibilityHighContrastDarkAqua,
-        NSAppearanceNameAccessibilityHighContrastVibrantDark,
-        NSAppearanceNameAccessibilityHighContrastVibrantLight, NSAppearanceNameAqua,
-        NSAppearanceNameDarkAqua, NSAppearanceNameVibrantDark, NSAppearanceNameVibrantLight,
-    };
-    use objc2_foundation::NSArray;
-
-    tray.with_inner_tray_icon(|inner| {
-        let mtm = MainThreadMarker::new()
-            .expect("tray icon appearance lookup must run on the main thread");
-        let status_item = inner.ns_status_item()?;
-        let button = status_item.button(mtm)?;
-
-        let (
-            aqua,
-            dark_aqua,
-            vibrant_dark,
-            vibrant_light,
-            high_contrast_aqua,
-            high_contrast_dark_aqua,
-            high_contrast_vibrant_light,
-            high_contrast_vibrant_dark,
-        ) = unsafe {
-            (
-                NSAppearanceNameAqua,
-                NSAppearanceNameDarkAqua,
-                NSAppearanceNameVibrantDark,
-                NSAppearanceNameVibrantLight,
-                NSAppearanceNameAccessibilityHighContrastAqua,
-                NSAppearanceNameAccessibilityHighContrastDarkAqua,
-                NSAppearanceNameAccessibilityHighContrastVibrantLight,
-                NSAppearanceNameAccessibilityHighContrastVibrantDark,
-            )
-        };
-
-        let appearance_names = NSArray::from_slice(&[
-            dark_aqua,
-            vibrant_dark,
-            high_contrast_dark_aqua,
-            high_contrast_vibrant_dark,
-            aqua,
-            vibrant_light,
-            high_contrast_aqua,
-            high_contrast_vibrant_light,
-        ]);
-
-        button
-            .effectiveAppearance()
-            .bestMatchFromAppearancesWithNames(&appearance_names)
-            .map(|matched| {
-                let matched = &*matched;
-                matched == dark_aqua
-                    || matched == vibrant_dark
-                    || matched == high_contrast_dark_aqua
-                    || matched == high_contrast_vibrant_dark
-            })
-    })
-    .ok()
-    .flatten()
-    .unwrap_or_else(crate::tray::render::is_menu_bar_dark)
-}
-
-/// Push the current title/icon onto the tray icon.
-///
-/// Every caller is async and therefore runs on a tokio worker, but the handle
-/// `tray_by_id` hands back owns the platform status item and is reference
-/// counted non-atomically (`Rc`) behind Tauri's `Send` wrapper. Cloning and
-/// dropping it off the main thread races the main thread's own clones, and a
-/// lost decrement drops the last reference on the worker — which tears the
-/// NSStatusItem down from a non-main thread and trips an AppKit assertion
-/// (`EXC_BREAKPOINT` inside `-[NSStatusBar removeStatusItem:]`). So hop to the
-/// main thread before touching the handle at all.
+/// Push the current title and drawn scene onto the tray.
 fn apply_tray_presentation(
     app: &tauri::AppHandle,
     config: &TrayConfig,
@@ -449,90 +371,11 @@ fn apply_tray_presentation(
     utilization: TrayUtilization,
     update_available: bool,
 ) {
-    let app_handle = app.clone();
-    let config = config.clone();
-    let _ = app.run_on_main_thread(move || {
-        apply_tray_presentation_on_main_thread(
-            &app_handle,
-            &config,
-            total_cost,
-            utilization,
-            update_available,
-        );
-    });
-}
-
-/// Main-thread half of [`apply_tray_presentation`]. Never call directly.
-fn apply_tray_presentation_on_main_thread(
-    app: &tauri::AppHandle,
-    config: &TrayConfig,
-    total_cost: f64,
-    utilization: TrayUtilization,
-    update_available: bool,
-) {
     let title = format_tray_title(config, total_cost, utilization);
-
-    if let Some(tray) = app.tray_by_id("main-tray") {
-        let mut shown = TRAY_SHOWN.lock().unwrap_or_else(|e| e.into_inner());
-        // macOS: set_title() shows text beside the icon in the menu bar.
-        // Windows/Linux: set_title() is a noop, but set_tooltip() works cross-platform.
-        apply_if_changed(&mut shown.title, title, |title| {
-            tray.set_title(Some(title)).is_ok()
-                && tray
-                    .set_tooltip(Some(&format!("TokenMonitor: {title}")))
-                    .is_ok()
-        });
-
-        if should_update_tray_icon(config, utilization) {
-            let base_icon = include_bytes!("../../icons/tray-icon@2x.rgba");
-            #[cfg(target_os = "macos")]
-            let dark_bar = tray_status_item_is_dark(&tray);
-            #[cfg(not(target_os = "macos"))]
-            let dark_bar = crate::tray::render::is_menu_bar_dark();
-            let (icon_buf, w, h, use_template) = crate::tray::render::render_tray_icon(
-                base_icon,
-                config,
-                utilization.claude,
-                utilization.codex,
-                utilization.cursor,
-                utilization.kimi,
-                utilization.gemini,
-                dark_bar,
-                update_available,
-            );
-            let expected_size = (w * h * 4) as usize;
-            if icon_buf.len() == expected_size {
-                apply_if_changed(&mut shown.icon, (icon_buf, w, use_template), |icon| {
-                    let image = tauri::image::Image::new_owned(icon.0.clone(), w, h);
-                    tray.set_icon(Some(image)).is_ok()
-                        && tray.set_icon_as_template(use_template).is_ok()
-                });
-            }
-        }
-    }
+    let scene = should_update_tray_icon(config, utilization)
+        .then(|| crate::tray::scene::TrayScene::new(config, utilization, update_available));
+    crate::tray::present::present(app, title, scene);
 }
-
-/// Run `apply` unless `shown` already holds `next`; keep `next` only when
-/// `apply` worked, so a failed call is retried by the next paint.
-fn apply_if_changed<T: PartialEq>(shown: &mut Option<T>, next: T, apply: impl FnOnce(&T) -> bool) {
-    if shown.as_ref() != Some(&next) {
-        *shown = apply(&next).then_some(next);
-    }
-}
-
-/// What the tray last showed. A publish that changes neither skips the
-/// platform calls: on Windows each one is a `Shell_NotifyIcon` round trip into
-/// explorer.exe, and `set_icon` also builds a new HICON. The icon is keyed by
-/// its rendered pixels, so every input (bars, dark bar, update badge) counts.
-struct TrayShown {
-    title: Option<String>,
-    icon: Option<(Vec<u8>, u32, bool)>,
-}
-
-static TRAY_SHOWN: std::sync::Mutex<TrayShown> = std::sync::Mutex::new(TrayShown {
-    title: None,
-    icon: None,
-});
 
 fn emit_status_widget_updated(app: &tauri::AppHandle) {
     let _ = app.emit("status-widget-updated", ());
@@ -1071,23 +914,6 @@ mod tests {
                 gemini: None,
             }
         );
-    }
-
-    #[test]
-    fn an_unchanged_tray_value_is_not_reapplied_and_a_failed_one_is_retried() {
-        let mut shown = None;
-        let mut calls = 0;
-        let mut paint = |next: &'static str, works: bool| {
-            apply_if_changed(&mut shown, next, |_| {
-                calls += 1;
-                works
-            })
-        };
-        paint("$1.00", true);
-        paint("$1.00", true);
-        paint("$2.00", false);
-        paint("$2.00", true);
-        assert_eq!(calls, 3);
     }
 
     #[test]
