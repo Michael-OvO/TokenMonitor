@@ -156,6 +156,7 @@ impl TrayScene {
 
     /// A face with nothing coloured can be a template image, which macOS tints
     /// for the menu bar itself (light, dark, highlighted, inactive display).
+    #[cfg(any(target_os = "macos", test))]
     pub fn is_template(&self) -> bool {
         self.bars.is_empty() && !self.badge
     }
