@@ -14,6 +14,20 @@
   const MIN_VISIBLE_MS = 450;
   const EXIT_MS = 250;
 
+  // The right eye is one path: an open oval that morphs into a closed,
+  // smiling arc for the wink. Both outlines share the same commands so SMIL
+  // can tween them (CSS `d` animation doesn't run in WKWebView).
+  const EYE_OPEN = "M45.1,33 C45.1,29.85 47.29,27.3 50,27.3 C52.71,27.3 54.9,29.85 54.9,33 C54.9,36.15 52.71,38.7 50,38.7 C47.29,38.7 45.1,36.15 45.1,33 Z";
+  const EYE_WINK = "M44.4,35.4 C44.6,32 47,29.6 50,29.6 C53,29.6 55.4,32 55.6,35.4 C54.6,33.7 52.6,32.4 50,32.4 C47.4,32.4 45.4,33.7 44.4,35.4 Z";
+  const WINK_AT_S = 1.0;
+
+  // SMIL clocks start with the document, not with this element, so the wink
+  // is begun explicitly relative to the moment the face mounts.
+  function beginAt(node: SVGAnimationElement, delayS: number) {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    node.beginElementAt(delayS);
+  }
+
   onMount(() => {
     let timer: ReturnType<typeof setTimeout>;
     let fallbackTimer: ReturnType<typeof setTimeout>;
@@ -82,36 +96,39 @@
   {#if started}
   <div class="splash-inner">
     <div class="face-wrap">
-      <div class="face-alive">
-        <svg viewBox="0 0 80 80" fill="none" width="76" height="76">
-          <defs>
-            <radialGradient id="halo">
-              <stop offset="0%" stop-color="rgba(255,255,255,0.06)" />
-              <stop offset="100%" stop-color="transparent" />
-            </radialGradient>
-          </defs>
+      <svg viewBox="0 0 80 80" fill="none" width="76" height="76">
+        <defs>
+          <radialGradient id="halo">
+            <stop offset="0%" stop-color="rgba(255,255,255,0.06)" />
+            <stop offset="100%" stop-color="transparent" />
+          </radialGradient>
+        </defs>
 
-          <!-- Soft halo -->
-          <circle cx="40" cy="40" r="38" fill="url(#halo)" class="halo" />
+        <!-- Soft halo -->
+        <circle cx="40" cy="40" r="38" fill="url(#halo)" class="halo" />
 
-          <!-- Solid white disc -->
-          <circle class="disc" cx="40" cy="40" r="32" fill="rgba(255,255,255,0.93)" />
+        <g class="head">
+          <circle class="disc" cx="40" cy="40" r="32" />
 
           <!-- Face features (grouped for morph fade-out) -->
           <g class="features">
-            <!-- Left eye: dot -->
-            <circle class="eye-left" cx="30" cy="33" r="5.5" fill="#111113" />
-
-            <!-- Right eye: dot + wink chevron -->
-            <g class="eye-right-group">
-              <circle class="eye-right-dot" cx="50" cy="33" r="5.5" fill="#111113" />
-              <path class="eye-right-wink" d="M53.5,29 L47.5,33 L53.5,37"
-                stroke="#111113" stroke-width="2.8" stroke-linecap="round"
-                stroke-linejoin="round" fill="none" />
+            <g class="gaze">
+              <g class="open open-l">
+                <ellipse class="eye eye-l" cx="30" cy="33" rx="4.9" ry="5.7" stroke-width="1" />
+              </g>
+              <g class="open open-r">
+                <!-- One path: open oval morphs into a closed smiling arc for the wink -->
+                <path class="eye" stroke-width="1" stroke-linejoin="round" d={EYE_OPEN}>
+                  <animate use:beginAt={WINK_AT_S} attributeName="d" dur="0.6s" begin="indefinite"
+                    fill="freeze" calcMode="spline" keyTimes="0;0.18;0.72;1"
+                    keySplines="0.5 0 0.2 1;0 0 1 1;0.4 0 0.2 1"
+                    values="{EYE_OPEN};{EYE_WINK};{EYE_WINK};{EYE_OPEN}" />
+                </path>
+              </g>
             </g>
           </g>
-        </svg>
-      </div>
+        </g>
+      </svg>
     </div>
     <span class="name">TokenMonitor</span>
   </div>
@@ -134,7 +151,13 @@
     gap: 16px;
   }
 
-  /* ── Circle entrance ── */
+  svg g, .eye { transform-box: view-box; }
+
+  /* ── Theme-adaptive fills (CSS overrides SVG presentation attributes) ── */
+  .disc { fill: var(--splash-disc); }
+  .eye { fill: var(--splash-eye); stroke: var(--splash-eye); }
+
+  /* ── Disc entrance: overshoot pop ── */
   .face-wrap {
     opacity: 0;
     transform: scale(0.5);
@@ -144,61 +167,53 @@
     to { opacity: 1; transform: scale(1); }
   }
 
-  /* ── Organic idle motion — irregular drift/tilt ── */
-  .face-alive {
-    animation: alive 3s ease-in-out 0.35s infinite;
-  }
-  @keyframes alive {
-    0%   { transform: translate(0, 0) rotate(0deg); }
-    18%  { transform: translate(1.2px, -3px) rotate(2deg); }
-    40%  { transform: translate(-1.8px, -1px) rotate(-1.5deg); }
-    58%  { transform: translate(0.8px, -3.5px) rotate(0.5deg); }
-    75%  { transform: translate(-1px, -0.5px) rotate(-2.2deg); }
-    90%  { transform: translate(0.5px, -1.8px) rotate(1.2deg); }
-    100% { transform: translate(0, 0) rotate(0deg); }
-  }
-
-  /* ── Theme-adaptive fills (CSS overrides SVG presentation attributes) ── */
-  .disc { fill: var(--splash-disc); }
-  .eye-left, .eye-right-dot { fill: var(--splash-eye); }
-  .eye-right-wink { stroke: var(--splash-eye); }
-
   .halo {
     opacity: 0;
     animation: fadeIn 0.3s ease-out 0.05s both;
   }
 
-  /* ── Eyes entrance ── */
-  .eye-left {
-    opacity: 0;
-    animation: fadeIn 0.15s ease-out 0.15s both;
+  /* ── Eyes open (squash up from a closed line) ── */
+  .open { animation: eyeOpen 0.26s cubic-bezier(0.34, 1.56, 0.64, 1) 0.14s both; }
+  .open-l { transform-origin: 30px 33px; }
+  .open-r { transform-origin: 50px 33px; animation-delay: 0.17s; }
+  @keyframes eyeOpen {
+    from { transform: scaleY(0.08); }
+    to   { transform: scaleY(1); }
   }
 
-  .eye-right-group {
-    opacity: 0;
-    animation: fadeIn 0.15s ease-out 0.18s both;
+  /* ── Gaze: a quick glance aside, back to the viewer for the wink ── */
+  .gaze { animation: gaze 1.0s linear 0.4s both; }
+  @keyframes gaze {
+    0%, 10%   { transform: translate(0, 0); }
+    16%, 52%  { transform: translate(2.4px, -1.1px); }
+    58%, 100% { transform: translate(0, 0); }
   }
 
-  /* ── Wink: crossfade dot ↔ < chevron ── */
-  .eye-right-dot {
-    animation: winkDot 0.5s ease-in-out 1.0s both;
+  /* ── Head: follows the glance, squashes before the wink, tilts into it ──
+     Timed against WINK_AT_S = 1.0 s (keyframe % of 1.5 s from 0.35 s). */
+  .head {
+    transform-origin: 40px 70px;
+    animation: head 1.5s cubic-bezier(0.45, 0, 0.4, 1) 0.35s both;
   }
-  @keyframes winkDot {
-    0%   { opacity: 1; }
-    15%  { opacity: 0; }
-    75%  { opacity: 0; }
-    100% { opacity: 1; }
+  @keyframes head {
+    0%   { transform: translate(0, 0) rotate(0) scale(1, 1); }
+    25%  { transform: translate(0.5px, -1.4px) rotate(2deg) scale(1, 1); }
+    40%  { transform: translate(0, 0) rotate(0) scale(1, 1); }
+    43%  { transform: translate(0, 0.6px) rotate(-1deg) scale(1.04, 0.95); }
+    52%  { transform: translate(0, -2px) rotate(7deg) scale(0.98, 1.03); }
+    72%  { transform: translate(0, -1.2px) rotate(5.5deg) scale(1, 1); }
+    88%  { transform: translate(0, 0) rotate(-1.2deg) scale(1, 1); }
+    100% { transform: translate(0, 0) rotate(0) scale(1, 1); }
   }
 
-  .eye-right-wink {
-    opacity: 0;
-    animation: winkChevron 0.5s ease-in-out 1.0s both;
+  /* ── Left eye squints along with the wink ── */
+  .eye-l {
+    transform-origin: 30px 34px;
+    animation: squint 0.6s ease-in-out 1.0s both;
   }
-  @keyframes winkChevron {
-    0%   { opacity: 0; }
-    15%  { opacity: 1; }
-    75%  { opacity: 1; }
-    100% { opacity: 0; }
+  @keyframes squint {
+    0%, 100% { transform: scaleY(1); }
+    18%, 72% { transform: scaleY(0.8) translateY(0.4px); }
   }
 
   /* ── Morph: eyes fade → clean solid circle ── */
@@ -227,8 +242,12 @@
     to   { opacity: 1; transform: translateY(0); }
   }
 
+  @media (prefers-reduced-motion: reduce) {
+    .head, .gaze, .eye-l { animation: none; }
+  }
+
   /* ── Exit ── */
-  .exiting .face-alive {
+  .exiting .head {
     animation-play-state: paused;
   }
   .exiting .splash-inner {
