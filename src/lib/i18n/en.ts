@@ -17,6 +17,11 @@ export const en = {
     daysAgo: (n) => `${n}d ago`,
   },
 
+  floatBall: {
+    widgetAria: "Floating status widget",
+    toggleAria: "Toggle floating status widget",
+  },
+
   settings: {
     // General
     allTab: "All",

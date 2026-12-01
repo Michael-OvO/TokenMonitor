@@ -3,7 +3,7 @@ use super::{AppState, UsageDebugReport};
 use crate::models::*;
 use crate::secrets;
 use crate::usage::cursor_parser::CursorAuthStatus;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[tauri::command]
 pub async fn set_refresh_interval(interval: u64, state: State<'_, AppState>) -> Result<(), String> {
@@ -47,6 +47,36 @@ pub async fn set_currency(
     crate::usage::money::set_active_currency(&code);
     super::tray::apply_tray_title_now(&app, &state).await;
     Ok(())
+}
+
+/// Push the UI language Settings resolved (`"en"` or `"zh-Hans"`, never
+/// `"auto"`) down to Rust: it renames the tray menu items and tells the float
+/// ball, which reads no settings itself.
+#[tauri::command]
+pub fn set_language(locale: String, app: AppHandle) -> Result<(), String> {
+    let locale = crate::i18n::Locale::parse(&locale)
+        .ok_or_else(|| format!("Unsupported locale: {locale}"))?;
+    if !crate::i18n::set_current(locale) {
+        return Ok(());
+    }
+    if let Some(items) = app.try_state::<crate::i18n::TrayMenuItems>() {
+        let text = locale.tray_menu();
+        if let Err(e) = items
+            .show
+            .set_text(text.show)
+            .and(items.quit.set_text(text.quit))
+        {
+            tracing::warn!("Tray menu not renamed: {e}");
+        }
+    }
+    app.emit(crate::i18n::LANGUAGE_CHANGED, locale.tag())
+        .map_err(|e| e.to_string())
+}
+
+/// The UI language last pushed by Settings, for a window that opens later.
+#[tauri::command]
+pub fn get_language() -> String {
+    crate::i18n::current().tag().to_string()
 }
 
 /// Enable or disable live rate-limit fetching.

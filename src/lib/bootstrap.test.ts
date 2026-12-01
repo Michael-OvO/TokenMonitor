@@ -133,7 +133,7 @@ describe("initializeRuntimeFromSettings", () => {
     const invokeFn = vi.fn().mockResolvedValue(undefined);
     const applyThemeFn = vi.fn();
     const applyGlassFn = vi.fn();
-    const applyLanguageFn = vi.fn();
+    const applyLanguageFn = vi.fn().mockReturnValue("zh-Hans");
     const syncNativeWindowThemeFn = vi.fn().mockResolvedValue(undefined);
     const syncNativeWindowSurfaceFn = vi.fn().mockResolvedValue(undefined);
     const saved = makeSettings({
@@ -156,6 +156,7 @@ describe("initializeRuntimeFromSettings", () => {
     expect(applyThemeFn).toHaveBeenCalledWith("system");
     expect(applyGlassFn).toHaveBeenCalledWith(true);
     expect(applyLanguageFn).toHaveBeenCalledWith("zh-Hans");
+    expect(invokeFn).toHaveBeenCalledWith("set_language", { locale: "zh-Hans" });
     expect(syncNativeWindowThemeFn).toHaveBeenCalledWith("system");
     // Native glass effect is applied via Tauri Window API (setEffects), not invokeFn.
     expect(invokeFn).toHaveBeenCalledWith("set_dock_icon_visible", { visible: false });

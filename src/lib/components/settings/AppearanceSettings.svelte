@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { invoke } from "@tauri-apps/api/core";
   import {
     applyGlass,
     applyTheme,
@@ -36,7 +37,12 @@
   function handleLanguage(val: string) {
     const language = val as LanguageSetting;
     updateSetting("language", language);
-    applyLanguage(language);
+    // Rust names the tray menu and tells the float ball, neither of which
+    // reads the settings store.
+    const locale = applyLanguage(language);
+    invoke("set_language", { locale }).catch((e) =>
+      logger.warn("settings", `set_language failed: ${e}`),
+    );
   }
 
   function handleDisplayScale(val: string) {

@@ -124,7 +124,7 @@ export async function initializeRuntimeFromSettings(
 
   applyThemeFn(saved.theme);
   applyGlassFn(saved.glassEffect);
-  applyLanguageFn(saved.language);
+  const locale = applyLanguageFn(saved.language);
   activeProvider.set(provider);
   activePeriod.set(saved.defaultPeriod);
 
@@ -164,6 +164,9 @@ export async function initializeRuntimeFromSettings(
     // rendered in Rust, which cannot read the settings store. Push the currency
     // before the first tray sync so the menu bar never flashes the wrong symbol.
     invokeFn("set_currency", { code: saved.currency }),
+    // The same for the language: Rust names the tray menu, and the float
+    // ball learns it from Rust.
+    invokeFn("set_language", { locale }),
     syncTrayConfig(saved.trayConfig, null, invokeFn),
   ];
   if (saved.floatBall) {

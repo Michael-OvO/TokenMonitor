@@ -19,6 +19,8 @@
   } from "./floatBallInteraction.js";
   import { DragMachine, type DragState } from "./floatBallDragMachine.js";
   import { MoveQueue } from "./floatBallMoveQueue.js";
+  import { CATALOG, toLocale } from "../../i18n/catalog.js";
+  import type { Locale } from "../../i18n/locale.js";
   import {
     percent,
     fillWidth,
@@ -28,6 +30,15 @@
   } from "./floatBallUtils.js";
 
   const appWindow = getCurrentWebviewWindow();
+  // This window reads no settings: Rust holds the language the popover
+  // resolved and announces changes.
+  let locale = $state<Locale>("en");
+  const t = $derived(CATALOG[locale]);
+
+  function applyLocale(tag: unknown) {
+    locale = toLocale(tag);
+    document.documentElement.lang = locale;
+  }
   const IS_LINUX = isLinux();
   const BLUR_GUARD_MS = 180;
   const EMPTY_CONFIG: TrayConfig = {
@@ -442,6 +453,10 @@
       });
     }
 
+    void invoke<string>("get_language")
+      .then(applyLocale)
+      .catch((e) => logger.debug("floatBall", `get_language failed: ${e}`));
+    registerListener(listen<string>("language-changed", (e) => applyLocale(e.payload)));
     registerListener(listen("status-widget-updated", () => refreshSummary()));
     registerListener(listen("data-updated", () => refreshSummary()));
     registerListener(
@@ -476,7 +491,7 @@
   data-direction={expandDirection}
   data-collapsed-anchor={collapsedAnchor ?? ""}
   role="button"
-  aria-label="Floating status widget"
+  aria-label={t.floatBall.widgetAria}
   aria-expanded={expanded}
   tabindex="0"
   onclick={onShellClick}
@@ -488,7 +503,7 @@
       class="ball-handle"
       class:expanded={expanded}
       type="button"
-      aria-label="Toggle floating status widget"
+      aria-label={t.floatBall.toggleAria}
       onpointerdown={onPointerDown}
       onpointermove={onPointerMove}
       onpointerup={onPointerUp}

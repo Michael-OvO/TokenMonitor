@@ -27,6 +27,12 @@ export interface Messages {
     daysAgo: (n: number) => string;
   };
 
+  /** Float ball window. It reads no settings; Rust tells it the language. */
+  floatBall: {
+    widgetAria: string;
+    toggleAria: string;
+  };
+
   /** Settings screen. */
   settings: {
     // General
