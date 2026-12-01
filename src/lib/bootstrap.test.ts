@@ -138,7 +138,7 @@ describe("initializeRuntimeFromSettings", () => {
     const syncNativeWindowSurfaceFn = vi.fn().mockResolvedValue(undefined);
     const saved = makeSettings({
       theme: "system",
-      language: "zh",
+      language: "zh-Hans",
       defaultProvider: "codex",
       defaultPeriod: "month",
       refreshInterval: 300,
@@ -155,7 +155,7 @@ describe("initializeRuntimeFromSettings", () => {
 
     expect(applyThemeFn).toHaveBeenCalledWith("system");
     expect(applyGlassFn).toHaveBeenCalledWith(true);
-    expect(applyLanguageFn).toHaveBeenCalledWith("zh");
+    expect(applyLanguageFn).toHaveBeenCalledWith("zh-Hans");
     expect(syncNativeWindowThemeFn).toHaveBeenCalledWith("system");
     // Native glass effect is applied via Tauri Window API (setEffects), not invokeFn.
     expect(invokeFn).toHaveBeenCalledWith("set_dock_icon_visible", { visible: false });

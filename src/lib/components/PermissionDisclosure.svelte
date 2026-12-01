@@ -40,7 +40,7 @@
       {/if}
       {#if mode === "settings" && onManage && MANAGEABLE_SURFACES.includes(surface.id)}
         <button type="button" class="permission-manage" onclick={() => onManage?.(surface.id)}>
-          {$tr.manage}<span class="permission-manage-arrow" aria-hidden="true">→</span>
+          {$tr.settings.manage}<span class="permission-manage-arrow" aria-hidden="true">→</span>
         </button>
       {/if}
     </div>

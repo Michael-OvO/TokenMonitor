@@ -248,8 +248,14 @@ describe("loadSettings", () => {
     const { loadSettings } = await loadSettingsModule();
     expect((await loadSettings()).language).toBe("auto");
 
-    mockLoad.mockResolvedValueOnce(makePersistedStore({ language: "zh" }));
-    expect((await loadSettings()).language).toBe("zh");
+    mockLoad.mockResolvedValueOnce(makePersistedStore({ language: "zh-Hans" }));
+    expect((await loadSettings()).language).toBe("zh-Hans");
+
+    // Builds of the first i18n PR stored "zh"; it migrates to the BCP 47 tag.
+    mockLoad.mockResolvedValueOnce(
+      makePersistedStore({ language: "zh" as unknown as Settings["language"] }),
+    );
+    expect((await loadSettings()).language).toBe("zh-Hans");
 
     mockLoad.mockResolvedValueOnce(
       makePersistedStore({ language: "fr" as unknown as Settings["language"] }),
@@ -572,7 +578,8 @@ describe("updateSetting", () => {
     expect(mockSetCurrency).toHaveBeenCalledWith("USD");
   });
 
-  it("persists language changes to settings.json and updates document lang", async () => {
+  it("persists language changes to settings.json without touching document lang", async () => {
+    // <html lang> is applied by bootstrap and the language control, like theme.
     const root = { lang: "en" };
     vi.stubGlobal("document", { documentElement: root });
     const store = makePersistedStore({ language: "auto" });
@@ -581,13 +588,13 @@ describe("updateSetting", () => {
     const { loadSettings, settings, updateSetting } = await loadSettingsModule();
     await loadSettings();
 
-    await updateSetting("language", "zh");
+    await updateSetting("language", "zh-Hans");
 
-    expect(get(settings).language).toBe("zh");
-    expect(root.lang).toBe("zh-CN");
+    expect(get(settings).language).toBe("zh-Hans");
+    expect(root.lang).toBe("en");
     expect(store.set).toHaveBeenCalledWith(
       "settings",
-      expect.objectContaining({ language: "zh" }),
+      expect.objectContaining({ language: "zh-Hans" }),
     );
   });
 

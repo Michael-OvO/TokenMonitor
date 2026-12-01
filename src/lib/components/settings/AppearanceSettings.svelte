@@ -15,12 +15,12 @@
   import { isMacOS, isWindows } from "../../utils/platform.js";
   import { logger } from "../../utils/logger.js";
   import type { DisplayScaleSetting } from "../../window/sizing.js";
-  import { tr, type LanguageSetting } from "../../i18n/index.js";
+  import { applyLanguage, tr, type LanguageSetting } from "../../i18n/index.js";
   import SegmentedControl from "../SegmentedControl.svelte";
   import ToggleSwitch from "../ToggleSwitch.svelte";
 
   let displayScaleOptions = $derived<{ value: DisplayScaleSetting; label: string }[]>([
-    { value: "auto", label: $tr.auto },
+    { value: "auto", label: $tr.settings.displaySizeAuto },
     { value: "1", label: "100%" },
     { value: "1.15", label: "115%" },
     { value: "1.3", label: "130%" },
@@ -28,13 +28,15 @@
   ]);
 
   let languageOptions = $derived<{ value: LanguageSetting; label: string }[]>([
-    { value: "auto", label: $tr.langAuto },
-    { value: "zh", label: $tr.langZh },
-    { value: "en", label: $tr.langEn },
+    { value: "auto", label: $tr.settings.langAuto },
+    { value: "zh-Hans", label: $tr.settings.langZhHans },
+    { value: "en", label: $tr.settings.langEn },
   ]);
 
   function handleLanguage(val: string) {
-    updateSetting("language", val as LanguageSetting);
+    const language = val as LanguageSetting;
+    updateSetting("language", language);
+    applyLanguage(language);
   }
 
   function handleDisplayScale(val: string) {
@@ -78,11 +80,11 @@
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
     </svg>
-    {$tr.appearance}
+    {$tr.settings.appearance}
   </div>
   <div class="card">
     <div class="row border">
-      <span class="label">{$tr.language}</span>
+      <span class="label">{$tr.settings.language}</span>
       <SegmentedControl
         options={languageOptions}
         value={current.language}
@@ -90,19 +92,19 @@
       />
     </div>
     <div class="row border">
-      <span class="label">{$tr.theme}</span>
+      <span class="label">{$tr.settings.theme}</span>
       <SegmentedControl
         options={[
-          { value: "light", label: $tr.themeLight },
-          { value: "dark", label: $tr.themeDark },
-          { value: "system", label: $tr.themeSystem },
+          { value: "light", label: $tr.settings.themeLight },
+          { value: "dark", label: $tr.settings.themeDark },
+          { value: "system", label: $tr.settings.themeSystem },
         ]}
         value={current.theme}
         onChange={handleTheme}
       />
     </div>
     <div class="row border">
-      <span class="label">{$tr.displaySize}</span>
+      <span class="label">{$tr.settings.displaySize}</span>
       <SegmentedControl
         options={displayScaleOptions}
         value={current.displayScale}
@@ -110,7 +112,7 @@
       />
     </div>
     <div class="row border">
-      <span class="label">{$tr.brandTheming}</span>
+      <span class="label">{$tr.settings.brandTheming}</span>
       <ToggleSwitch
         checked={current.brandTheming}
         onChange={handleBrandTheming}
@@ -118,7 +120,7 @@
     </div>
     {#if isMacOS() || isWindows()}
     <div class="row">
-      <span class="label">{$tr.glassEffect}</span>
+      <span class="label">{$tr.settings.glassEffect}</span>
       <ToggleSwitch
         checked={current.glassEffect}
         onChange={handleGlassEffect}

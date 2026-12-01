@@ -45,9 +45,9 @@
   }
 
   let countLabel = $derived.by(() => {
-    if (modelsLoaded) return $tr.ofCount(availableModels.length - current.hiddenModels.length, availableModels.length);
+    if (modelsLoaded) return $tr.settings.ofCount(availableModels.length - current.hiddenModels.length, availableModels.length);
     if (modelsLoading) return "...";
-    return current.hiddenModels.length > 0 ? $tr.hiddenCount(current.hiddenModels.length) : "";
+    return current.hiddenModels.length > 0 ? $tr.settings.hiddenCount(current.hiddenModels.length) : "";
   });
 
 
@@ -67,7 +67,7 @@
 
 <div class="block">
   <button class="row collapsible-toggle" type="button" aria-expanded={modelsExpanded} onclick={toggleExpanded}>
-    <span class="label">{$tr.models}</span>
+    <span class="label">{$tr.settings.models}</span>
     <div class="collapsible-right">
       <span class="count">{countLabel}</span>
       <svg class="collapsible-chevron" class:open={modelsExpanded} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -77,9 +77,9 @@
   </button>
   <SettingsDisclosure open={modelsExpanded}>
     {#if modelsFailed}
-      <div class="model-empty">{$tr.modelsLoadFailed}</div>
+      <div class="model-empty">{$tr.settings.modelsLoadFailed}</div>
     {:else if !modelsLoaded}
-      <div class="model-grid" aria-busy="true" aria-label={$tr.loadingModelsAria}>
+      <div class="model-grid" aria-busy="true" aria-label={$tr.settings.loadingModelsAria}>
         {#each Array(4) as _, i (i)}
           <div class="model-cell skeleton-cell">
             <div class="dot skeleton-block"></div>
@@ -103,7 +103,7 @@
         {/each}
       </div>
     {:else}
-      <div class="model-empty">{$tr.noModelsDiscovered}</div>
+      <div class="model-empty">{$tr.settings.noModelsDiscovered}</div>
     {/if}
   </SettingsDisclosure>
 </div>

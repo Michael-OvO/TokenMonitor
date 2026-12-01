@@ -1,5 +1,5 @@
 import type { ClaudeOtelSetupState, ClaudeOtelStatus } from "../types/index.js";
-import { formatRelativeUnit, type Locale } from "../i18n/locale.js";
+import type { Messages } from "../i18n/messages.js";
 
 export type TelemetryTone = "ok" | "amber" | "warn" | "neutral";
 
@@ -18,49 +18,43 @@ export function telemetryEnvSnippet(port: number): string {
   ].join("\n");
 }
 
-function ago(iso: string, now: Date, loc: Locale): string {
+function ago(iso: string, now: Date, t: Messages): string {
   const seconds = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 1000));
-  if (seconds < 60) return loc === "zh" ? "刚刚" : "just now";
+  if (seconds < 60) return t.time.justNow;
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return formatRelativeUnit(minutes, "minute", loc);
+  if (minutes < 60) return t.time.minutesAgo(minutes);
   const hours = Math.round(minutes / 60);
-  if (hours < 48) return formatRelativeUnit(hours, "hour", loc);
-  return formatRelativeUnit(Math.round(hours / 24), "day", loc);
+  if (hours < 48) return t.time.hoursAgo(hours);
+  return t.time.daysAgo(Math.round(hours / 24));
 }
 
 export function telemetryStatusView(
   setup: ClaudeOtelSetupState | null,
   status: ClaudeOtelStatus | null,
+  t: Messages,
   now: Date = new Date(),
-  loc: Locale = "en",
 ): { label: string; tone: TelemetryTone } {
-  if (!setup || !status) return { label: loc === "zh" ? "不可用" : "Unavailable", tone: "neutral" };
-  if (!status.listening) return { label: loc === "zh" ? "端口被占用" : "Port busy", tone: "warn" };
-  if (setup.state === "conflict") return { label: loc === "zh" ? "配置冲突" : "Conflict", tone: "amber" };
-  if (setup.state === "off") return { label: loc === "zh" ? "已关闭" : "Off", tone: "neutral" };
-  const onLabel = loc === "zh" ? "已开启" : "On";
+  const s = t.settings;
+  if (!setup || !status) return { label: s.otelUnavailable, tone: "neutral" };
+  if (!status.listening) return { label: s.otelPortBusy, tone: "warn" };
+  if (setup.state === "conflict") return { label: s.otelConflict, tone: "amber" };
+  if (setup.state === "off") return { label: s.otelOff, tone: "neutral" };
   return {
-    label: status.lastEventAt ? `${onLabel} · ${ago(status.lastEventAt, now, loc)}` : onLabel,
+    label: status.lastEventAt ? `${s.otelOn} · ${ago(status.lastEventAt, now, t)}` : s.otelOn,
     tone: "ok",
   };
 }
 
-export function telemetryAction(
-  setup: ClaudeOtelSetupState | null,
-  loc: Locale = "en",
-): string | null {
-  if (setup?.state === "on") return loc === "zh" ? "关闭" : "Turn off";
-  if (setup?.state === "off") return loc === "zh" ? "开启" : "Turn on";
+export function telemetryAction(setup: ClaudeOtelSetupState | null, t: Messages): string | null {
+  if (setup?.state === "on") return t.settings.otelTurnOff;
+  if (setup?.state === "off") return t.settings.otelTurnOn;
   return null;
 }
 
 export function telemetryConflictMessage(
   setup: ClaudeOtelSetupState | null,
-  loc: Locale = "en",
+  t: Messages,
 ): string | null {
   if (setup?.state !== "conflict") return null;
-  if (loc === "zh") {
-    return `Claude 的 settings.json 中已将 ${setup.key} 设为 "${setup.value}"，TokenMonitor 未覆盖它。如需记录无头调用请先移除该项。`;
-  }
-  return `${setup.key} is set to "${setup.value}" in Claude's settings.json, so TokenMonitor left it alone. Remove it to record headless runs.`;
+  return t.settings.otelConflictMessage(setup.key, setup.value);
 }

@@ -75,15 +75,15 @@
         {/if}
       </div>
     </div>
-    <button class="cancel-btn" type="button" onclick={cancelWarmup}>{$tr.cancel}</button>
+    <button class="cancel-btn" type="button" onclick={cancelWarmup}>{$tr.common.cancel}</button>
   {:else if running}
-    <button class="warmup-btn running" type="button" disabled>{$tr.preparing}</button>
+    <button class="warmup-btn running" type="button" disabled>{$tr.settings.preparing}</button>
   {:else}
     <button class="warmup-btn" type="button" onclick={startWarmup}>
       {#if doneCount !== null}
-        {$tr.reloadedCount(doneCount)}
+        {$tr.settings.reloadedCount(doneCount)}
       {:else}
-        {$tr.reloadBtn}
+        {$tr.settings.reloadBtn}
       {/if}
     </button>
   {/if}

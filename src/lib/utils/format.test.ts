@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import { getMessages } from "../i18n/index.js";
 import {
   setCurrency,
   currencySymbol,
@@ -198,22 +199,22 @@ describe("formatAxisTokens", () => {
 describe("formatTimeAgo", () => {
   it("returns 'just now' for <5 seconds ago", () => {
     const iso = new Date(Date.now() - 2000).toISOString();
-    expect(formatTimeAgo(iso)).toBe("just now");
+    expect(formatTimeAgo(iso, getMessages("en"))).toBe("just now");
   });
 
   it("returns seconds for <60s", () => {
     const iso = new Date(Date.now() - 30_000).toISOString();
-    expect(formatTimeAgo(iso)).toBe("30s ago");
+    expect(formatTimeAgo(iso, getMessages("en"))).toBe("30s ago");
   });
 
   it("returns minutes for <1h", () => {
     const iso = new Date(Date.now() - 5 * 60_000).toISOString();
-    expect(formatTimeAgo(iso)).toBe("5m ago");
+    expect(formatTimeAgo(iso, getMessages("en"))).toBe("5m ago");
   });
 
   it("returns hours for >=1h", () => {
     const iso = new Date(Date.now() - 2 * 3_600_000).toISOString();
-    expect(formatTimeAgo(iso)).toBe("2h ago");
+    expect(formatTimeAgo(iso, getMessages("en"))).toBe("2h ago");
   });
 });
 
