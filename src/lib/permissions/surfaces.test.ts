@@ -5,6 +5,7 @@ import { getPermissionSurfaces, permissionSurfaceById } from "./surfaces.js";
 function settings(overrides: Partial<Settings> = {}): Settings {
   return {
     theme: "system",
+    language: "auto",
     defaultProvider: "claude",
     defaultPeriod: "day",
     refreshInterval: 30,

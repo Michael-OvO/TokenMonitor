@@ -14,6 +14,7 @@
   import { setRemoteDeviceIncludeFlag } from "../../views/deviceStats.js";
   import { deviceDisplayNames, deviceIdentityKey, formatCost, formatTimeAgo } from "../../utils/format.js";
   import { logger } from "../../utils/logger.js";
+  import { tr } from "../../i18n/index.js";
   import ToggleSwitch from "../ToggleSwitch.svelte";
   import type {
     DeviceUsagePayload,
@@ -48,7 +49,7 @@
   let sshTestResults = $state<Record<string, SshTestResultType>>({});
   let sshTestingHost = $state<string | null>(null);
   let sshSyncing = $state(false);
-  let sshSyncResult = $state<{ total: number; msg: string } | null>(null);
+  let sshSyncResult = $state<{ total: number; msg: string; failed: boolean } | null>(null);
   let deviceUsage = $state<DeviceUsagePayload | null>(null);
   let deviceUsageLoading = $state(false);
   let deviceUsageError = $state<string | null>(null);
@@ -314,7 +315,11 @@
           connectedCount++;
           totalRecords += result.recordsSynced;
         }
-        sshSyncResult = { total: totalRecords, msg: `${connectedCount} of ${enabledHosts.length} SSH hosts connected` };
+        sshSyncResult = {
+          total: totalRecords,
+          msg: $tr.settings.sshConnectedProgress(connectedCount, enabledHosts.length),
+          failed: false,
+        };
       } catch (e) {
         if (destroyed) return;
         failedHosts.push(host.alias);
@@ -335,10 +340,18 @@
     await refreshActiveUsage();
     const elapsed = ((performance.now() - startTime) / 1000).toFixed(1);
     if (failedHosts.length > 0 || remoteSyncFailed) {
-      if (remoteSyncFailed) failedHosts.push("Auto Sync");
-      sshSyncResult = { total: totalRecords, msg: `Failed: ${failedHosts.join(", ")} (${elapsed}s)` };
+      if (remoteSyncFailed) failedHosts.push($tr.settings.autoSync);
+      sshSyncResult = {
+        total: totalRecords,
+        msg: $tr.settings.syncFailedSummary(failedHosts.join(", "), elapsed),
+        failed: true,
+      };
     } else {
-      sshSyncResult = { total: totalRecords, msg: `Finished syncing in ${elapsed}s` };
+      sshSyncResult = {
+        total: totalRecords,
+        msg: $tr.settings.syncFinishedSummary(elapsed),
+        failed: false,
+      };
     }
     logger.info("ssh", `Sync done: ${totalRecords} records, ${failedHosts.length} failures`);
     setTimeout(() => { if (!destroyed) sshSyncResult = null; }, 4000);
@@ -346,11 +359,11 @@
 
   function autoSyncDetail(device: AutoSyncDeviceRow): string {
     if (device.error_message) return device.error_message;
-    if (!device.has_usage) return "Saved include preference";
+    if (!device.has_usage) return $tr.settings.savedIncludePreference;
 
     const parts = [formatCost(device.total_cost)];
     if (device.last_synced) {
-      parts.push(`Synced ${formatTimeAgo(device.last_synced)}`);
+      parts.push($tr.settings.syncedAgo(formatTimeAgo(device.last_synced, $tr)));
     } else {
       parts.push(device.status);
     }
@@ -361,9 +374,9 @@
 <div class="block">
   <div class="devices-header">
     <button class="row collapsible-toggle" type="button" aria-expanded={devicesExpanded} onclick={() => (devicesExpanded = !devicesExpanded)}>
-      <span class="label">Remote Devices</span>
+      <span class="label">{$tr.settings.remoteDevices}</span>
       <span class="collapsible-right">
-        <span class="count">{activeRemoteDeviceCount} of {totalRemoteDeviceCount}</span>
+        <span class="count">{$tr.settings.ofCount(activeRemoteDeviceCount, totalRemoteDeviceCount)}</span>
         <svg class="collapsible-chevron" class:open={devicesExpanded} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="6 9 12 15 18 9"></polyline>
         </svg>
@@ -371,18 +384,18 @@
     </button>
     {#if !devicesExpanded && totalRemoteDeviceCount > 0}
       <button class="ssh-btn sync-collapsed" type="button" onclick={syncAllRemoteDevices} disabled={sshSyncing || sshTestingAll || sshTestingHost !== null}>
-        {sshSyncing ? "Syncing…" : "Sync All"}
+        {sshSyncing ? $tr.settings.syncing : $tr.settings.syncAll}
       </button>
     {/if}
   </div>
   <SettingsDisclosure open={devicesExpanded}>
     <div class="remote-content">
-      <section class="remote-section" aria-label="SSH hosts">
+      <section class="remote-section" aria-label={$tr.settings.sshHostsAria}>
         <div class="section-heading">
-          <span class="section-title">SSH Hosts</span>
-          <span class="section-count">{activeSshHostCount} of {sshHosts.length}</span>
+          <span class="section-title">{$tr.settings.sshHosts}</span>
+          <span class="section-count">{$tr.settings.ofCount(activeSshHostCount, sshHosts.length)}</span>
         </div>
-        <p class="section-description">Sync selected hosts and include their usage.</p>
+        <p class="section-description">{$tr.settings.sshHostsDesc}</p>
         <div class="ssh-hosts">
           {#each sshHosts as host (host.alias)}
             {@const configured = sshConfiguredHosts.find((h) => h.alias === host.alias)}
@@ -396,17 +409,17 @@
                 </div>
                 <ToggleSwitch
                   checked={isSshHostActive(configured)}
-                  label={`Sync and include ${name}`}
+                  label={$tr.settings.syncAndIncludeAria(name)}
                   onChange={(checked) => toggleSshHost(host.alias, checked)}
                 />
               </div>
               <div class="ssh-host-actions">
-                <button class="ssh-btn" type="button" aria-label={`Test connection to ${name}`} disabled={sshTestingHost !== null || sshTestingAll || sshSyncing} onclick={() => testSshHost(host.alias)}>
-                  {sshTestingHost === host.alias ? "Testing…" : "Test connection"}
+                <button class="ssh-btn" type="button" aria-label={$tr.settings.testConnectionAria(name)} disabled={sshTestingHost !== null || sshTestingAll || sshSyncing} onclick={() => testSshHost(host.alias)}>
+                  {sshTestingHost === host.alias ? $tr.settings.testing : $tr.settings.testConnection}
                 </button>
                 <span class="ssh-result" class:ssh-ok={result?.success} class:ssh-fail={result && !result.success} role="status" title={result?.message}>
                   {#if sshTestingHost !== host.alias && result}
-                    {result.success ? "Test passed" : "Test failed"}
+                    {result.success ? $tr.settings.testPassed : $tr.settings.testFailed}
                   {/if}
                 </span>
               </div>
@@ -416,19 +429,19 @@
             </div>
           {/each}
           {#if sshHosts.length === 0}
-            <div class="ssh-empty">No hosts found in ~/.ssh/config</div>
+            <div class="ssh-empty">{$tr.settings.noSshHosts}</div>
           {/if}
         </div>
       </section>
 
-      <section class="remote-section auto-section" aria-label="Auto Sync devices">
+      <section class="remote-section auto-section" aria-label={$tr.settings.autoSyncDevicesAria}>
         <div class="section-heading">
-          <span class="section-title">Auto Sync</span>
-          <span class="section-count">{activeAutoSyncDeviceCount} of {autoSyncDevices.length}</span>
+          <span class="section-title">{$tr.settings.autoSync}</span>
+          <span class="section-count">{$tr.settings.ofCount(activeAutoSyncDeviceCount, autoSyncDevices.length)}</span>
         </div>
-        <p class="section-description">Include synced devices in your usage.</p>
+        <p class="section-description">{$tr.settings.autoSyncDesc}</p>
         {#if deviceUsageLoading}
-          <div class="ssh-empty" role="status">Loading devices…</div>
+          <div class="ssh-empty" role="status">{$tr.settings.loadingDevices}</div>
         {:else if deviceUsageError}
           <div class="ssh-empty error-text" role="status">{deviceUsageError}</div>
         {:else if autoSyncDevices.length > 0}
@@ -442,14 +455,14 @@
                 </div>
                 <ToggleSwitch
                   checked={device.include_in_stats}
-                  label={`Include ${name} in usage`}
+                  label={$tr.settings.includeDeviceAria(name)}
                   onChange={(checked) => toggleRemoteDeviceInclude(device, checked)}
                 />
               </div>
             {/each}
           </div>
         {:else}
-          <div class="ssh-empty">No Auto Sync devices found</div>
+          <div class="ssh-empty">{$tr.settings.noAutoSyncDevices}</div>
         {/if}
       </section>
     </div>
@@ -457,17 +470,17 @@
     <div class="ssh-sync-row">
       <span class="ssh-sync-label" role="status">
         {#if sshSyncResult}
-          <span class="ssh-sync-status" class:ssh-sync-error={sshSyncResult.msg.startsWith("Failed")}>{sshSyncResult.msg}</span>
+          <span class="ssh-sync-status" class:ssh-sync-error={sshSyncResult.failed}>{sshSyncResult.msg}</span>
         {:else}
-          {activeRemoteDeviceCount} {activeRemoteDeviceCount === 1 ? "device" : "devices"} enabled
+          {$tr.settings.devicesEnabled(activeRemoteDeviceCount)}
         {/if}
       </span>
       <div class="ssh-sync-actions">
         <button class="ssh-btn sync-btn" type="button" onclick={testAllSshHosts} disabled={sshTestingAll || sshTestingHost !== null || sshSyncing || sshHosts.length === 0}>
-          {sshTestingAll ? "Testing…" : "Test All"}
+          {sshTestingAll ? $tr.settings.testing : $tr.settings.testAll}
         </button>
         <button class="ssh-btn sync-btn" type="button" onclick={syncAllRemoteDevices} disabled={sshSyncing || sshTestingAll || sshTestingHost !== null}>
-          {sshSyncing ? "Syncing…" : "Sync All"}
+          {sshSyncing ? $tr.settings.syncing : $tr.settings.syncAll}
         </button>
       </div>
     </div>

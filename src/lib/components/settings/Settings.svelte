@@ -24,7 +24,7 @@
   import type { ChannelInfo } from "../../stores/updater.js";
   import { isMacOS } from "../../utils/platform.js";
   import type { PermissionSurfaceId } from "../../permissions/surfaces.js";
-  import { currencySymbol } from "../../utils/format.js";
+  import { currencySymbol, formatRelativeTimestamp } from "../../utils/format.js";
   import { debounce } from "../../utils/debounce.js";
   import { logger } from "../../utils/logger.js";
   import { enable, disable, isEnabled } from "@tauri-apps/plugin-autostart";
@@ -46,6 +46,7 @@
     telemetryEnvSnippet,
     telemetryStatusView,
   } from "../../views/claudeTelemetry.js";
+  import { tr } from "../../i18n/index.js";
 
   interface Props {
     onBack: () => void;
@@ -91,9 +92,9 @@
   let otelBusy = $state(false);
   let otelError = $state<string | null>(null);
   let otelCopied = $state(false);
-  let otelView = $derived(telemetryStatusView(otelSetup, otelStatus));
-  let otelActionLabel = $derived(telemetryAction(otelSetup));
-  let otelConflict = $derived(telemetryConflictMessage(otelSetup));
+  let otelView = $derived(telemetryStatusView(otelSetup, otelStatus, $tr));
+  let otelActionLabel = $derived(telemetryAction(otelSetup, $tr));
+  let otelConflict = $derived(telemetryConflictMessage(otelSetup, $tr));
   let otelSnippet = $derived(telemetryEnvSnippet(otelStatus?.port ?? 53218));
   let privacyExpanded = $state(false);
   let cursorRetrying = $state(false);
@@ -140,12 +141,12 @@
     tone: "ok" | "warn" | "amber" | "neutral";
   };
   let updateStatus = $derived.by<UpdateStatus>(() => {
-    if (checking) return { label: "Checking…", tone: "neutral" };
+    if (checking) return { label: $tr.settings.checking, tone: "neutral" };
     const s = $updaterStore;
-    if (s.available) return { label: `v${s.available.version} available`, tone: "amber" };
-    if (s.lastCheckError) return { label: "Unable to check", tone: "warn" };
-    if (s.lastCheck) return { label: "Up to date", tone: "ok" };
-    return { label: "Not checked yet", tone: "neutral" };
+    if (s.available) return { label: $tr.settings.versionAvailable(s.available.version), tone: "amber" };
+    if (s.lastCheckError) return { label: $tr.settings.unableToCheck, tone: "warn" };
+    if (s.lastCheck) return { label: $tr.settings.upToDate, tone: "ok" };
+    return { label: $tr.settings.notCheckedYet, tone: "neutral" };
   });
 
   const currencies = [
@@ -159,7 +160,7 @@
   let defaultProviderOptions = $derived.by(() =>
     getVisibleHeaderProviders(hideUndetectedTabs(current.headerTabs, $detectedProviders)).map((provider) => ({
       value: provider,
-      label: current.headerTabs[provider].label,
+      label: provider === "all" ? $tr.settings.allTab : current.headerTabs[provider].label,
     })),
   );
 
@@ -204,9 +205,9 @@
   }
 
   function cursorStatusLabel(status: CursorAuthStatus | null): string {
-    if (!status?.configured) return "Not connected";
-    if (status.source === "official_api_key") return "Official API key";
-    return "Connected";
+    if (!status?.configured) return $tr.settings.notConnected;
+    if (status.source === "official_api_key") return $tr.settings.officialApiKey;
+    return $tr.settings.connected;
   }
 
   function cursorStatusTone(status: CursorAuthStatus | null): UpdateStatus["tone"] {
@@ -388,12 +389,7 @@
   }
 
   function formatRelativeTime(iso: string | null): string {
-    if (!iso) return "never";
-    const diff = Date.now() - new Date(iso).getTime();
-    if (diff < 60_000) return "just now";
-    if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
-    if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
-    return `${Math.floor(diff / 86_400_000)}d ago`;
+    return formatRelativeTimestamp(iso, $tr);
   }
 
   let resetStatus = $state<"idle" | "done" | "error">("idle");
@@ -491,7 +487,7 @@
   // ── Auto export ──
   /** Last path segment of the chosen folder, or a prompt when none is set. */
   function autoExportFolderLabel(path: string | null): string {
-    if (!path) return "Choose Folder…";
+    if (!path) return $tr.settings.chooseFolder;
     const parts = path.split(/[\\/]/).filter(Boolean);
     return parts[parts.length - 1] || path;
   }
@@ -550,10 +546,7 @@
     return !s.skippedVersions.includes(s.available.version);
   });
   const updateManualInstall = $derived($updaterStore.installMode === "manual");
-  const installingLabel = $derived.by(() => {
-    const percent = $updaterStore.progress?.percent;
-    return percent != null ? `Installing ${percent.toFixed(0)}%` : "Installing…";
-  });
+  const installingLabel = $derived($tr.settings.installingPercent($updaterStore.progress?.percent));
 
   async function onInstallUpdate() {
     const s = $updaterStore;
@@ -638,7 +631,7 @@
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <polyline points="15 18 9 12 15 6"></polyline>
       </svg>
-      <span>Settings</span>
+      <span>{$tr.settings.title}</span>
     </button>
     {#if appVersion}<span class="ver">v{appVersion}</span>{/if}
   </div>
@@ -655,11 +648,11 @@
           <line x1="8" y1="21" x2="16" y2="21"></line>
           <line x1="12" y1="17" x2="12" y2="21"></line>
         </svg>
-        Display
+        {$tr.settings.display}
       </div>
       <div class="card">
         <div class="row border">
-          <span class="label">Default Provider</span>
+          <span class="label">{$tr.settings.defaultProvider}</span>
           <SegmentedControl
             options={defaultProviderOptions}
             value={current.defaultProvider}
@@ -667,52 +660,52 @@
           />
         </div>
         <div class="row border">
-          <span class="label">Default Period</span>
+          <span class="label">{$tr.settings.defaultPeriod}</span>
           <SegmentedControl
             options={[
-              { value: "5h", label: "Usage" },
-              { value: "day", label: "Day" },
-              { value: "week", label: "Week" },
-              { value: "month", label: "Mo" },
+              { value: "5h", label: $tr.settings.periodUsage },
+              { value: "day", label: $tr.settings.periodDayShort },
+              { value: "week", label: $tr.settings.periodWeekShort },
+              { value: "month", label: $tr.settings.periodMonthShort },
             ]}
             value={current.defaultPeriod}
             onChange={handlePeriod}
           />
         </div>
         <div class="row border">
-          <span class="label">Period Mode</span>
+          <span class="label">{$tr.settings.periodMode}</span>
           <SegmentedControl
             options={[
-              { value: "todate", label: "To date" },
-              { value: "rolling", label: "Rolling" },
+              { value: "todate", label: $tr.settings.periodModeToDate },
+              { value: "rolling", label: $tr.settings.periodModeRolling },
             ]}
             value={current.rollingPeriods ? "rolling" : "todate"}
             onChange={handlePeriodMode}
           />
         </div>
-        <div class="row border" title="Breakdown by project and the chart's P (by project) split">
-          <span class="label">Projects</span>
+        <div class="row border" title={$tr.settings.projectsTooltip}>
+          <span class="label">{$tr.settings.projects}</span>
           <ToggleSwitch
             checked={current.showProjects}
             onChange={(checked) => updateSetting("showProjects", checked)}
           />
         </div>
-        <div class="row border" title="Weekly limits pace against today's planned share instead of elapsed time">
-          <span class="label">Daily Plan</span>
+        <div class="row border" title={$tr.settings.dailyPlanTooltip}>
+          <span class="label">{$tr.settings.dailyPlan}</span>
           <ToggleSwitch
             checked={current.showDailyPlan}
             onChange={(checked) => updateSetting("showDailyPlan", checked)}
           />
         </div>
         {#if current.showDailyPlan}
-        <div class="row border" title="Most of a weekly limit one day's plan asks for (×0.75 on weekends)">
-          <span class="label">Daily Cap</span>
+        <div class="row border" title={$tr.settings.dailyCapTooltip}>
+          <span class="label">{$tr.settings.dailyCap}</span>
           <SegmentedControl
             options={[
               { value: "15", label: "15%" },
               { value: "25", label: "25%" },
               { value: "40", label: "40%" },
-              { value: "100", label: "None" },
+              { value: "100", label: $tr.settings.dailyCapNone },
             ]}
             value={String(current.dailyQuotaCapPercent)}
             onChange={(v) => updateSetting("dailyQuotaCapPercent", Number(v))}
@@ -720,7 +713,7 @@
         </div>
         {/if}
         <div class="row border">
-          <span class="label">Currency</span>
+          <span class="label">{$tr.settings.currency}</span>
           <select
             class="currency-select"
             value={current.currency}
@@ -732,7 +725,7 @@
           </select>
         </div>
         <div class="row border">
-          <span class="label">Cost Alert</span>
+          <span class="label">{$tr.settings.costAlert}</span>
           <div class="cost-row-right">
             {#if costEnabled}
               <div class="cost-input">
@@ -771,7 +764,7 @@
           <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
           <circle cx="12" cy="12" r="3"></circle>
         </svg>
-        Visibility
+        {$tr.settings.visibility}
       </div>
       <div class="card">
         <HeaderTabsSettings />
@@ -793,7 +786,7 @@
           <path d="M8 13L8 22"></path>
           <path d="M3 18L13 18"></path>
         </svg>
-        Integrations
+        {$tr.settings.integrations}
       </div>
       <div class="card">
         <button class="row collapsible-toggle" type="button" aria-expanded={cursorExpanded} onclick={() => (cursorExpanded = !cursorExpanded)}>
@@ -809,7 +802,7 @@
         </button>
         <SettingsDisclosure open={cursorExpanded}>
           <div class="cursor-section">
-            <label class="label" for="cursor-api-key">Official API Key</label>
+            <label class="label" for="cursor-api-key">{$tr.settings.officialApiKey}</label>
             <input
               id="cursor-api-key"
               class="secret-input"
@@ -820,7 +813,7 @@
               oninput={(e) => handleCursorApiKeyInput((e.target as HTMLInputElement).value)}
             />
             <div class="hint">
-              Preferred path. Create an Admin API key in Cursor Dashboard settings, then paste it here.
+              {$tr.settings.cursorKeyHint}
             </div>
             <div class="cursor-actions">
               <button
@@ -828,18 +821,18 @@
                 class="secondary-btn"
                 onclick={openCursorDashboard}
               >
-                click me to find your cursor API key
+                {$tr.settings.cursorFindKeyBtn}
               </button>
               <button
                 type="button"
                 class="secondary-btn"
                 onclick={disconnectCursorAuth}
               >
-                Disconnect
+                {$tr.settings.disconnect}
               </button>
             </div>
             <div class="hint">
-              In Cursor Dashboard, open Settings → Advanced → Admin API Keys.
+              {$tr.settings.cursorDashboardHint}
             </div>
             {#if cursorAuthMessage || cursorAuthStatus?.lastWarning}
               <div class="cursor-message">{cursorAuthMessage ?? cursorAuthStatus?.lastWarning}</div>
@@ -851,7 +844,7 @@
                     disabled={cursorRetrying}
                     onclick={openCursorAndRetry}
                   >
-                    {cursorRetrying ? "Waiting for Cursor..." : "Open Cursor to refresh token"}
+                    {cursorRetrying ? $tr.settings.waitingForCursor : $tr.settings.openCursorToRefresh}
                   </button>
                 </div>
               {/if}
@@ -867,7 +860,7 @@
             if (otelExpanded) refreshOtelStatus();
           }}
         >
-          <span class="label label-nowrap"><ProviderLogo kind="claude" size={13} class="cursor-icon" />Headless Claude Code</span>
+          <span class="label label-nowrap"><ProviderLogo kind="claude" size={13} class="cursor-icon" />{$tr.settings.headlessClaudeCode}</span>
           <div class="collapsible-right">
             <span class="status status-{otelView.tone}">
               <span class="status-dot"></span>{otelView.label}
@@ -880,45 +873,39 @@
         <SettingsDisclosure open={otelExpanded}>
           <div class="cursor-section">
             <div class="hint" style="margin-top: 0;">
-              Records <code>claude -p --no-session-persistence</code> runs, which write no session log.
-              Turning this on adds four OpenTelemetry variables to the <code>env</code> of Claude's
-              <code>settings.json</code> (backed up first); turning it off removes them. Requests
-              made while TokenMonitor is closed are not recorded.
+              {$tr.settings.headlessClaudeHintBefore}<code>claude -p --no-session-persistence</code>{$tr.settings.headlessClaudeHintMiddle1}<code>env</code>{$tr.settings.headlessClaudeHintMiddle2}<code>settings.json</code>{$tr.settings.headlessClaudeHintAfter}
             </div>
             {#if otelConflict}<div class="cursor-message">{otelConflict}</div>{/if}
             {#if otelStatus && !otelStatus.listening}
-              <div class="cursor-message">Port {otelStatus.port} is in use{otelStatus.bindError ? `: ${otelStatus.bindError}` : ""}.</div>
+              <div class="cursor-message">{$tr.settings.portInUse(otelStatus.port, otelStatus.bindError)}</div>
             {/if}
             {#if otelError}<div class="cursor-message">{otelError}</div>{/if}
             <div class="cursor-actions" style="margin-top: 6px;">
               {#if otelActionLabel}
-                <button type="button" class="secondary-btn" disabled={otelBusy || (otelActionLabel === "Turn on" && !otelStatus?.listening)} onclick={toggleOtel}>{otelActionLabel}</button>
+                <button type="button" class="secondary-btn" disabled={otelBusy || (otelSetup?.state === "off" && !otelStatus?.listening)} onclick={toggleOtel}>{otelActionLabel}</button>
               {/if}
               <button type="button" class="secondary-btn" onclick={() => (otelScriptsExpanded = !otelScriptsExpanded)}>
-                Scripts that isolate settings
+                {$tr.settings.scriptsIsolateSettings}
               </button>
             </div>
             <SettingsDisclosure open={otelScriptsExpanded}>
               <div class="hint">
-                Runs started with <code>--setting-sources ""</code> ignore <code>settings.json</code>.
-                Pass these variables to their child processes instead:
+                {$tr.settings.scriptsIsolateHintBefore}<code>--setting-sources ""</code>{$tr.settings.scriptsIsolateHintMiddle}<code>settings.json</code>{$tr.settings.scriptsIsolateHintAfter}
               </div>
               <pre class="otel-snippet">{otelSnippet}</pre>
-              <button type="button" class="secondary-btn" onclick={copyOtelSnippet}>{otelCopied ? "Copied" : "Copy"}</button>
+              <button type="button" class="secondary-btn" onclick={copyOtelSnippet}>{otelCopied ? $tr.common.copied : $tr.common.copy}</button>
             </SettingsDisclosure>
           </div>
         </SettingsDisclosure>
         <div class="row border">
-          <span class="label">Codex Reset Watch</span>
+          <span class="label">{$tr.settings.codexResetWatch}</span>
           <ToggleSwitch
             checked={current.codexResetWatch}
             onChange={(checked) => updateSetting("codexResetWatch", checked)}
           />
         </div>
         <div class="hint reset-watch-hint">
-          Uses codex-reset.com's 24h/48h reset forecast to adjust Codex daily recommendations.
-          Checks at most every 10 min while shown; unavailable or expired forecasts use the normal plan.
-          Community estimates, not announcements; no usage or account data is sent.
+          {$tr.settings.codexResetWatchHint}
         </div>
       </div>
     </div>
@@ -930,11 +917,11 @@
           <circle cx="12" cy="12" r="3"></circle>
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
         </svg>
-        System
+        {$tr.settings.system}
       </div>
       <div class="card">
         <div class="row border">
-          <span class="label">Launch at Login</span>
+          <span class="label">{$tr.settings.launchAtLogin}</span>
           <ToggleSwitch
             checked={current.launchAtLogin}
             onChange={handleAutostart}
@@ -947,7 +934,7 @@
         {/if}
         {#if isMacOS()}
         <div class="row border">
-          <span class="label">Show Dock Icon</span>
+          <span class="label">{$tr.settings.showDockIcon}</span>
           <ToggleSwitch
             checked={current.showDockIcon}
             onChange={handleDockIcon}
@@ -955,34 +942,34 @@
         </div>
         {/if}
         <div class="row border">
-          <span class="label">Refresh</span>
+          <span class="label">{$tr.settings.refresh}</span>
           <SegmentedControl
             options={[
               { value: "30", label: "30s" },
               { value: "60", label: "1m" },
               { value: "300", label: "5m" },
-              { value: "0", label: "Off" },
+              { value: "0", label: $tr.settings.refreshOff },
             ]}
             value={String(current.refreshInterval)}
             onChange={handleRefresh}
           />
         </div>
         <div class="row border">
-          <span class="label">Debug Logging</span>
+          <span class="label">{$tr.settings.debugLogging}</span>
           <ToggleSwitch
             checked={current.debugLogging}
             onChange={handleDebugLogging}
           />
         </div>
         <div class="row border cache-row">
-          <span class="label">Cache</span>
+          <span class="label">{$tr.settings.cache}</span>
           <div class="cache-row-actions">
-            <button class="cache-btn" onclick={triggerImport} disabled={ioBusy}>Import</button>
-            <button class="cache-btn" onclick={exportUsage} disabled={ioBusy}>Export</button>
+            <button class="cache-btn" onclick={triggerImport} disabled={ioBusy}>{$tr.settings.importBtn}</button>
+            <button class="cache-btn" onclick={exportUsage} disabled={ioBusy}>{$tr.settings.exportBtn}</button>
             <button class="cache-btn" class:done={resetStatus === "done"} class:error={resetStatus === "error"} onclick={resetCache}>
-              {#if resetStatus === "done"}Cleared ✓
-              {:else if resetStatus === "error"}Failed
-              {:else}Clear{/if}
+              {#if resetStatus === "done"}{$tr.settings.clearedDone}
+              {:else if resetStatus === "error"}{$tr.settings.clearFailed}
+              {:else}{$tr.settings.clearBtn}{/if}
             </button>
             <CacheWarmupSettings />
           </div>
@@ -1000,12 +987,12 @@
           onchange={onImportFileSelected}
         />
         <div class="row auto-export-row">
-          <span class="label">Auto Sync</span>
+          <span class="label">{$tr.settings.autoSync}</span>
           <div class="auto-export-right">
             <button
               class="cache-btn auto-export-folder"
               type="button"
-              title={current.autoExportFolder ?? "Choose a destination folder"}
+              title={current.autoExportFolder ?? $tr.settings.chooseFolderTitle}
               onclick={changeAutoExportFolder}
             >{autoExportFolderLabel(current.autoExportFolder)}</button>
             <ToggleSwitch
@@ -1025,18 +1012,18 @@
           <polyline points="21 3 21 8 16 8"></polyline>
           <path d="M12 8v4l3 3"></path>
         </svg>
-        Updates
+        {$tr.settings.updates}
       </div>
       <div class="card">
         <div class="row border">
-          <span class="label">Automatic Updates</span>
+          <span class="label">{$tr.settings.automaticUpdates}</span>
           <ToggleSwitch
             checked={$updaterStore.autoCheckEnabled}
             onChange={(v) => setAutoCheck(v)}
           />
         </div>
         <div class="row border">
-          <span class="label">Current Version</span>
+          <span class="label">{$tr.settings.currentVersion}</span>
           <div class="value-group">
             <span class="value">v{$updaterStore.currentVersion}</span>
             <span class="status status-{updateStatus.tone}">
@@ -1045,7 +1032,7 @@
           </div>
         </div>
         <div class="row border">
-          <span class="label">Channel</span>
+          <span class="label">{$tr.settings.channel}</span>
           <select
             class="channel-select"
             value={$updaterStore.updateChannel}
@@ -1054,7 +1041,7 @@
           >
             {#if channels.length === 0}
               <option value={$updaterStore.updateChannel}>
-                {$updaterStore.updateChannel === "main" ? "Official" : $updaterStore.updateChannel}
+                {$updaterStore.updateChannel === "main" ? $tr.settings.official : $updaterStore.updateChannel}
               </option>
             {:else}
               {#each channels as ch (ch.id)}
@@ -1067,7 +1054,7 @@
           {/if}
         </div>
         <div class="row border">
-          <span class="label">Last Checked</span>
+          <span class="label">{$tr.settings.lastChecked}</span>
           <div class="value-group">
             <span class="value">{formatRelativeTime($updaterStore.lastCheck)}</span>
             <button
@@ -1075,8 +1062,8 @@
               class="refresh-btn"
               class:spinning={checking}
               disabled={checking}
-              aria-label="Check for updates"
-              title="Check for updates"
+              aria-label={$tr.settings.checkForUpdates}
+              title={$tr.settings.checkForUpdates}
               onclick={onCheckUpdatesNow}
             >
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1090,20 +1077,20 @@
         {#if updateAvailable}
           <div class="row update-install-row">
             <span class="label">
-              {updateManualInstall ? "Download" : "Install"} v{$updaterStore.available?.version}
+              {$tr.settings.installVersionLabel(updateManualInstall, $updaterStore.available?.version ?? "")}
             </span>
             <div class="value-group">
               {#if updateInstallError}
-                <span class="status status-warn"><span class="status-dot"></span>Failed</span>
-                <button class="update-btn primary" onclick={onInstallUpdate}>Retry</button>
-                <button class="update-btn" onclick={onCancelUpdate}>Cancel</button>
+                <span class="status status-warn"><span class="status-dot"></span>{$tr.settings.installFailed}</span>
+                <button class="update-btn primary" onclick={onInstallUpdate}>{$tr.common.retry}</button>
+                <button class="update-btn" onclick={onCancelUpdate}>{$tr.common.cancel}</button>
               {:else if updateInstalling}
                 <span class="value">{installingLabel}</span>
               {:else}
                 <button class="update-btn primary" onclick={onInstallUpdate}>
-                  {updateManualInstall ? "Download" : "Install"}
+                  {updateManualInstall ? $tr.settings.downloadUpdate : $tr.settings.installUpdate}
                 </button>
-                <button class="update-btn" onclick={onCancelUpdate}>Cancel</button>
+                <button class="update-btn" onclick={onCancelUpdate}>{$tr.common.cancel}</button>
               {/if}
             </div>
           </div>
@@ -1118,11 +1105,11 @@
           <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
           <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
         </svg>
-        Privacy & Permissions
+        {$tr.settings.privacyAndPermissions}
       </div>
       <div class="card">
         <button class="row collapsible-toggle" type="button" aria-expanded={privacyExpanded} onclick={() => (privacyExpanded = !privacyExpanded)}>
-          <span class="label">Permissions</span>
+          <span class="label">{$tr.settings.permissions}</span>
           <div class="collapsible-right">
             <svg class="collapsible-chevron" class:open={privacyExpanded} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="6 9 12 15 18 9"></polyline>
@@ -1144,7 +1131,7 @@
           <polyline points="16 17 21 12 16 7"></polyline>
           <line x1="21" y1="12" x2="9" y2="12"></line>
         </svg>
-        Quit TokenMonitor
+        {$tr.settings.quitApp}
       </button>
     </div>
   </div>

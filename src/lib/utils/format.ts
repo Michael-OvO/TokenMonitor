@@ -1,3 +1,13 @@
+/**
+ * Display formatting for amounts, tokens and times.
+ *
+ * Money and token counts use a fixed en-US style in every UI language on
+ * purpose: the tray title is formatted in Rust (`usage/money.rs`) the same way,
+ * so the popover and the menu bar never disagree. Words (relative times, and
+ * later duration units) come from the `Messages` catalog the caller passes in.
+ */
+import type { Messages } from "../i18n/messages.js";
+
 const CURRENCY_SYMBOLS: Record<string, string> = {
   USD: "$",
   EUR: "€",
@@ -104,12 +114,27 @@ export function formatAxisTokens(count: number): string {
   return `${Number(count.toFixed(1))}`;
 }
 
-export function formatTimeAgo(isoString: string): string {
+/** Short past offset from now, e.g. "5m ago" (footer, synced devices). */
+export function formatTimeAgo(isoString: string, t: Messages): string {
   const seconds = Math.floor((Date.now() - new Date(isoString).getTime()) / 1000);
-  if (seconds < 5) return "just now";
-  if (seconds < 60) return `${seconds}s ago`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  return `${Math.floor(seconds / 3600)}h ago`;
+  if (seconds < 5) return t.time.justNow;
+  if (seconds < 60) return t.time.secondsAgo(seconds);
+  if (seconds < 3600) return t.time.minutesAgo(Math.floor(seconds / 60));
+  return t.time.hoursAgo(Math.floor(seconds / 3600));
+}
+
+/** Nullable timestamp relative to `now`, e.g. "Last Checked" in Settings. */
+export function formatRelativeTimestamp(
+  iso: string | null,
+  t: Messages,
+  now: number = Date.now(),
+): string {
+  if (!iso) return t.time.never;
+  const diff = Math.max(0, now - new Date(iso).getTime());
+  if (diff < 60_000) return t.time.justNow;
+  if (diff < 3_600_000) return t.time.minutesAgo(Math.floor(diff / 60_000));
+  if (diff < 86_400_000) return t.time.hoursAgo(Math.floor(diff / 3_600_000));
+  return t.time.daysAgo(Math.floor(diff / 86_400_000));
 }
 
 export function formatResetsIn(isoString: string | null): string {

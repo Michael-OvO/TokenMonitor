@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { invoke } from "@tauri-apps/api/core";
   import {
     applyGlass,
     applyTheme,
@@ -15,16 +16,34 @@
   import { isMacOS, isWindows } from "../../utils/platform.js";
   import { logger } from "../../utils/logger.js";
   import type { DisplayScaleSetting } from "../../window/sizing.js";
+  import { applyLanguage, tr, type LanguageSetting } from "../../i18n/index.js";
   import SegmentedControl from "../SegmentedControl.svelte";
   import ToggleSwitch from "../ToggleSwitch.svelte";
 
-  const DISPLAY_SCALE_OPTIONS: { value: DisplayScaleSetting; label: string }[] = [
-    { value: "auto", label: "Auto" },
+  let displayScaleOptions = $derived<{ value: DisplayScaleSetting; label: string }[]>([
+    { value: "auto", label: $tr.settings.displaySizeAuto },
     { value: "1", label: "100%" },
     { value: "1.15", label: "115%" },
     { value: "1.3", label: "130%" },
     { value: "1.5", label: "150%" },
-  ];
+  ]);
+
+  let languageOptions = $derived<{ value: LanguageSetting; label: string }[]>([
+    { value: "auto", label: $tr.settings.langAuto },
+    { value: "zh-Hans", label: $tr.settings.langZhHans },
+    { value: "en", label: $tr.settings.langEn },
+  ]);
+
+  function handleLanguage(val: string) {
+    const language = val as LanguageSetting;
+    updateSetting("language", language);
+    // Rust names the tray menu and tells the float ball, neither of which
+    // reads the settings store.
+    const locale = applyLanguage(language);
+    invoke("set_language", { locale }).catch((e) =>
+      logger.warn("settings", `set_language failed: ${e}`),
+    );
+  }
 
   function handleDisplayScale(val: string) {
     logger.info("settings", `Display size: ${val}`);
@@ -67,31 +86,39 @@
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
     </svg>
-    Appearance
+    {$tr.settings.appearance}
   </div>
   <div class="card">
     <div class="row border">
-      <span class="label">Theme</span>
+      <span class="label">{$tr.settings.language}</span>
+      <SegmentedControl
+        options={languageOptions}
+        value={current.language}
+        onChange={handleLanguage}
+      />
+    </div>
+    <div class="row border">
+      <span class="label">{$tr.settings.theme}</span>
       <SegmentedControl
         options={[
-          { value: "light", label: "Light" },
-          { value: "dark", label: "Dark" },
-          { value: "system", label: "System" },
+          { value: "light", label: $tr.settings.themeLight },
+          { value: "dark", label: $tr.settings.themeDark },
+          { value: "system", label: $tr.settings.themeSystem },
         ]}
         value={current.theme}
         onChange={handleTheme}
       />
     </div>
     <div class="row border">
-      <span class="label">Display Size</span>
+      <span class="label">{$tr.settings.displaySize}</span>
       <SegmentedControl
-        options={DISPLAY_SCALE_OPTIONS}
+        options={displayScaleOptions}
         value={current.displayScale}
         onChange={handleDisplayScale}
       />
     </div>
     <div class="row border">
-      <span class="label">Brand Theming</span>
+      <span class="label">{$tr.settings.brandTheming}</span>
       <ToggleSwitch
         checked={current.brandTheming}
         onChange={handleBrandTheming}
@@ -99,7 +126,7 @@
     </div>
     {#if isMacOS() || isWindows()}
     <div class="row">
-      <span class="label">Glass Effect</span>
+      <span class="label">{$tr.settings.glassEffect}</span>
       <ToggleSwitch
         checked={current.glassEffect}
         onChange={handleGlassEffect}

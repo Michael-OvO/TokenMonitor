@@ -31,10 +31,16 @@ import {
 import { setCurrency } from "../utils/format.js";
 import { logger } from "../utils/logger.js";
 import { isLinux } from "../utils/platform.js";
+import {
+  DEFAULT_LANGUAGE,
+  SUPPORTED_LANGUAGES,
+  type LanguageSetting,
+} from "../i18n/locale.js";
 export type ClaudePlanTier = "Free" | "Pro" | "Max5x" | "Max20x" | "Custom";
 
 export interface Settings {
   theme: "light" | "dark" | "system";
+  language: LanguageSetting;
   defaultProvider: UsageProvider;
   defaultPeriod: DefaultPeriod;
   refreshInterval: number; // seconds: 30, 60, 300, 0 = off
@@ -164,6 +170,7 @@ export const DEFAULT_HEADER_TABS: HeaderTabs = createDefaultHeaderTabs();
 
 const DEFAULTS: Settings = {
   theme: SUPPORTED_THEMES[2],
+  language: DEFAULT_LANGUAGE,
   defaultProvider: DEFAULT_USAGE_PROVIDER,
   defaultPeriod: "day",
   refreshInterval: 30,
@@ -451,10 +458,20 @@ function normalizeTrayConfig(trayConfig?: Partial<TrayConfig> | null): TrayConfi
   };
 }
 
+/**
+ * Builds of the first i18n PR stored Simplified Chinese as "zh"; it is now the
+ * BCP 47 tag "zh-Hans" so a Traditional catalog can be added later.
+ */
+function normalizeLanguage(value: unknown): LanguageSetting {
+  const migrated = value === "zh" ? "zh-Hans" : value;
+  return normalizeStringChoice(migrated, SUPPORTED_LANGUAGES, DEFAULTS.language);
+}
+
 export function normalizeSettings(saved?: Partial<Settings> | null): Settings {
   const headerTabs = normalizeHeaderTabs(saved?.headerTabs);
   return {
     theme: normalizeStringChoice(saved?.theme, SUPPORTED_THEMES, DEFAULTS.theme),
+    language: normalizeLanguage(saved?.language),
     defaultProvider: resolveVisibleProvider(saved?.defaultProvider ?? DEFAULTS.defaultProvider, headerTabs),
     defaultPeriod: normalizeStringChoice(
       saved?.defaultPeriod,

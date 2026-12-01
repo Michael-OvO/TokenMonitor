@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatTimeAgo } from "../utils/format.js";
+  import { getMessages } from "../i18n/index.js";
   import { untrack } from "svelte";
   import { popoverVisible } from "../visibility.js";
   import type { UsagePayload } from "../types/index.js";
@@ -12,10 +13,13 @@
   }
   let { data, onSettings, onCalendar, onDevices }: Props = $props();
 
+  // The footer is not localized yet (follow-up PR); keep its English until then.
+  const footerMessages = getMessages("en");
+
   let refreshTick = $state(0);
   let timeAgo = $derived.by(() => {
     refreshTick;
-    return formatTimeAgo(data.last_updated);
+    return formatTimeAgo(data.last_updated, footerMessages);
   });
 
   // Update "time ago" every 10 seconds while shown, and at once on show.

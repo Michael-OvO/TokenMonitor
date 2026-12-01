@@ -1,5 +1,6 @@
 mod auto_hide;
 mod commands;
+mod i18n;
 mod logging;
 mod models;
 mod ops;
@@ -273,13 +274,19 @@ pub fn run() {
             usage::claude_otel::spawn();
 
             // Build tray menu (right-click on macOS/Windows, any click on Linux).
-            let show = MenuItemBuilder::with_id("show", "Show TokenMonitor").build(app)?;
-            let quit = MenuItemBuilder::with_id("quit", "Quit TokenMonitor").build(app)?;
+            // Named in the current language; `set_language` renames them.
+            let text = i18n::current().tray_menu();
+            let show = MenuItemBuilder::with_id("show", text.show).build(app)?;
+            let quit = MenuItemBuilder::with_id("quit", text.quit).build(app)?;
             let menu = MenuBuilder::new(app)
                 .item(&show)
                 .separator()
                 .item(&quit)
                 .build()?;
+            app.manage(i18n::TrayMenuItems {
+                show: show.clone(),
+                quit: quit.clone(),
+            });
 
             // The face is drawn from `tray::scene`: natively on the status item
             // on macOS (`tray::present::show_face` below), as a bitmap elsewhere.
@@ -512,6 +519,8 @@ pub fn run() {
             commands::config::set_auto_export_config,
             commands::config::set_refresh_interval,
             commands::config::set_currency,
+            commands::config::set_language,
+            commands::config::get_language,
             commands::config::set_period_config,
             commands::config::set_rate_limits_enabled,
             commands::config::set_usage_access_enabled,

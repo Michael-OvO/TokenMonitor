@@ -7,6 +7,18 @@
   <true/>
 
   <!--
+    Localizations the UI ships. The bundle has no .lproj folders; without this
+    list macOS may resolve the app to English, and WKWebView's
+    navigator.language then reports en-US even on a Chinese system, which
+    would keep the default "auto" language on English.
+  -->
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>en</string>
+    <string>zh-Hans</string>
+  </array>
+
+  <!--
     macOS TCC usage descriptions.
 
     TokenMonitor reads Claude Code and Codex CLI session logs from the user's

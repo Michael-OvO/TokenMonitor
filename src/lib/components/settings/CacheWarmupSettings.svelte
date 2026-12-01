@@ -4,6 +4,7 @@
   import { activeProvider, activePeriod } from "../../stores/usage.js";
   import { settings } from "../../stores/settings.js";
   import { resolveUsageScope } from "../../providerMetadata.js";
+  import { tr } from "../../i18n/index.js";
   import { get } from "svelte/store";
 
   type WarmupProgress = {
@@ -74,15 +75,15 @@
         {/if}
       </div>
     </div>
-    <button class="cancel-btn" type="button" onclick={cancelWarmup}>Cancel</button>
+    <button class="cancel-btn" type="button" onclick={cancelWarmup}>{$tr.common.cancel}</button>
   {:else if running}
-    <button class="warmup-btn running" type="button" disabled>Preparing...</button>
+    <button class="warmup-btn running" type="button" disabled>{$tr.settings.preparing}</button>
   {:else}
     <button class="warmup-btn" type="button" onclick={startWarmup}>
       {#if doneCount !== null}
-        Reloaded {doneCount}
+        {$tr.settings.reloadedCount(doneCount)}
       {:else}
-        Reload
+        {$tr.settings.reloadBtn}
       {/if}
     </button>
   {/if}

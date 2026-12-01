@@ -12,6 +12,10 @@
   import { resolveUsageScope } from "../providerMetadata.js";
   import { settings } from "../stores/settings.js";
   import { formatCost, formatModelCost, formatTimeAgo, deviceColor, deviceDisplayNames } from "../utils/format.js";
+  import { getMessages } from "../i18n/index.js";
+
+  // The devices view is not localized yet (follow-up PR); keep its English until then.
+  const devicesMessages = getMessages("en");
   import { activePeriod, activeOffset, activeProvider } from "../stores/usage.js";
   import type { DeviceUsagePayload, DeviceSummary } from "../types/index.js";
 
@@ -201,7 +205,7 @@
           </div>
 
           {#if !device.is_local && device.last_synced}
-            <div class="last-synced">Synced {formatTimeAgo(device.last_synced)}{#if device.remote_tz} · {formatTzOffset(device.remote_tz)}{/if}</div>
+            <div class="last-synced">Synced {formatTimeAgo(device.last_synced, devicesMessages)}{#if device.remote_tz} · {formatTzOffset(device.remote_tz)}{/if}</div>
           {/if}
 
           {#if device.error_message}

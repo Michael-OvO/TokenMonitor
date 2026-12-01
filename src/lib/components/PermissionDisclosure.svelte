@@ -3,6 +3,7 @@
   import { isMacOS } from "../utils/platform.js";
   import { getPermissionSurfaces } from "../permissions/surfaces.js";
   import type { PermissionSurfaceId } from "../permissions/surfaces.js";
+  import { tr } from "../i18n/index.js";
 
   interface Props {
     mode?: "settings";
@@ -39,7 +40,7 @@
       {/if}
       {#if mode === "settings" && onManage && MANAGEABLE_SURFACES.includes(surface.id)}
         <button type="button" class="permission-manage" onclick={() => onManage?.(surface.id)}>
-          Manage<span class="permission-manage-arrow" aria-hidden="true">→</span>
+          {$tr.settings.manage}<span class="permission-manage-arrow" aria-hidden="true">→</span>
         </button>
       {/if}
     </div>

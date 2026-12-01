@@ -21,6 +21,7 @@
   } from "../../types/index.js";
   import SegmentedControl from "../SegmentedControl.svelte";
   import ToggleSwitch from "../ToggleSwitch.svelte";
+  import { tr } from "../../i18n/index.js";
 
   let current = $derived($settings as SettingsType);
 
@@ -154,7 +155,7 @@
       <line x1="8" y1="21" x2="16" y2="21"></line>
       <line x1="12" y1="17" x2="12" y2="21"></line>
     </svg>
-    Status Displays
+    {$tr.settings.statusDisplays}
   </div>
 
   <div class="card">
@@ -163,7 +164,7 @@
       <div class="preview-row">
         <!-- Menu Bar -->
         <div class="preview-col">
-          <span class="preview-label">Menu Bar</span>
+          <span class="preview-label">{$tr.settings.menuBar}</span>
           <div class="tray-preview">
             <div class="tp-inner">
               <svg class="tp-icon" width="14" height="14" viewBox="0 0 44 44" fill="none">
@@ -194,7 +195,7 @@
         <!-- Floating Ball -->
         {#if usesFloatingStatusWidget() && current.floatBall}
           <div class="preview-col">
-            <span class="preview-label">Floating Ball</span>
+            <span class="preview-label">{$tr.settings.floatingBall}</span>
             <div class="fb-preview">
               <div class="fb-capsule">
                 <div class="fb-panel">
@@ -225,7 +226,7 @@
     {#if usesFloatingStatusWidget()}
       <div class="section border-top">
         <div class="row">
-          <span class="label">Floating Ball</span>
+          <span class="label">{$tr.settings.floatingBall}</span>
           <ToggleSwitch
             checked={current.floatBall}
             onChange={handleFloatBall}
@@ -237,13 +238,13 @@
     <!-- Bars card — tray and floating-ball bars are configured separately -->
     <div class="section border-top">
       <div class="row" class:border={usesFloatingStatusWidget() && current.floatBall}>
-        <span class="label">{usesFloatingStatusWidget() && current.floatBall ? "Menu Bar Bars" : "Bars"}</span>
+        <span class="label">{usesFloatingStatusWidget() && current.floatBall ? $tr.settings.menuBarBars : $tr.settings.bars}</span>
         <div class="provider-chips">
           <button
             class="chip off-chip"
             class:active={previewBarProviders.length === 0}
             onclick={() => applyBarProviders([])}
-          >Off</button>
+          >{$tr.settings.barsOff}</button>
           {#each RATE_LIMIT_PROVIDER_ORDER as provider}
             <button
               class="chip"
@@ -256,13 +257,13 @@
       </div>
       {#if usesFloatingStatusWidget() && current.floatBall}
         <div class="row">
-          <span class="label">Floating Ball Bars</span>
+          <span class="label">{$tr.settings.floatingBallBars}</span>
           <div class="provider-chips">
             <button
               class="chip off-chip"
               class:active={previewFloatBallBarProviders.length === 0}
               onclick={() => applyFloatBallBarProviders([])}
-            >Off</button>
+            >{$tr.settings.barsOff}</button>
             {#each RATE_LIMIT_PROVIDER_ORDER as provider}
               <button
                 class="chip"
@@ -279,14 +280,14 @@
     <!-- Percentages card -->
     <div class="section border-top">
       <div class="row border">
-        <span class="label">Show Percentages</span>
+        <span class="label">{$tr.settings.showPercentages}</span>
         <ToggleSwitch
           checked={current.trayConfig.showPercentages}
           onChange={(checked) => handleTrayConfig("showPercentages", checked)}
         />
       </div>
       <div class="row" class:dim={!current.trayConfig.showPercentages}>
-        <span class="label">Format</span>
+        <span class="label">{$tr.settings.format}</span>
         <SegmentedControl
           options={[
             { value: "compact", label: compactPercentagePreview },
@@ -301,14 +302,14 @@
     <!-- Cost card -->
     <div class="section border-top">
       <div class="row border">
-        <span class="label">Show Cost</span>
+        <span class="label">{$tr.settings.showCostOption}</span>
         <ToggleSwitch
           checked={current.trayConfig.showCost}
           onChange={(checked) => handleTrayConfig("showCost", checked)}
         />
       </div>
       <div class="row" class:dim={!current.trayConfig.showCost}>
-        <span class="label">Precision</span>
+        <span class="label">{$tr.settings.precision}</span>
         <SegmentedControl
           options={[
             { value: "whole", label: "$17" },
