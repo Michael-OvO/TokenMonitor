@@ -66,8 +66,8 @@ describe("telemetryAction / telemetryConflictMessage", () => {
       label: "已开启 · 5分钟前",
       tone: "ok",
     });
-    expect(telemetryAction({ state: "on" }, ZH)).toBe("关闭");
-    expect(telemetryAction({ state: "off" }, ZH)).toBe("开启");
+    expect(telemetryAction({ state: "on" }, ZH)).toBe("关闭记录");
+    expect(telemetryAction({ state: "off" }, ZH)).toBe("开启记录");
     expect(telemetryConflictMessage({ state: "conflict", key: "K", value: "V" }, ZH)).toContain("settings.json");
   });
 });
