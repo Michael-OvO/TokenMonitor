@@ -2315,13 +2315,11 @@ mod tests {
     #[test]
     fn month_payload_preserves_input_output_tokens_after_range_filtering() {
         let dir = TempDir::new().unwrap();
-        let now = Local::now();
-        let current_month = NaiveDate::from_ymd_opt(now.year(), now.month(), 1).unwrap();
-        let later_month = if now.month() == 12 {
-            NaiveDate::from_ymd_opt(now.year() + 1, 1, 1).unwrap()
-        } else {
-            NaiveDate::from_ymd_opt(now.year(), now.month() + 1, 1).unwrap()
-        };
+        // Last month, a complete one: the current month ends now, so a fixed
+        // hour of its first day is in the future for a run before it.
+        let today = Local::now().date_naive();
+        let later_month = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap();
+        let current_month = later_month.pred_opt().unwrap().with_day(1).unwrap();
         let current_ts = local_timestamp(current_month, 11);
         let later_ts = local_timestamp(later_month, 11);
         let content = format!(
@@ -2331,7 +2329,7 @@ mod tests {
         write_file(&dir.path().join("session.jsonl"), &content);
 
         let parser = UsageParser::with_claude_dir(dir.path().to_path_buf());
-        let payload = get_provider_data(&parser, "claude", "month", 0).unwrap();
+        let payload = get_provider_data(&parser, "claude", "month", -1).unwrap();
 
         assert_eq!(payload.input_tokens, 123);
         assert_eq!(payload.output_tokens, 45);
@@ -2343,13 +2341,10 @@ mod tests {
         let claude_dir = TempDir::new().unwrap();
         let codex_dir = TempDir::new().unwrap();
 
-        let now = Local::now();
-        let target_month = NaiveDate::from_ymd_opt(now.year(), now.month(), 1).unwrap();
-        let later_month = if now.month() == 12 {
-            NaiveDate::from_ymd_opt(now.year() + 1, 1, 1).unwrap()
-        } else {
-            NaiveDate::from_ymd_opt(now.year(), now.month() + 1, 1).unwrap()
-        };
+        // Last month, a complete one (see above).
+        let today = Local::now().date_naive();
+        let later_month = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap();
+        let target_month = later_month.pred_opt().unwrap().with_day(1).unwrap();
 
         let claude_ts = local_timestamp(target_month, 10);
         let claude_content = format!(
@@ -2374,7 +2369,7 @@ mod tests {
             claude_dir.path().to_path_buf(),
             codex_dir.path().to_path_buf(),
         );
-        let change_events = load_change_events_for_period(&parser, "all", "month", 0);
+        let change_events = load_change_events_for_period(&parser, "all", "month", -1);
 
         assert_eq!(
             change_events.len(),
