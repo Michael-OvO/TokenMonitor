@@ -2851,6 +2851,7 @@ impl UsageParser {
             usage_source: UsageSource::Parser,
             usage_warning: Self::provider_usage_warning(provider),
             period_label: String::new(),
+            period_range: None,
             has_earlier_data: false,
             change_stats: None,
             subagent_stats: None,
@@ -2956,6 +2957,7 @@ impl UsageParser {
             usage_source: UsageSource::Parser,
             usage_warning: Self::provider_usage_warning(provider),
             period_label: String::new(),
+            period_range: None,
             has_earlier_data: false,
             change_stats: None,
             subagent_stats: None,
@@ -3074,6 +3076,7 @@ impl UsageParser {
             usage_source: UsageSource::Parser,
             usage_warning: Self::provider_usage_warning(provider),
             period_label: String::new(),
+            period_range: None,
             has_earlier_data: false,
             change_stats: None,
             subagent_stats: None,
@@ -3263,6 +3266,7 @@ impl UsageParser {
             usage_source: UsageSource::Parser,
             usage_warning: Self::provider_usage_warning(provider),
             period_label: String::new(),
+            period_range: None,
             has_earlier_data: check_earlier
                 && period != "5h"
                 && (self.has_entries_before(provider, start.date_naive())
@@ -3417,6 +3421,7 @@ impl UsageParser {
             usage_source: UsageSource::Parser,
             usage_warning: Self::provider_usage_warning(provider),
             period_label: String::new(),
+            period_range: None,
             has_earlier_data: false,
             change_stats: None,
             subagent_stats: None,
