@@ -91,6 +91,8 @@
   import Settings from "./lib/components/settings/Settings.svelte";
   import Calendar from "./lib/components/Calendar.svelte";
   import DateNav from "./lib/components/DateNav.svelte";
+  import { tr } from "./lib/i18n/index.js";
+  import { formatPeriodLabel } from "./lib/utils/format.js";
   import DevicesView from "./lib/components/DevicesView.svelte";
   import SingleDeviceView from "./lib/components/SingleDeviceView.svelte";
   import UpdateBanner from "./lib/components/UpdateBanner.svelte";
@@ -230,7 +232,7 @@
   let headerToggleOptions = $derived.by(() =>
     getVisibleHeaderProviders(headerTabs).map((value) => ({
       value,
-      label: headerTabs[value].label,
+      label: value === ALL_USAGE_PROVIDER_ID ? $tr.common.allTab : headerTabs[value].label,
     })),
   );
   let visibleUsableRateLimitProviders = $derived.by(() =>
@@ -310,25 +312,27 @@
   });
 
   function emptyPeriodLabel(p: UsagePeriod, o: number): string {
+    const t = $tr.popover;
     if (o === 0) {
-      if (p === "day") return "Clean slate today";
-      if (p === "week") return "Nothing this week yet";
-      if (p === "month") return "Nothing this month yet";
-      return "No usage yet";
+      if (p === "day") return t.emptyToday;
+      if (p === "week") return t.emptyThisWeek;
+      if (p === "month") return t.emptyThisMonth;
+      return t.emptyYet;
     }
-    if (p === "day") return "A quiet day";
-    return "No usage data for this period";
+    if (p === "day") return t.emptyPastDay;
+    return t.emptyPastPeriod;
   }
 
   function providerNotInstalledTitle(p: UsageProvider): string {
-    return `${getUsageProviderTitle(p)} not installed`;
+    return $tr.popover.notInstalledTitle(getUsageProviderTitle(p));
   }
 
   function providerNotInstalledHint(p: UsageProvider): string {
-    if (p === "claude") return "Install Claude Code CLI to start tracking usage.";
-    if (p === "codex") return "Install Codex CLI to start tracking usage.";
-    if (p === "cursor") return "Install Cursor IDE to start tracking usage.";
-    return "Install the provider to start tracking usage.";
+    const t = $tr.popover;
+    if (p === "claude") return t.installClaudeHint;
+    if (p === "codex") return t.installCodexHint;
+    if (p === "cursor") return t.installCursorHint;
+    return t.installProviderHint;
   }
 
   async function loadInitialData() {
@@ -994,7 +998,7 @@
         <div class="edge-fade top" aria-hidden="true"></div>
         {#if period !== "5h" && data}
           <DateNav
-            periodLabel={data.period_label}
+            periodLabel={formatPeriodLabel(data, $tr)}
             hasEarlierData={data.has_earlier_data}
             isAtPresent={offset === 0}
             onBack={() => handleOffsetChange(-1)}
@@ -1005,7 +1009,7 @@
         {#if placeholderLoading}
           <div class="loading">
             <div class="spinner"></div>
-            <div class="loading-text">Loading data...</div>
+            <div class="loading-text">{$tr.popover.loadingData}</div>
           </div>
         {:else}
           <div class="data-content" style:animation-name={dataTransitionCounter > 1 ? 'contentFade' : 'none'}>
@@ -1013,11 +1017,11 @@
           {#if data.usage_warning && data.usage_warning !== dismissedWarningText}
             <div class="usage-warning">
               <div class="usage-warning-header">
-                <div class="usage-warning-title">Usage warning</div>
+                <div class="usage-warning-title">{$tr.popover.usageWarningTitle}</div>
                 <button
                   class="usage-warning-dismiss"
                   onclick={() => { dismissedWarningText = data?.usage_warning ?? null; }}
-                  aria-label="Dismiss warning"
+                  aria-label={$tr.popover.dismissWarningAria}
                 >&times;</button>
               </div>
               <div class="usage-warning-text">{data.usage_warning}</div>
@@ -1026,18 +1030,18 @@
           {#if refreshError}
             <div class="usage-warning">
               <div class="usage-warning-header">
-                <div class="usage-warning-title">Refresh failed</div>
+                <div class="usage-warning-title">{$tr.popover.refreshFailedTitle}</div>
                 <button
                   class="usage-warning-dismiss"
                   onclick={() => usageRefreshError.set(null)}
-                  aria-label="Dismiss refresh error"
+                  aria-label={$tr.popover.dismissRefreshErrorAria}
                 >&times;</button>
               </div>
               <div class="usage-warning-text">{refreshError}</div>
               <button
                 class="usage-warning-retry"
                 onclick={() => fetchData(provider, period, offset, { silent: true })}
-              >Retry</button>
+              >{$tr.common.retry}</button>
             </div>
           {/if}
           <div class="hr"></div>
@@ -1164,7 +1168,7 @@
     {:else}
       <div class="loading">
         <div class="spinner"></div>
-        <div class="loading-text">Loading data...</div>
+        <div class="loading-text">{$tr.popover.loadingData}</div>
       </div>
     {/if}
   </div>

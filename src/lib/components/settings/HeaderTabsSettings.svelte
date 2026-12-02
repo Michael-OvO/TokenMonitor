@@ -49,7 +49,7 @@
     HEADER_TAB_FIELDS.filter(({ provider }) => current.headerTabs[provider].enabled).map(
       ({ provider }) => ({
         value: provider,
-        label: provider === "all" ? $tr.settings.allTab : (DEFAULT_HEADER_TABS[provider]?.label ?? provider),
+        label: provider === "all" ? $tr.common.allTab : (DEFAULT_HEADER_TABS[provider]?.label ?? provider),
       }),
     ),
   );
@@ -133,7 +133,7 @@
         {#each HEADER_TAB_FIELDS as tab}
           {@const enabled = current.headerTabs[tab.provider].enabled}
           {@const lastEnabled = enabled && countEnabled() <= 1}
-          {@const displayTitle = tab.provider === "all" ? $tr.settings.allTab : tab.title}
+          {@const displayTitle = tab.provider === "all" ? $tr.common.allTab : tab.title}
           <button
             type="button"
             class="chip"

@@ -160,7 +160,7 @@
   let defaultProviderOptions = $derived.by(() =>
     getVisibleHeaderProviders(hideUndetectedTabs(current.headerTabs, $detectedProviders)).map((provider) => ({
       value: provider,
-      label: provider === "all" ? $tr.settings.allTab : current.headerTabs[provider].label,
+      label: provider === "all" ? $tr.common.allTab : current.headerTabs[provider].label,
     })),
   );
 

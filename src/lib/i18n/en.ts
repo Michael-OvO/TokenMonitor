@@ -1,7 +1,18 @@
-import type { Messages } from "./messages.js";
+import type { DateParts, Messages } from "./messages.js";
+
+const MONTHS = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+/** Full month name, as chrono's `%B`. */
+const month = (d: DateParts) => MONTHS[d.month - 1];
+/** "Nov 24", as chrono's `%b %-d`. */
+const shortDay = (d: DateParts) => `${month(d).slice(0, 3)} ${d.day}`;
 
 export const en = {
   common: {
+    allTab: "All",
     retry: "Retry",
     cancel: "Cancel",
     copy: "Copy",
@@ -15,6 +26,15 @@ export const en = {
     minutesAgo: (n) => `${n}m ago`,
     hoursAgo: (n) => `${n}h ago`,
     daysAgo: (n) => `${n}d ago`,
+    dayLabel: (d) => `${month(d)} ${d.day}, ${d.year}`,
+    spanLabel: (start, end) => {
+      if (start.year !== end.year) return `${shortDay(start)}, ${start.year} \u2013 ${shortDay(end)}, ${end.year}`;
+      if (start.month !== end.month) return `${shortDay(start)} \u2013 ${shortDay(end)}, ${end.year}`;
+      return `${shortDay(start)} \u2013 ${end.day}, ${end.year}`;
+    },
+    monthLabel: (d) => `${month(d)} ${d.year}`,
+    yearLabel: (year) => `${year}`,
+    rangeLabel: (start, end) => `${shortDay(start)}, ${start.year} \u2013 ${shortDay(end)}, ${end.year}`,
   },
 
   floatBall: {
@@ -22,9 +42,47 @@ export const en = {
     toggleAria: "Toggle floating status widget",
   },
 
+  popover: {
+    tabUsage: "Usage",
+    tabToday: "Today",
+    tabWeekToDate: "WTD",
+    tabMonthToDate: "MTD",
+    tabYearToDate: "YTD",
+    tabLast24h: "Last 24h",
+    tabLast7d: "Last 7d",
+    tabLastMonth: "Last month",
+    tabLastYear: "Last year",
+
+    previousPeriodAria: "Previous period",
+    currentPeriodAria: "Return to current period",
+    nextPeriodAria: "Next period",
+
+    cached: "cached",
+    devicesAria: "Devices",
+    calendarAria: "Calendar",
+    settingsAria: "Settings",
+
+    loadingData: "Loading data...",
+    emptyToday: "Clean slate today",
+    emptyThisWeek: "Nothing this week yet",
+    emptyThisMonth: "Nothing this month yet",
+    emptyYet: "No usage yet",
+    emptyPastDay: "A quiet day",
+    emptyPastPeriod: "No usage data for this period",
+    notInstalledTitle: (provider) => `${provider} not installed`,
+    installClaudeHint: "Install Claude Code CLI to start tracking usage.",
+    installCodexHint: "Install Codex CLI to start tracking usage.",
+    installCursorHint: "Install Cursor IDE to start tracking usage.",
+    installProviderHint: "Install the provider to start tracking usage.",
+
+    usageWarningTitle: "Usage warning",
+    dismissWarningAria: "Dismiss warning",
+    refreshFailedTitle: "Refresh failed",
+    dismissRefreshErrorAria: "Dismiss refresh error",
+  },
+
   settings: {
     // General
-    allTab: "All",
     displaySizeAuto: "Auto",
     refreshOff: "Off",
     barsOff: "Off",

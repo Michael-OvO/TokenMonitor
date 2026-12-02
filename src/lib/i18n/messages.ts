@@ -8,9 +8,18 @@
  * Entries that take arguments are functions so their parameters are type
  * checked. Keep them to formatting: they must never branch on a language code.
  */
+/** A calendar date as its parts; `month` is 1–12. */
+export interface DateParts {
+  year: number;
+  month: number;
+  day: number;
+}
+
 export interface Messages {
   /** Words that mean exactly the same on every screen. */
   common: {
+    /** The header tab that sums every provider. */
+    allTab: string;
     retry: string;
     cancel: string;
     copy: string;
@@ -25,6 +34,17 @@ export interface Messages {
     minutesAgo: (n: number) => string;
     hoursAgo: (n: number) => string;
     daysAgo: (n: number) => string;
+    /**
+     * Date bar text for `UsagePayload.period_range`, one function per `kind`.
+     * English matches the label Rust writes (`commands/period.rs`) exactly.
+     */
+    dayLabel: (date: DateParts) => string;
+    /** Calendar span; names the shared year (and month) only once. */
+    spanLabel: (start: DateParts, end: DateParts) => string;
+    monthLabel: (date: DateParts) => string;
+    yearLabel: (year: number) => string;
+    /** Rolling window; both ends in full. */
+    rangeLabel: (start: DateParts, end: DateParts) => string;
   };
 
   /** Float ball window. It reads no settings; Rust tells it the language. */
@@ -33,10 +53,54 @@ export interface Messages {
     toggleAria: string;
   };
 
+  /** Main popover: period tabs, date bar, footer, loading and empty states. */
+  popover: {
+    // Period tabs (calendar "to date" mode, then rolling mode)
+    tabUsage: string;
+    tabToday: string;
+    tabWeekToDate: string;
+    tabMonthToDate: string;
+    tabYearToDate: string;
+    tabLast24h: string;
+    tabLast7d: string;
+    tabLastMonth: string;
+    tabLastYear: string;
+
+    // Date bar
+    previousPeriodAria: string;
+    currentPeriodAria: string;
+    nextPeriodAria: string;
+
+    // Footer
+    cached: string;
+    devicesAria: string;
+    calendarAria: string;
+    settingsAria: string;
+
+    // Loading and empty states
+    loadingData: string;
+    emptyToday: string;
+    emptyThisWeek: string;
+    emptyThisMonth: string;
+    emptyYet: string;
+    emptyPastDay: string;
+    emptyPastPeriod: string;
+    notInstalledTitle: (provider: string) => string;
+    installClaudeHint: string;
+    installCodexHint: string;
+    installCursorHint: string;
+    installProviderHint: string;
+
+    // Warning banners (their body text comes from Rust and stays English)
+    usageWarningTitle: string;
+    dismissWarningAria: string;
+    refreshFailedTitle: string;
+    dismissRefreshErrorAria: string;
+  };
+
   /** Settings screen. */
   settings: {
     // General
-    allTab: string;
     displaySizeAuto: string;
     refreshOff: string;
     barsOff: string;

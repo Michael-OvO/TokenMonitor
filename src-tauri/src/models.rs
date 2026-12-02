@@ -1,4 +1,4 @@
-use chrono::Local;
+use chrono::{Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
@@ -36,7 +36,12 @@ pub struct UsagePayload {
     pub from_cache: bool,
     pub usage_source: UsageSource,
     pub usage_warning: Option<String>,
+    /// English text for the date bar, e.g. "Nov 24 – 30, 2025".
     pub period_label: String,
+    /// The dates behind `period_label`, so the UI can word them in its own
+    /// language. `None` for the 5h view and for payloads cached by older builds.
+    #[serde(default)]
+    pub period_range: Option<PeriodRange>,
     pub has_earlier_data: bool,
     pub change_stats: Option<ChangeStats>,
     pub subagent_stats: Option<crate::stats::subagent::SubagentStats>,
@@ -52,6 +57,33 @@ pub struct UsagePayload {
     /// True when Cursor remote data is still being fetched asynchronously.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cursor_loading: bool,
+}
+
+/// How a period's dates are written; picked by `commands::period`, which also
+/// writes the English `period_label` from it.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PeriodRangeKind {
+    /// One day: "December 2, 2026".
+    Day,
+    /// Calendar span that writes the shared month and year once:
+    /// "Nov 24 – 30, 2025". Calendar weeks, and the current week, month and
+    /// year up to today.
+    Span,
+    /// One calendar month: "December 2026".
+    Month,
+    /// One calendar year: "2026".
+    Year,
+    /// Rolling window, both ends in full: "May 25, 2024 – May 25, 2025".
+    Range,
+}
+
+/// Inclusive local dates a period covers, serialized as `YYYY-MM-DD`.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+pub struct PeriodRange {
+    pub kind: PeriodRangeKind,
+    pub start: NaiveDate,
+    pub end: NaiveDate,
 }
 
 impl Default for UsagePayload {
@@ -75,6 +107,7 @@ impl Default for UsagePayload {
             usage_source: UsageSource::Parser,
             usage_warning: None,
             period_label: String::new(),
+            period_range: None,
             has_earlier_data: false,
             change_stats: None,
             subagent_stats: None,

@@ -79,6 +79,9 @@ export function shallowPayloadEqual(a: UsagePayload, b: UsagePayload): boolean {
       model.pricing_available === b.model_breakdown[i]?.pricing_available,
     ) &&
     a.period_label === b.period_label &&
+    a.period_range?.kind === b.period_range?.kind &&
+    a.period_range?.start === b.period_range?.start &&
+    a.period_range?.end === b.period_range?.end &&
     a.has_earlier_data === b.has_earlier_data &&
     a.usage_warning === b.usage_warning &&
     (a.device_breakdown?.length ?? 0) === (b.device_breakdown?.length ?? 0) &&

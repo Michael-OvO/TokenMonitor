@@ -2,6 +2,7 @@ import type { Messages } from "./messages.js";
 
 export const zhHans = {
   common: {
+    allTab: "全部",
     retry: "重试",
     cancel: "取消",
     copy: "复制",
@@ -15,6 +16,17 @@ export const zhHans = {
     minutesAgo: (n) => `${n}分钟前`,
     hoursAgo: (n) => `${n}小时前`,
     daysAgo: (n) => `${n}天前`,
+    dayLabel: (d) => `${d.year}年${d.month}月${d.day}日`,
+    spanLabel: (start, end) => {
+      const from = `${start.year}年${start.month}月${start.day}日`;
+      if (start.year !== end.year) return `${from} \u2013 ${end.year}年${end.month}月${end.day}日`;
+      if (start.month !== end.month) return `${from} \u2013 ${end.month}月${end.day}日`;
+      return `${from} \u2013 ${end.day}日`;
+    },
+    monthLabel: (d) => `${d.year}年${d.month}月`,
+    yearLabel: (year) => `${year}年`,
+    rangeLabel: (start, end) =>
+      `${start.year}年${start.month}月${start.day}日 \u2013 ${end.year}年${end.month}月${end.day}日`,
   },
 
   floatBall: {
@@ -22,9 +34,47 @@ export const zhHans = {
     toggleAria: "展开或收起悬浮状态组件",
   },
 
+  popover: {
+    tabUsage: "限额",
+    tabToday: "今日",
+    tabWeekToDate: "本周至今",
+    tabMonthToDate: "本月至今",
+    tabYearToDate: "今年至今",
+    tabLast24h: "近24小时",
+    tabLast7d: "近7天",
+    tabLastMonth: "近1个月",
+    tabLastYear: "近1年",
+
+    previousPeriodAria: "上一周期",
+    currentPeriodAria: "回到当前周期",
+    nextPeriodAria: "下一周期",
+
+    cached: "已缓存",
+    devicesAria: "设备",
+    calendarAria: "日历",
+    settingsAria: "设置",
+
+    loadingData: "正在加载数据…",
+    emptyToday: "今天还没有用量",
+    emptyThisWeek: "本周还没有用量",
+    emptyThisMonth: "本月还没有用量",
+    emptyYet: "还没有用量",
+    emptyPastDay: "这一天没有用量",
+    emptyPastPeriod: "这段时间没有用量数据",
+    notInstalledTitle: (provider) => `${provider} 未安装`,
+    installClaudeHint: "安装 Claude Code CLI 后开始统计用量。",
+    installCodexHint: "安装 Codex CLI 后开始统计用量。",
+    installCursorHint: "安装 Cursor IDE 后开始统计用量。",
+    installProviderHint: "安装该提供方后开始统计用量。",
+
+    usageWarningTitle: "用量警告",
+    dismissWarningAria: "关闭警告",
+    refreshFailedTitle: "刷新失败",
+    dismissRefreshErrorAria: "关闭刷新失败提示",
+  },
+
   settings: {
     // General
-    allTab: "全部",
     displaySizeAuto: "自动",
     refreshOff: "关闭",
     barsOff: "关闭",

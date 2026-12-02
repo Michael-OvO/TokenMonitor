@@ -6,7 +6,8 @@
  * so the popover and the menu bar never disagree. Words (relative times, and
  * later duration units) come from the `Messages` catalog the caller passes in.
  */
-import type { Messages } from "../i18n/messages.js";
+import type { DateParts, Messages } from "../i18n/messages.js";
+import type { UsagePayload } from "../types/index.js";
 
 const CURRENCY_SYMBOLS: Record<string, string> = {
   USD: "$",
@@ -121,6 +122,46 @@ export function formatTimeAgo(isoString: string, t: Messages): string {
   if (seconds < 60) return t.time.secondsAgo(seconds);
   if (seconds < 3600) return t.time.minutesAgo(Math.floor(seconds / 60));
   return t.time.hoursAgo(Math.floor(seconds / 3600));
+}
+
+/** `YYYY-MM-DD` as parts, or null unless it names a real calendar date. */
+function dateParts(iso: string): DateParts | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return null;
+  const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  // Round-trip through UTC so month 13 or Feb 30 is rejected, not rolled over.
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return null;
+  return { year, month, day };
+}
+
+/**
+ * Date bar text for a payload, worded from `period_range`. Falls back to the
+ * English `period_label` when the range is missing (a payload cached by an
+ * older build); the next refresh brings the range.
+ */
+export function formatPeriodLabel(
+  payload: Pick<UsagePayload, "period_label" | "period_range">,
+  t: Messages,
+): string {
+  const range = payload.period_range;
+  const start = range ? dateParts(range.start) : null;
+  const end = range ? dateParts(range.end) : null;
+  if (!range || !start || !end) return payload.period_label;
+  switch (range.kind) {
+    case "day":
+      return t.time.dayLabel(start);
+    case "span":
+      return t.time.spanLabel(start, end);
+    case "month":
+      return t.time.monthLabel(start);
+    case "year":
+      return t.time.yearLabel(start.year);
+    case "range":
+      return t.time.rangeLabel(start, end);
+    default:
+      return payload.period_label;
+  }
 }
 
 /** Nullable timestamp relative to `now`, e.g. "Last Checked" in Settings. */

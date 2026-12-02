@@ -321,6 +321,7 @@ fn parser_payload_for_period_with(
         )
     };
     payload.period_label = bounds.period_label.clone();
+    payload.period_range = bounds.period_range;
 
     Ok(payload)
 }

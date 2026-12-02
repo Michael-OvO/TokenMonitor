@@ -572,6 +572,14 @@ describe("shallowPayloadEqual", () => {
     expect(shallowPayloadEqual(a, b)).toBe(false);
   });
 
+  it("returns false when only the period range differs", async () => {
+    const { shallowPayloadEqual } = await loadUsageModule();
+    const a = makePayload({ period_range: { kind: "span", start: "2026-11-30", end: "2026-12-01" } });
+    const b = makePayload({ period_range: { kind: "span", start: "2026-11-30", end: "2026-12-02" } });
+    expect(shallowPayloadEqual(a, b)).toBe(false);
+    expect(shallowPayloadEqual(a, makePayload({ period_range: null }))).toBe(false);
+  });
+
   it("returns false when model breakdown costs differ", async () => {
     const { shallowPayloadEqual } = await loadUsageModule();
     const a = makePayload({

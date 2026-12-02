@@ -1,4 +1,4 @@
-use crate::models::RateLimitsPayload;
+use crate::models::{PeriodRange, PeriodRangeKind, RateLimitsPayload};
 use chrono::{DateTime, Datelike, Duration, Local, Months, NaiveDate, TimeZone, Weekday};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -63,6 +63,8 @@ fn local_midnight(date: NaiveDate) -> DateTime<Local> {
 pub(crate) struct PeriodBounds {
     pub start: NaiveDate,
     pub period_label: String,
+    /// Dates behind `period_label`; `None` for the 5h view and ad-hoc ranges.
+    pub period_range: Option<PeriodRange>,
     /// Inclusive start instant. Calendar periods: local midnight of `start`.
     pub range_start: DateTime<Local>,
     /// Exclusive end instant; current to-date and rolling windows end now.
@@ -70,12 +72,26 @@ pub(crate) struct PeriodBounds {
 }
 
 impl PeriodBounds {
-    fn from_dates(start: NaiveDate, end: NaiveDate, period_label: String) -> Self {
+    /// Calendar period `[start, end)`; the label is written from `range`.
+    fn from_dates(start: NaiveDate, end: NaiveDate, range: PeriodRange) -> Self {
         Self {
             range_start: local_midnight(start),
             range_end: local_midnight(end),
             start,
-            period_label,
+            period_label: format_period_range(range),
+            period_range: Some(range),
+        }
+    }
+
+    /// Instant range whose label is written from `range`.
+    fn from_range_dated(
+        range_start: DateTime<Local>,
+        range_end: DateTime<Local>,
+        range: PeriodRange,
+    ) -> Self {
+        Self {
+            period_range: Some(range),
+            ..Self::from_range(range_start, range_end, format_period_range(range))
         }
     }
 
@@ -88,6 +104,7 @@ impl PeriodBounds {
         Self {
             start,
             period_label,
+            period_range: None,
             range_start,
             range_end,
         }
@@ -209,12 +226,12 @@ fn rolling_bounds(period: &str, offset: i32, now: DateTime<Local>) -> Option<Per
     };
     let end = shift(offset)?;
     let start = shift(offset.checked_sub(1)?)?;
-    let label = format!(
-        "{} \u{2013} {}",
-        start.format("%b %-d, %Y"),
-        end.format("%b %-d, %Y")
-    );
-    Some(PeriodBounds::from_range(start, end, label))
+    let range = PeriodRange {
+        kind: PeriodRangeKind::Range,
+        start: start.date_naive(),
+        end: end.date_naive(),
+    };
+    Some(PeriodBounds::from_range_dated(start, end, range))
 }
 
 fn shift_months(d: NaiveDate, months: i32) -> Option<NaiveDate> {
@@ -252,7 +269,11 @@ fn resolve_period_bounds_configured(
             Ok(PeriodBounds::from_dates(
                 target,
                 target + Duration::days(1),
-                format_day_label(target),
+                PeriodRange {
+                    kind: PeriodRangeKind::Day,
+                    start: target,
+                    end: target,
+                },
             ))
         }
         "week" => {
@@ -264,7 +285,11 @@ fn resolve_period_bounds_configured(
             Ok(PeriodBounds::from_dates(
                 target_monday,
                 end,
-                format_week_label(target_monday, target_sunday),
+                PeriodRange {
+                    kind: PeriodRangeKind::Span,
+                    start: target_monday,
+                    end: target_sunday,
+                },
             ))
         }
         "month" => {
@@ -276,7 +301,11 @@ fn resolve_period_bounds_configured(
             Ok(PeriodBounds::from_dates(
                 start,
                 end,
-                format_month_label(start),
+                PeriodRange {
+                    kind: PeriodRangeKind::Month,
+                    start,
+                    end: end - Duration::days(1),
+                },
             ))
         }
         "year" => {
@@ -294,19 +323,32 @@ fn resolve_period_bounds_configured(
             Ok(PeriodBounds::from_dates(
                 start,
                 end,
-                format_year_label(target_year),
+                PeriodRange {
+                    kind: PeriodRangeKind::Year,
+                    start,
+                    end: end - Duration::days(1),
+                },
             ))
         }
         _ => Err(format!("Unknown period: {period}")),
     }?;
     if period != "5h" && offset == 0 {
-        bounds = PeriodBounds::from_range(
+        // Up to now: a span from the period's first day, or just today when
+        // the period starts today (a Monday, the 1st, Jan 1), so the label
+        // never reads "Nov 30 – 30".
+        let start = bounds.start;
+        let kind = if start == today {
+            PeriodRangeKind::Day
+        } else {
+            PeriodRangeKind::Span
+        };
+        bounds = PeriodBounds::from_range_dated(
             bounds.range_start,
             now,
-            if period == "day" {
-                format_day_label(today)
-            } else {
-                format_week_label(bounds.start, today)
+            PeriodRange {
+                kind,
+                start,
+                end: today,
             },
         );
     }
@@ -325,6 +367,21 @@ pub(crate) fn compute_date_bounds(period: &str, offset: i32) -> Option<(NaiveDat
             };
         (b.start, end)
     })
+}
+
+/// English label for `range`; the UI words the same dates in other languages.
+pub(crate) fn format_period_range(range: PeriodRange) -> String {
+    match range.kind {
+        PeriodRangeKind::Day => format_day_label(range.start),
+        PeriodRangeKind::Span => format_week_label(range.start, range.end),
+        PeriodRangeKind::Month => format_month_label(range.start),
+        PeriodRangeKind::Year => format_year_label(range.start.year()),
+        PeriodRangeKind::Range => format!(
+            "{} \u{2013} {}",
+            range.start.format("%b %-d, %Y"),
+            range.end.format("%b %-d, %Y")
+        ),
+    }
 }
 
 pub(crate) fn format_day_label(date: NaiveDate) -> String {
@@ -463,6 +520,154 @@ mod tests {
         assert!(!bounds.period_label.contains(':'));
         assert_eq!(bounds.range_end, now);
         assert!(!bounds.contains_timestamp(local(2025, 5, 26, 0, 0)));
+    }
+
+    fn date(year: i32, month: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(year, month, day).unwrap()
+    }
+
+    fn range(kind: PeriodRangeKind, start: NaiveDate, end: NaiveDate) -> Option<PeriodRange> {
+        Some(PeriodRange { kind, start, end })
+    }
+
+    #[test]
+    fn period_range_carries_the_dates_behind_each_label() {
+        // Tuesday, Dec 2 2026.
+        let now = local(2026, 12, 2, 15, 0);
+        let at = |period: &str, offset: i32| {
+            resolve_period_bounds_at(period, offset, now, None).unwrap()
+        };
+
+        let today = at("day", 0);
+        assert_eq!(
+            today.period_range,
+            range(PeriodRangeKind::Day, date(2026, 12, 2), date(2026, 12, 2))
+        );
+        assert_eq!(today.period_label, "December 2, 2026");
+
+        // The current week, month and year run up to today as a span.
+        let week = at("week", 0);
+        assert_eq!(
+            week.period_range,
+            range(PeriodRangeKind::Span, date(2026, 11, 30), date(2026, 12, 2))
+        );
+        assert_eq!(week.period_label, "Nov 30 \u{2013} Dec 2, 2026");
+        let month = at("month", 0);
+        assert_eq!(
+            month.period_range,
+            range(PeriodRangeKind::Span, date(2026, 12, 1), date(2026, 12, 2))
+        );
+        assert_eq!(month.period_label, "Dec 1 \u{2013} 2, 2026");
+        let year = at("year", 0);
+        assert_eq!(
+            year.period_range,
+            range(PeriodRangeKind::Span, date(2026, 1, 1), date(2026, 12, 2))
+        );
+        assert_eq!(year.period_label, "Jan 1 \u{2013} Dec 2, 2026");
+
+        // Past periods keep their whole calendar range.
+        let past_day = at("day", -1);
+        assert_eq!(
+            past_day.period_range,
+            range(PeriodRangeKind::Day, date(2026, 12, 1), date(2026, 12, 1))
+        );
+        let last_week = at("week", -1);
+        assert_eq!(
+            last_week.period_range,
+            range(
+                PeriodRangeKind::Span,
+                date(2026, 11, 23),
+                date(2026, 11, 29)
+            )
+        );
+        assert_eq!(last_week.period_label, "Nov 23 \u{2013} 29, 2026");
+        let last_month = at("month", -1);
+        assert_eq!(
+            last_month.period_range,
+            range(
+                PeriodRangeKind::Month,
+                date(2026, 11, 1),
+                date(2026, 11, 30)
+            )
+        );
+        assert_eq!(last_month.period_label, "November 2026");
+        let last_year = at("year", -1);
+        assert_eq!(
+            last_year.period_range,
+            range(PeriodRangeKind::Year, date(2025, 1, 1), date(2025, 12, 31))
+        );
+        assert_eq!(last_year.period_label, "2025");
+
+        assert_eq!(at("5h", 0).period_range, None);
+    }
+
+    #[test]
+    fn period_range_spans_a_new_year_and_a_monday_start() {
+        // Week of Dec 29 2025 – Jan 4 2026.
+        let now = local(2026, 1, 7, 9, 0);
+        let week = resolve_period_bounds_at("week", -1, now, None).unwrap();
+        assert_eq!(
+            week.period_range,
+            range(PeriodRangeKind::Span, date(2025, 12, 29), date(2026, 1, 4))
+        );
+        assert_eq!(week.period_label, "Dec 29, 2025 \u{2013} Jan 4, 2026");
+
+        // On a Monday the current week is just today, written as one day.
+        let monday = local(2026, 11, 30, 9, 0);
+        let wtd = resolve_period_bounds_at("week", 0, monday, None).unwrap();
+        assert_eq!(
+            wtd.period_range,
+            range(PeriodRangeKind::Day, date(2026, 11, 30), date(2026, 11, 30))
+        );
+        assert_eq!(wtd.period_label, "November 30, 2026");
+
+        // Likewise the month on the 1st and the year on Jan 1.
+        let first = local(2026, 12, 1, 9, 0);
+        let mtd = resolve_period_bounds_at("month", 0, first, None).unwrap();
+        assert_eq!(mtd.period_label, "December 1, 2026");
+        let new_year = local(2026, 1, 1, 9, 0);
+        let ytd = resolve_period_bounds_at("year", 0, new_year, None).unwrap();
+        assert_eq!(
+            ytd.period_range,
+            range(PeriodRangeKind::Day, date(2026, 1, 1), date(2026, 1, 1))
+        );
+        // The bounds still cover the whole day so far.
+        assert_eq!(ytd.range_start, local(2026, 1, 1, 0, 0));
+    }
+
+    #[test]
+    fn rolling_period_range_writes_both_ends() {
+        let now = local(2025, 5, 25, 15, 42);
+        let bounds =
+            resolve_period_bounds_configured("year", 0, now, None, Weekday::Mon, true).unwrap();
+        assert_eq!(
+            bounds.period_range,
+            range(PeriodRangeKind::Range, date(2024, 5, 25), date(2025, 5, 25))
+        );
+        assert_eq!(
+            bounds.period_label,
+            format_period_range(bounds.period_range.unwrap())
+        );
+    }
+
+    #[test]
+    fn period_range_serializes_as_plain_dates_and_old_payloads_still_load() {
+        let json = serde_json::to_value(PeriodRange {
+            kind: PeriodRangeKind::Span,
+            start: date(2026, 11, 24),
+            end: date(2026, 11, 30),
+        })
+        .unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"kind": "span", "start": "2026-11-24", "end": "2026-11-30"})
+        );
+
+        // A payload cached before the field existed.
+        let mut old = serde_json::to_value(crate::models::UsagePayload::default()).unwrap();
+        old.as_object_mut().unwrap().remove("period_range");
+        let loaded: crate::models::UsagePayload = serde_json::from_value(old).unwrap();
+        assert_eq!(loaded.period_range, None);
     }
 
     #[test]
