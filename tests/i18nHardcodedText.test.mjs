@@ -18,6 +18,10 @@ const LOCALIZED_SVELTE_FILES = [
   "src/lib/components/settings/SshHostsSettings.svelte",
   "src/lib/components/settings/TrayConfigSettings.svelte",
   "src/lib/components/PermissionDisclosure.svelte",
+  "src/lib/components/DateNav.svelte",
+  "src/lib/components/Footer.svelte",
+  "src/lib/components/TimeTabs.svelte",
+  "src/lib/components/Toggle.svelte",
 ];
 
 /** Brand names and non-translatable literal tokens allowed in template text. */

@@ -31,7 +31,10 @@ export interface UsagePayload {
   from_cache: boolean;
   usage_source: UsageSource;
   usage_warning: string | null;
+  /** English date bar text; `period_range` carries the dates for other languages. */
   period_label: string;
+  /** Absent for the 5h view and for payloads cached by older builds. */
+  period_range?: PeriodRange | null;
   has_earlier_data: boolean;
   change_stats: ChangeStats | null;
   subagent_stats: SubagentStats | null;
@@ -42,6 +45,16 @@ export interface UsagePayload {
   device_chart_buckets: ChartBucket[] | null;
   provider_detected: boolean | null;
   cursor_loading?: boolean;
+}
+
+/** How a period's dates are written; mirrors `PeriodRangeKind` in `models.rs`. */
+export type PeriodRangeKind = "day" | "span" | "month" | "year" | "range";
+
+/** Inclusive local dates (`YYYY-MM-DD`) behind `UsagePayload.period_label`. */
+export interface PeriodRange {
+  kind: PeriodRangeKind;
+  start: string;
+  end: string;
 }
 
 export interface ChartBucket {

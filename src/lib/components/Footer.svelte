@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatTimeAgo } from "../utils/format.js";
-  import { getMessages } from "../i18n/index.js";
+  import { tr } from "../i18n/index.js";
   import { untrack } from "svelte";
   import { popoverVisible } from "../visibility.js";
   import type { UsagePayload } from "../types/index.js";
@@ -13,13 +13,10 @@
   }
   let { data, onSettings, onCalendar, onDevices }: Props = $props();
 
-  // The footer is not localized yet (follow-up PR); keep its English until then.
-  const footerMessages = getMessages("en");
-
   let refreshTick = $state(0);
   let timeAgo = $derived.by(() => {
     refreshTick;
-    return formatTimeAgo(data.last_updated, footerMessages);
+    return formatTimeAgo(data.last_updated, $tr);
   });
 
   // Update "time ago" every 10 seconds while shown, and at once on show.
@@ -35,11 +32,11 @@
 
 <div class="ft2">
   <span class="ft-ts">
-    {#if data.from_cache}cached · {/if}{timeAgo}
+    {#if data.from_cache}{$tr.popover.cached} · {/if}{timeAgo}
   </span>
   <div class="ft-actions">
     {#if onDevices}
-    <button class="gear" onclick={onDevices} aria-label="Devices">
+    <button class="gear" onclick={onDevices} aria-label={$tr.popover.devicesAria}>
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
         <line x1="8" y1="21" x2="16" y2="21"></line>
@@ -47,7 +44,7 @@
       </svg>
     </button>
     {/if}
-    <button class="gear" onclick={onCalendar} aria-label="Calendar">
+    <button class="gear" onclick={onCalendar} aria-label={$tr.popover.calendarAria}>
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
         <line x1="16" y1="2" x2="16" y2="6"></line>
@@ -55,7 +52,7 @@
         <line x1="3" y1="10" x2="21" y2="10"></line>
       </svg>
     </button>
-    <button class="gear" onclick={onSettings} aria-label="Settings">
+    <button class="gear" onclick={onSettings} aria-label={$tr.popover.settingsAria}>
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="12" cy="12" r="3"></circle>
         <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>

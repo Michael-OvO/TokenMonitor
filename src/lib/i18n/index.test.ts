@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
 import { settings, normalizeSettings } from "../stores/settings.js";
-import { formatRelativeTimestamp, formatTimeAgo } from "../utils/format.js";
+import { formatPeriodLabel, formatRelativeTimestamp, formatTimeAgo } from "../utils/format.js";
 import {
   CATALOG,
   applyLanguage,
@@ -155,5 +155,50 @@ describe("relative time words come from the catalog", () => {
     expect(formatTimeAgo("2026-11-30T11:59:58Z", ZH)).toBe("刚刚");
     expect(formatTimeAgo("2026-11-30T11:59:30Z", ZH)).toBe("30秒前");
     expect(formatTimeAgo("2026-11-30T11:55:00Z", ZH)).toBe("5分钟前");
+  });
+});
+
+// ── Date bar ────────────────────────────────────────────────────────
+
+describe("date bar text comes from period_range", () => {
+  const EN = getMessages("en");
+  const ZH = getMessages("zh-Hans");
+  const label = (kind: "day" | "span" | "month" | "year" | "range", start: string, end: string, t = EN) =>
+    formatPeriodLabel({ period_label: "(rust)", period_range: { kind, start, end } }, t);
+
+  // Same inputs and outputs as the Rust tests in `commands/period.rs`.
+  it("writes English exactly as Rust writes period_label", () => {
+    expect(label("day", "2026-12-02", "2026-12-02")).toBe("December 2, 2026");
+    expect(label("span", "2026-11-30", "2026-12-02")).toBe("Nov 30 – Dec 2, 2026");
+    expect(label("span", "2026-12-01", "2026-12-02")).toBe("Dec 1 – 2, 2026");
+    expect(label("span", "2026-01-01", "2026-12-02")).toBe("Jan 1 – Dec 2, 2026");
+    expect(label("span", "2026-11-23", "2026-11-29")).toBe("Nov 23 – 29, 2026");
+    expect(label("span", "2025-12-29", "2026-01-04")).toBe("Dec 29, 2025 – Jan 4, 2026");
+    expect(label("span", "2026-11-30", "2026-11-30")).toBe("Nov 30 – 30, 2026");
+    expect(label("month", "2026-11-01", "2026-11-30")).toBe("November 2026");
+    expect(label("year", "2025-01-01", "2025-12-31")).toBe("2025");
+    expect(label("range", "2024-05-25", "2025-05-25")).toBe("May 25, 2024 – May 25, 2025");
+    expect(label("span", "2026-09-07", "2026-09-13")).toBe("Sep 7 – 13, 2026");
+  });
+
+  it("writes zh-Hans dates with the year kept on every span", () => {
+    expect(label("day", "2026-12-02", "2026-12-02", ZH)).toBe("2026年12月2日");
+    expect(label("span", "2026-11-24", "2026-11-30", ZH)).toBe("2026年11月24日 – 30日");
+    expect(label("span", "2026-11-30", "2026-12-02", ZH)).toBe("2026年11月30日 – 12月2日");
+    expect(label("span", "2025-12-29", "2026-01-04", ZH)).toBe("2025年12月29日 – 2026年1月4日");
+    expect(label("month", "2026-11-01", "2026-11-30", ZH)).toBe("2026年11月");
+    expect(label("year", "2025-01-01", "2025-12-31", ZH)).toBe("2025年");
+    expect(label("range", "2024-05-25", "2025-05-25", ZH)).toBe("2024年5月25日 – 2025年5月25日");
+  });
+
+  it("falls back to period_label without a usable range", () => {
+    expect(formatPeriodLabel({ period_label: "December 2026", period_range: null }, ZH)).toBe("December 2026");
+    expect(formatPeriodLabel({ period_label: "December 2026" }, ZH)).toBe("December 2026");
+    expect(formatPeriodLabel({ period_label: "x", period_range: { kind: "day", start: "bad", end: "bad" } }, ZH)).toBe("x");
+    // Well-formed but impossible dates fall back too, instead of throwing.
+    for (const bad of ["2026-13-01", "2026-00-10", "2026-02-30", "2026-11-00"]) {
+      expect(formatPeriodLabel({ period_label: "x", period_range: { kind: "span", start: bad, end: bad } }, EN)).toBe("x");
+      expect(formatPeriodLabel({ period_label: "x", period_range: { kind: "day", start: bad, end: bad } }, ZH)).toBe("x");
+    }
   });
 });

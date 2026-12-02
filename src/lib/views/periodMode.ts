@@ -1,11 +1,13 @@
+import type { Messages } from "../i18n/messages.js";
 import type { UsagePeriod } from "../types/index.js";
 
-export function periodTabs(rolling: boolean): Array<{ value: UsagePeriod; label: string }> {
+export function periodTabs(rolling: boolean, t: Messages): Array<{ value: UsagePeriod; label: string }> {
+  const p = t.popover;
   return [
-    { value: "5h", label: "Usage" },
-    { value: "day", label: rolling ? "Last 24h" : "Today" },
-    { value: "week", label: rolling ? "Last 7d" : "WTD" },
-    { value: "month", label: rolling ? "Last month" : "MTD" },
-    { value: "year", label: rolling ? "Last year" : "YTD" },
+    { value: "5h", label: p.tabUsage },
+    { value: "day", label: rolling ? p.tabLast24h : p.tabToday },
+    { value: "week", label: rolling ? p.tabLast7d : p.tabWeekToDate },
+    { value: "month", label: rolling ? p.tabLastMonth : p.tabMonthToDate },
+    { value: "year", label: rolling ? p.tabLastYear : p.tabYearToDate },
   ];
 }

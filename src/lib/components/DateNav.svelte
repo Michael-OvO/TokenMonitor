@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tr } from "../i18n/index.js";
+
   interface Props {
     periodLabel: string;
     hasEarlierData: boolean;
@@ -16,7 +18,7 @@
     class:disabled={!hasEarlierData}
     disabled={!hasEarlierData}
     onclick={onBack}
-    aria-label="Previous period"
+    aria-label={$tr.popover.previousPeriodAria}
   >&#8249;</button>
 
   <button
@@ -24,7 +26,7 @@
     class:clickable={!isAtPresent}
     onclick={onReset}
     disabled={isAtPresent}
-    aria-label="Return to current period"
+    aria-label={$tr.popover.currentPeriodAria}
   >{periodLabel}</button>
 
   <button
@@ -32,7 +34,7 @@
     class:disabled={isAtPresent}
     disabled={isAtPresent}
     onclick={onForward}
-    aria-label="Next period"
+    aria-label={$tr.popover.nextPeriodAria}
   >&#8250;</button>
 </div>
 
