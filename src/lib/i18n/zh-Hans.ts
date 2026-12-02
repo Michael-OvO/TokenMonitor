@@ -49,7 +49,7 @@ export const zhHans = {
     currentPeriodAria: "回到当前周期",
     nextPeriodAria: "下一周期",
 
-    cached: "缓存",
+    cached: "已缓存",
     devicesAria: "设备",
     calendarAria: "日历",
     settingsAria: "设置",

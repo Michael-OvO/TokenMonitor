@@ -174,7 +174,6 @@ describe("date bar text comes from period_range", () => {
     expect(label("span", "2026-01-01", "2026-12-02")).toBe("Jan 1 – Dec 2, 2026");
     expect(label("span", "2026-11-23", "2026-11-29")).toBe("Nov 23 – 29, 2026");
     expect(label("span", "2025-12-29", "2026-01-04")).toBe("Dec 29, 2025 – Jan 4, 2026");
-    expect(label("span", "2026-11-30", "2026-11-30")).toBe("Nov 30 – 30, 2026");
     expect(label("month", "2026-11-01", "2026-11-30")).toBe("November 2026");
     expect(label("year", "2025-01-01", "2025-12-31")).toBe("2025");
     expect(label("range", "2024-05-25", "2025-05-25")).toBe("May 25, 2024 – May 25, 2025");

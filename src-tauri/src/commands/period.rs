@@ -333,11 +333,14 @@ fn resolve_period_bounds_configured(
         _ => Err(format!("Unknown period: {period}")),
     }?;
     if period != "5h" && offset == 0 {
-        // Up to now: the day itself, or a span from the period's first day.
-        let (kind, start) = if period == "day" {
-            (PeriodRangeKind::Day, today)
+        // Up to now: a span from the period's first day, or just today when
+        // the period starts today (a Monday, the 1st, Jan 1), so the label
+        // never reads "Nov 30 – 30".
+        let start = bounds.start;
+        let kind = if start == today {
+            PeriodRangeKind::Day
         } else {
-            (PeriodRangeKind::Span, bounds.start)
+            PeriodRangeKind::Span
         };
         bounds = PeriodBounds::from_range_dated(
             bounds.range_start,
@@ -609,18 +612,27 @@ mod tests {
         );
         assert_eq!(week.period_label, "Dec 29, 2025 \u{2013} Jan 4, 2026");
 
-        // On a Monday the current week starts and ends today.
+        // On a Monday the current week is just today, written as one day.
         let monday = local(2026, 11, 30, 9, 0);
         let wtd = resolve_period_bounds_at("week", 0, monday, None).unwrap();
         assert_eq!(
             wtd.period_range,
-            range(
-                PeriodRangeKind::Span,
-                date(2026, 11, 30),
-                date(2026, 11, 30)
-            )
+            range(PeriodRangeKind::Day, date(2026, 11, 30), date(2026, 11, 30))
         );
-        assert_eq!(wtd.period_label, "Nov 30 \u{2013} 30, 2026");
+        assert_eq!(wtd.period_label, "November 30, 2026");
+
+        // Likewise the month on the 1st and the year on Jan 1.
+        let first = local(2026, 12, 1, 9, 0);
+        let mtd = resolve_period_bounds_at("month", 0, first, None).unwrap();
+        assert_eq!(mtd.period_label, "December 1, 2026");
+        let new_year = local(2026, 1, 1, 9, 0);
+        let ytd = resolve_period_bounds_at("year", 0, new_year, None).unwrap();
+        assert_eq!(
+            ytd.period_range,
+            range(PeriodRangeKind::Day, date(2026, 1, 1), date(2026, 1, 1))
+        );
+        // The bounds still cover the whole day so far.
+        assert_eq!(ytd.range_start, local(2026, 1, 1, 0, 0));
     }
 
     #[test]
