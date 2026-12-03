@@ -19,7 +19,7 @@
   /** Surfaces whose toggle lives in another Settings section. In settings
    * mode these get a "Manage →" link so the row is no longer a dead end. */
   const MANAGEABLE_SURFACES: PermissionSurfaceId[] = ["login_item", "ssh_config"];
-  let surfaces = $derived.by(() => getPermissionSurfaces($settings, { macos: isMacOS() }));
+  let surfaces = $derived.by(() => getPermissionSurfaces($settings, { macos: isMacOS() }, $tr));
 </script>
 
 <div class="permission-list permission-list-{mode}">

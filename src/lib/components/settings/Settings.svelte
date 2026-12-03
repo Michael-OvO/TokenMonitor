@@ -259,7 +259,7 @@
       cursorAuthStatus = await invoke<CursorAuthStatus>("get_cursor_auth_status");
     } catch (error) {
       cursorAuthStatus = null;
-      cursorAuthMessage = `Unable to read Cursor auth status: ${error}`;
+      cursorAuthMessage = $tr.settings.cursorAuthReadFailed(String(error));
     }
   }
 
@@ -309,9 +309,8 @@
     try {
       await openUrl(url);
     } catch (error) {
-      const message = `Unable to open Cursor Dashboard: ${error}`;
-      cursorAuthMessage = message;
-      logger.warn("settings", message);
+      cursorAuthMessage = $tr.settings.cursorDashboardOpenFailed(String(error));
+      logger.warn("settings", `Unable to open Cursor Dashboard: ${error}`);
     }
   }
 
@@ -345,7 +344,7 @@
       if (actual !== checked) updateSetting("launchAtLogin", actual);
     } catch (e) {
       logger.error("settings", `Failed to toggle autostart: ${e}`);
-      autostartError = `Couldn't ${checked ? "enable" : "disable"} Launch at Login (${e}).`;
+      autostartError = $tr.settings.autostartFailed(checked, String(e));
       updateSetting("launchAtLogin", previous);
     }
   }
@@ -444,7 +443,7 @@
     ioMessage = null;
     try {
       const result = await exportUsageData(path, current.hiddenModels);
-      ioMessage = formatExportSummary(result);
+      ioMessage = formatExportSummary(result, $tr);
     } catch (e) {
       ioError = true;
       ioMessage = e instanceof Error ? e.message : String(e);
@@ -472,7 +471,7 @@
     try {
       const text = await file.text();
       const result = await importUsageData(text, file.name);
-      ioMessage = formatImportSummary(result);
+      ioMessage = formatImportSummary(result, $tr);
       // Drop the frontend payload cache so merged data shows immediately;
       // the backend also emits data-updated after the merge.
       clearUsageCache();
@@ -613,7 +612,7 @@
       cursorRetryCount = 0;
       scheduleCursorRetry();
     } catch (error) {
-      cursorAuthMessage = `Unable to launch Cursor: ${error}`;
+      cursorAuthMessage = $tr.settings.cursorLaunchFailed(String(error));
     }
   }
 
