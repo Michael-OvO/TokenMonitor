@@ -377,33 +377,90 @@ pub(crate) fn parse_codex_session_file(path: &Path) -> SessionParseResult {
             return (Vec::new(), Vec::new(), 0, false);
         }
     };
-    let reader = BufReader::new(file);
-    let mut entries = Vec::new();
-    let mut change_events = Vec::new();
-    let mut previous_totals: Option<CodexRawUsage> = None;
-    let mut current_model: Option<String> = None;
-    let mut pending_entry_model_indices = Vec::new();
-    let mut pending_change_model_indices = Vec::new();
-    let mut apply_patch_event_ranges: Vec<std::ops::Range<usize>> = Vec::new();
-    let mut saw_file_change_items = false;
-    let mut lines_read = 0;
-    let mut parse_failures = 0_usize;
-    let mut session_key = format!("codex-file:{}", path_to_string(path));
-    let mut agent_scope = crate::stats::subagent::AgentScope::Main;
-    let mut cwd: Option<String> = None;
+    let mut reader = BufReader::new(file);
+    let mut state = CodexSessionState::new(path);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(_) => state.push_line(&line),
+            Err(e) => {
+                tracing::warn!("Failed to read session file {}: {e}", path.display());
+                return (Vec::new(), Vec::new(), state.lines_read + 1, false);
+            }
+        }
+    }
+    state.finish(path)
+}
 
-    for line in reader.lines() {
-        lines_read += 1;
-        let line = match line {
-            Ok(line) => line,
-            Err(_) => continue,
+/// Keep unattributed entries and both patch sources intact in a checkpoint.
+/// Future lines can supply the model and determine which patch source wins.
+#[derive(Clone)]
+pub(crate) struct CodexSessionState {
+    entries: Vec<ParsedEntry>,
+    change_events: Vec<ParsedChangeEvent>,
+    previous_totals: Option<CodexRawUsage>,
+    current_model: Option<String>,
+    pending_entry_model_indices: Vec<usize>,
+    pending_change_model_indices: Vec<usize>,
+    apply_patch_event_ranges: Vec<std::ops::Range<usize>>,
+    saw_file_change_items: bool,
+    lines_read: usize,
+    parse_failures: usize,
+    session_key: String,
+    agent_scope: crate::stats::subagent::AgentScope,
+    cwd: Option<String>,
+}
+
+impl CodexSessionState {
+    pub(crate) fn new(path: &Path) -> Self {
+        Self {
+            entries: Vec::new(),
+            change_events: Vec::new(),
+            previous_totals: None,
+            current_model: None,
+            pending_entry_model_indices: Vec::new(),
+            pending_change_model_indices: Vec::new(),
+            apply_patch_event_ranges: Vec::new(),
+            saw_file_change_items: false,
+            lines_read: 0,
+            parse_failures: 0,
+            session_key: format!("codex-file:{}", path_to_string(path)),
+            agent_scope: crate::stats::subagent::AgentScope::Main,
+            cwd: None,
+        }
+    }
+
+    /// Consume one physical line, including LF/CRLF if present. A final line
+    /// without LF can be parsed for a snapshot, but not in a saved checkpoint.
+    pub(crate) fn push_line(&mut self, line: &[u8]) {
+        let Ok(line) = std::str::from_utf8(line) else {
+            self.lines_read += 1;
+            return;
         };
+        let Self {
+            entries,
+            change_events,
+            previous_totals,
+            current_model,
+            pending_entry_model_indices,
+            pending_change_model_indices,
+            apply_patch_event_ranges,
+            saw_file_change_items,
+            lines_read,
+            parse_failures,
+            session_key,
+            agent_scope,
+            cwd,
+        } = self;
+        *lines_read += 1;
 
-        let entry: CodexJsonlEntry = match serde_json::from_str(&line) {
+        let entry: CodexJsonlEntry = match serde_json::from_str(line) {
             Ok(e) => e,
             Err(_) => {
-                parse_failures += 1;
-                continue;
+                *parse_failures += 1;
+                return;
             }
         };
 
@@ -414,7 +471,7 @@ pub(crate) fn parse_codex_session_file(path: &Path) -> SessionParseResult {
                 .and_then(|p| p.get("cwd"))
                 .and_then(Value::as_str)
             {
-                cwd = Some(dir.to_string());
+                *cwd = Some(dir.to_string());
             }
         }
 
@@ -427,43 +484,43 @@ pub(crate) fn parse_codex_session_file(path: &Path) -> SessionParseResult {
                     let parent = payload
                         .pointer("/source/subagent/thread_spawn/parent_thread_id")
                         .and_then(Value::as_str);
-                    session_key = match parent {
+                    *session_key = match parent {
                         Some(parent) => format!("codex:{parent}:subagent:{id}"),
                         None => format!("codex:{id}"),
                     };
                 }
                 if payload.pointer("/source/subagent").is_some() {
-                    agent_scope = crate::stats::subagent::AgentScope::Subagent;
+                    *agent_scope = crate::stats::subagent::AgentScope::Subagent;
                 }
             }
-            continue;
+            return;
         }
 
         if entry.entry_type == "turn_context" {
             if let Some(payload) = entry.payload.as_ref() {
                 if let Some(model) = extract_codex_model(payload) {
-                    current_model = Some(model);
+                    *current_model = Some(model);
                     assign_pending_codex_models(
                         current_model.as_deref().unwrap_or("gpt-5"),
-                        &mut entries,
-                        &mut pending_entry_model_indices,
-                        &mut change_events,
-                        &mut pending_change_model_indices,
+                        entries,
+                        pending_entry_model_indices,
+                        change_events,
+                        pending_change_model_indices,
                     );
                 }
             }
-            continue;
+            return;
         }
 
         // Accept both "event_msg" and "response_item" — newer Codex CLI versions
         // emit apply_patch tool calls as "response_item" entries.
         if entry.entry_type != "event_msg" && entry.entry_type != "response_item" {
-            continue;
+            return;
         }
 
         let payload = match entry.payload.as_ref() {
             Some(p) => p,
-            None => continue,
+            None => return,
         };
         let payload_type = payload.get("type").and_then(Value::as_str).unwrap_or("");
 
@@ -477,18 +534,18 @@ pub(crate) fn parse_codex_session_file(path: &Path) -> SessionParseResult {
                 .and_then(Value::as_str)
                 == Some("FileChange")
             {
-                saw_file_change_items = true;
+                *saw_file_change_items = true;
                 push_codex_file_change_events(
                     item,
                     entry.timestamp.as_deref(),
                     current_model.as_deref(),
-                    agent_scope,
-                    &session_key,
-                    &mut change_events,
-                    &mut pending_change_model_indices,
+                    *agent_scope,
+                    session_key,
+                    change_events,
+                    pending_change_model_indices,
                 );
             }
-            continue;
+            return;
         }
 
         // Check for apply_patch tool calls (change events)
@@ -498,13 +555,13 @@ pub(crate) fn parse_codex_session_file(path: &Path) -> SessionParseResult {
         {
             let model_raw = extract_codex_model(payload).or_else(|| current_model.clone());
             if let Some(model) = model_raw.as_ref() {
-                current_model = Some(model.clone());
+                *current_model = Some(model.clone());
                 assign_pending_codex_models(
                     model,
-                    &mut entries,
-                    &mut pending_entry_model_indices,
-                    &mut change_events,
-                    &mut pending_change_model_indices,
+                    entries,
+                    pending_entry_model_indices,
+                    change_events,
+                    pending_change_model_indices,
                 );
             }
 
@@ -538,27 +595,27 @@ pub(crate) fn parse_codex_session_file(path: &Path) -> SessionParseResult {
                                 continue;
                             }
                             push_codex_change_event(
-                                &mut change_events,
-                                &mut pending_change_model_indices,
+                                change_events,
+                                pending_change_model_indices,
                                 model_key.as_deref(),
                                 ts,
                                 file_path,
                                 ChangeEventKind::PatchEdit,
                                 file_added,
                                 file_removed,
-                                agent_scope,
-                                &session_key,
+                                *agent_scope,
+                                session_key,
                             );
                         }
                     }
                 }
                 apply_patch_event_ranges.push(first_patch_event..change_events.len());
             }
-            continue;
+            return;
         }
 
         if payload_type != "token_count" {
-            continue;
+            return;
         }
 
         let info = payload.get("info");
@@ -568,29 +625,29 @@ pub(crate) fn parse_codex_session_file(path: &Path) -> SessionParseResult {
             normalize_codex_raw_usage(info.and_then(|value| value.get("total_token_usage")));
 
         let raw_usage = if let Some(total_usage) = total_usage {
-            subtract_codex_raw_usage(total_usage, previous_totals)
+            subtract_codex_raw_usage(total_usage, *previous_totals)
         } else if let Some(last_usage) = last_usage {
             last_usage
         } else {
-            continue;
+            return;
         };
 
         if let Some(total_usage) = total_usage {
-            previous_totals = Some(total_usage);
+            *previous_totals = Some(total_usage);
         }
 
         if codex_usage_is_zero(raw_usage) {
-            continue;
+            return;
         }
 
         let timestamp = match entry.timestamp.as_deref() {
             Some(timestamp) => timestamp,
-            None => continue,
+            None => return,
         };
 
         let ts = match chrono::DateTime::parse_from_rfc3339(timestamp) {
             Ok(dt) => dt.with_timezone(&Local),
-            Err(_) => continue,
+            Err(_) => return,
         };
 
         let extracted_model = extract_codex_model(payload).map(|model| {
@@ -608,13 +665,13 @@ pub(crate) fn parse_codex_session_file(path: &Path) -> SessionParseResult {
             model
         });
         if let Some(model) = extracted_model.as_ref() {
-            current_model = Some(model.clone());
+            *current_model = Some(model.clone());
             assign_pending_codex_models(
                 model,
-                &mut entries,
-                &mut pending_entry_model_indices,
-                &mut change_events,
-                &mut pending_change_model_indices,
+                entries,
+                pending_entry_model_indices,
+                change_events,
+                pending_change_model_indices,
             );
         }
 
@@ -637,7 +694,7 @@ pub(crate) fn parse_codex_session_file(path: &Path) -> SessionParseResult {
             billed_cost: None,
             unique_hash: None,
             session_key: session_key.clone(),
-            agent_scope,
+            agent_scope: *agent_scope,
             session_meta: None,
         });
         if entries.last().is_some_and(|entry| entry.model.is_empty()) {
@@ -645,38 +702,53 @@ pub(crate) fn parse_codex_session_file(path: &Path) -> SessionParseResult {
         }
     }
 
-    assign_pending_codex_models(
-        "gpt-5",
-        &mut entries,
-        &mut pending_entry_model_indices,
-        &mut change_events,
-        &mut pending_change_model_indices,
-    );
-
-    // Sessions that log FileChange items also log the apply_patch call that
-    // produced each one. Keep the FileChange copy so an edit counts once.
-    if saw_file_change_items && !apply_patch_event_ranges.is_empty() {
-        let mut keep = vec![true; change_events.len()];
-        for range in apply_patch_event_ranges {
-            keep[range].fill(false);
-        }
-        let mut keep = keep.into_iter();
-        change_events.retain(|_| keep.next().unwrap_or(true));
-    }
-
-    entries.sort_by_key(|a| a.timestamp);
-    // Titles live in `session_index.jsonl`, looked up when aggregating.
-    crate::stats::project::attach_session_meta(&mut entries, cwd, None);
-
-    if parse_failures > 0 && entries.is_empty() && lines_read > 10 {
-        tracing::warn!(
-            "All {} lines failed to parse in {}; JSONL schema may have changed",
+    pub(crate) fn finish(self, path: &Path) -> SessionParseResult {
+        let Self {
+            mut entries,
+            mut change_events,
+            mut pending_entry_model_indices,
+            mut pending_change_model_indices,
+            apply_patch_event_ranges,
+            saw_file_change_items,
+            lines_read,
             parse_failures,
-            path.display()
-        );
-    }
+            cwd,
+            ..
+        } = self;
 
-    (entries, change_events, lines_read, true)
+        assign_pending_codex_models(
+            "gpt-5",
+            &mut entries,
+            &mut pending_entry_model_indices,
+            &mut change_events,
+            &mut pending_change_model_indices,
+        );
+
+        // Sessions that log FileChange items also log the apply_patch call that
+        // produced each one. Keep the FileChange copy so an edit counts once.
+        if saw_file_change_items && !apply_patch_event_ranges.is_empty() {
+            let mut keep = vec![true; change_events.len()];
+            for range in apply_patch_event_ranges {
+                keep[range].fill(false);
+            }
+            let mut keep = keep.into_iter();
+            change_events.retain(|_| keep.next().unwrap_or(true));
+        }
+
+        entries.sort_by_key(|a| a.timestamp);
+        // Titles live in `session_index.jsonl`, looked up when aggregating.
+        crate::stats::project::attach_session_meta(&mut entries, cwd, None);
+
+        if parse_failures > 0 && entries.is_empty() && lines_read > 10 {
+            tracing::warn!(
+                "All {} lines failed to parse in {}; JSONL schema may have changed",
+                parse_failures,
+                path.display()
+            );
+        }
+
+        (entries, change_events, lines_read, true)
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -742,6 +814,58 @@ pub fn read_codex_entries(sessions_dir: &Path, since: Option<NaiveDate>) -> Vec<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn codex_resume_keeps_totals_and_defers_model_and_patch_finalization() {
+        let path = Path::new("rollout.jsonl");
+        let lines = [
+            r#"{"type":"session_meta","payload":{"id":"child","cwd":"/old","source":{"subagent":{"thread_spawn":{"parent_thread_id":"parent"}}}}}"#,
+            r#"{"type":"event_msg","timestamp":"2026-10-22T10:00:02Z","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":80,"cached_input_tokens":40,"output_tokens":10,"total_tokens":90}}}}"#,
+            r#"{"type":"response_item","timestamp":"2026-10-22T10:00:03Z","payload":{"type":"custom_tool_call","name":"apply_patch","input":"*** Add File: old.rs\n+old"}}"#,
+            r#"{"type":"turn_context","payload":{"model":"gpt-5.4","service_tier":"priority","cwd":"/new"}}"#,
+            r#"{"type":"event_msg","timestamp":"2026-10-22T10:00:01Z","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"cached_input_tokens":50,"output_tokens":15,"total_tokens":115}}}}"#,
+            r#"{"type":"event_msg","timestamp":"2026-10-22T10:00:04Z","payload":{"type":"item_completed","item":{"type":"FileChange","status":"completed","changes":{"new.rs":{"type":"add","content":"a\nb"}}}}}"#,
+        ];
+
+        let mut prefix = CodexSessionState::new(path);
+        for (split, line) in lines.iter().enumerate() {
+            let mut resumed = prefix.clone();
+            for remaining in &lines[split..] {
+                resumed.push_line(remaining.as_bytes());
+            }
+            let (entries, changes, lines_read, opened) = resumed.finish(path);
+            assert!(opened);
+            assert_eq!(lines_read, 6);
+            assert_eq!(entries.len(), 2);
+            assert_eq!(entries[0].input_tokens, 10);
+            assert_eq!(entries[0].output_tokens, 5);
+            assert_eq!(entries[0].cache_read_tokens, 10);
+            assert_eq!(entries[1].input_tokens, 40);
+            for entry in entries {
+                assert_eq!(entry.model, "gpt-5.4-priority");
+                assert_eq!(entry.session_key, "codex:parent:subagent:child");
+                assert_eq!(
+                    entry.agent_scope,
+                    crate::stats::subagent::AgentScope::Subagent
+                );
+                assert_eq!(
+                    entry.session_meta.as_deref().unwrap().cwd.as_deref(),
+                    Some("/new")
+                );
+            }
+            assert_eq!(changes.len(), 1);
+            assert_eq!(changes[0].path, "new.rs");
+            assert_eq!((changes[0].added_lines, changes[0].removed_lines), (2, 0));
+
+            prefix.push_line(line.as_bytes());
+            if split == 2 {
+                let (entries, changes, _, _) = prefix.clone().finish(path);
+                assert_eq!(entries[0].model, "gpt-5");
+                assert_eq!(changes.len(), 1);
+                assert_eq!(changes[0].path, "old.rs");
+            }
+        }
+    }
+
     #[test]
     fn codex_meter_keeps_turn_speed_until_next_turn() {
         let dir = tempfile::TempDir::new().unwrap();

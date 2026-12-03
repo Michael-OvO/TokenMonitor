@@ -1,9 +1,11 @@
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
-use serde::Serialize;
+use serde::de::{MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
@@ -389,9 +391,125 @@ fn collect_cursor_entries_from_value(
     }
 }
 
+// Cursor rewrites whole documents, and usage may be nested under arbitrary keys.
+// Walk the complete JSON, retaining the fields the collector reads and only
+// the other branches that contain any of those fields. In particular, large
+// conversation strings and tool payloads need not become owned Values.
+struct CursorUsageTree(Value);
+
+impl<'de> Deserialize<'de> for CursorUsageTree {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct UsageVisitor;
+
+        impl<'de> Visitor<'de> for UsageVisitor {
+            type Value = CursorUsageTree;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a Cursor session JSON value")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+                // Borrow unescaped keys from the input. Escaped keys still
+                // compare by decoded value, including for duplicate handling.
+                #[derive(Deserialize)]
+                #[serde(transparent)]
+                struct Key<'a>(#[serde(borrow)] Cow<'a, str>);
+
+                let mut fields = serde_json::Map::new();
+                while let Some(Key(key)) = map.next_key()? {
+                    if matches!(
+                        key.as_ref(),
+                        "tokenUsage"
+                            | "usage"
+                            | "timestamp"
+                            | "time"
+                            | "createdAt"
+                            | "created_at"
+                            | "model"
+                            | "modelName"
+                            | "model_name"
+                            | "id"
+                            | "eventId"
+                            | "inputTokens"
+                            | "input_tokens"
+                            | "promptTokens"
+                            | "prompt_tokens"
+                            | "outputTokens"
+                            | "output_tokens"
+                            | "completionTokens"
+                            | "completion_tokens"
+                            | "cacheReadTokens"
+                            | "cache_read_tokens"
+                            | "cached_input_tokens"
+                            | "cacheWriteTokens"
+                            | "cache_write_tokens"
+                            | "cache_creation_input_tokens"
+                    ) {
+                        // Even a null or non-scalar field can shadow an alias.
+                        fields.insert(key.into_owned(), map.next_value()?);
+                    } else {
+                        let CursorUsageTree(child) = map.next_value()?;
+                        if child.is_null() {
+                            // serde_json::Value keeps the last duplicate key.
+                            fields.remove(key.as_ref());
+                        } else {
+                            fields.insert(key.into_owned(), child);
+                        }
+                    }
+                }
+                Ok(CursorUsageTree(if fields.is_empty() {
+                    Value::Null
+                } else {
+                    Value::Object(fields)
+                }))
+            }
+
+            fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Self::Value, S::Error> {
+                let mut children = Vec::new();
+                while let Some(CursorUsageTree(child)) = seq.next_element()? {
+                    if !child.is_null() {
+                        children.push(child);
+                    }
+                }
+                Ok(CursorUsageTree(if children.is_empty() {
+                    Value::Null
+                } else {
+                    Value::Array(children)
+                }))
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(CursorUsageTree(Value::Null))
+            }
+
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(CursorUsageTree(Value::Null))
+            }
+
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(CursorUsageTree(Value::Null))
+            }
+
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(CursorUsageTree(Value::Null))
+            }
+
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(CursorUsageTree(Value::Null))
+            }
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(CursorUsageTree(Value::Null))
+            }
+        }
+
+        deserializer.deserialize_any(UsageVisitor)
+    }
+}
+
 pub(crate) fn parse_cursor_session_file(path: &Path) -> SessionParseResult {
     tracing::trace!(path = %path.display(), "opening file (cursor session)");
-    let file = match fs::File::open(path) {
+    let mut file = match fs::File::open(path) {
         Ok(file) => file,
         Err(error) => {
             tracing::warn!(
@@ -402,32 +520,36 @@ pub(crate) fn parse_cursor_session_file(path: &Path) -> SessionParseResult {
             return (Vec::new(), Vec::new(), 0, false);
         }
     };
-    let reader = BufReader::new(file);
-    let mut lines = Vec::new();
-    let mut lines_read = 0usize;
-    for line in reader.lines() {
-        lines_read += 1;
-        match line {
-            Ok(content) => lines.push(content),
-            Err(error) => {
-                tracing::warn!(
-                    path = %path_to_string(path),
-                    error = %error,
-                    "Failed to read a line from Cursor chat session file"
-                );
-            }
-        }
+    let mut content = Vec::new();
+    if let Err(error) = file.read_to_end(&mut content) {
+        tracing::warn!(path = %path_to_string(path), %error, "Failed to read Cursor chat session file");
+        return (Vec::new(), Vec::new(), 0, false);
     }
-    let content = lines.join("\n");
+    let (content, lines_read) = match std::str::from_utf8(&content) {
+        Ok(text) => (Cow::Borrowed(text), text.lines().count()),
+        Err(_) => {
+            // Keep the previous recovery behavior: discard invalid UTF-8
+            // lines and try the remaining document before parsing line by line.
+            let mut text = String::new();
+            let mut lines_read = 0;
+            for line in content.split_inclusive(|&byte| byte == b'\n') {
+                lines_read += 1;
+                if let Ok(line) = std::str::from_utf8(line) {
+                    text.push_str(line);
+                }
+            }
+            (Cow::Owned(text), lines_read)
+        }
+    };
     let session_key = format!("cursor-file:{}", path_to_string(path));
 
     let mut entries = Vec::new();
-    if let Ok(value) = serde_json::from_str::<Value>(&content) {
+    if let Ok(CursorUsageTree(value)) = serde_json::from_str(&content) {
         collect_cursor_entries_from_value(&value, &session_key, &mut entries);
     } else {
         let mut parsed_lines = 0usize;
-        for line in lines {
-            if let Ok(value) = serde_json::from_str::<Value>(&line) {
+        for line in content.lines() {
+            if let Ok(CursorUsageTree(value)) = serde_json::from_str(line) {
                 parsed_lines += 1;
                 collect_cursor_entries_from_value(&value, &session_key, &mut entries);
             }
@@ -1086,6 +1208,90 @@ pub(crate) fn fetch_cursor_remote_entries(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    // Compare against the full Value parser, including order and alias
+    // behavior. All fixture entries have deterministic timestamps.
+    fn assert_same_entries(actual: &[ParsedEntry], expected: &[ParsedEntry]) {
+        assert_eq!(actual.len(), expected.len());
+        for (a, b) in actual.iter().zip(expected) {
+            assert_eq!(a.timestamp, b.timestamp);
+            assert_eq!(a.model, b.model);
+            assert_eq!(a.unique_hash, b.unique_hash);
+            assert_eq!(a.session_key, b.session_key);
+            assert_eq!(a.agent_scope, b.agent_scope);
+            assert_eq!(a.billed_cost, b.billed_cost);
+            assert!(a.session_meta.is_none() && b.session_meta.is_none());
+            let tokens = |e: &ParsedEntry| {
+                [
+                    e.input_tokens,
+                    e.output_tokens,
+                    e.cache_read_tokens,
+                    e.cache_creation_5m_tokens,
+                    e.cache_creation_1h_tokens,
+                    e.web_search_requests,
+                ]
+            };
+            assert_eq!(tokens(a), tokens(b));
+        }
+    }
+
+    #[test]
+    fn cursor_rewritten_document_matches_full_json_parser() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.json");
+        let key = format!("cursor-file:{}", path_to_string(&path));
+        let initial = r#"{
+            "z": [{"timestamp":1800000000,"tokenUsage":null,"usage":{"inputTokens":12}}],
+            "duplicate": {"timestamp":1800000000,"inputTokens":13},
+            "duplica\u0074e": "last value wins",
+            "messages": [{"created_at":"1800000000123","input_tokens":" 14 ","model":null,"modelName":"ignored","id":null,"eventId":"ignored", "tool":{"timestamp":1800000000,"outputTokens":15}},
+                         {"time":"2027-01-15T08:00:00Z","tokenUsage":{"inputTokens":null,"prompt_tokens":16,"cache_read_tokens":17,"cache_creation_input_tokens":18},"usage":{"inputTokens":99}}],
+            "a": {"timestamp": 1800000000,"usage":{"inputTokens":21,"nested":{"timestamp":1800000000,"outputTokens":99}},"model":[{"timestamp":1800000000,"outputTokens":22}]}
+        }"#;
+        for document in [initial.to_string(), initial.replace(" 14 ", " 24 ")] {
+            fs::write(&path, &document).unwrap();
+            let (actual, changes, lines_read, opened) = parse_cursor_session_file(&path);
+            let mut expected = Vec::new();
+            collect_cursor_entries_from_value(
+                &serde_json::from_str(&document).unwrap(),
+                &key,
+                &mut expected,
+            );
+            assert_eq!(expected.len(), 6);
+            assert_same_entries(&actual, &expected);
+            assert!(changes.is_empty() && opened);
+            assert_eq!(lines_read, document.lines().count());
+        }
+    }
+
+    #[test]
+    fn cursor_recovers_bad_lines_and_counts_original_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.json");
+        let records = [
+            r#"{"timestamp":1800000000,"inputTokens":1}"#,
+            r#"{"timestamp":1800000001,"outputTokens":2}"#,
+        ];
+        let mut content = format!("{}\r\ninvalid json\n\n", records[0]).into_bytes();
+        content.extend_from_slice(b"\xff\n");
+        content.extend_from_slice(records[1].as_bytes());
+        fs::write(&path, content).unwrap();
+        let (actual, _, lines_read, opened) = parse_cursor_session_file(&path);
+        let key = format!("cursor-file:{}", path_to_string(&path));
+        let mut expected = Vec::new();
+        for record in records {
+            collect_cursor_entries_from_value(
+                &serde_json::from_str(record).unwrap(),
+                &key,
+                &mut expected,
+            );
+        }
+        assert_same_entries(&actual, &expected);
+        assert_eq!(lines_read, 5);
+        assert!(opened);
+    }
+
     #[test]
     fn cursor_reported_cost_overrides_tokens_including_zero() {
         for cents in [0.0, 123.45] {
@@ -1097,8 +1303,6 @@ mod tests {
             assert!(entry.pricing_available());
         }
     }
-
-    use super::*;
 
     /// The launch prime reads the stored secret in the background; a set
     /// from the frontend that lands first is newer and stays. Sets the

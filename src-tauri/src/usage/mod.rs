@@ -1,4 +1,5 @@
 pub mod antigravity_parser;
+mod append_cache;
 pub mod archive;
 pub mod cache_warmup;
 pub mod claude_otel;

@@ -246,6 +246,7 @@ fn create_claude_tool_dedupe_key(
     }
 }
 
+#[derive(Clone)]
 struct PendingClaudeTool {
     model_key: String,
     timestamp: DateTime<Local>,
@@ -393,27 +394,80 @@ pub(crate) fn parse_claude_session_file(path: &Path) -> ClaudeParseResult {
         }
     };
 
-    let reader = BufReader::new(file);
-    let mut entries = Vec::new();
-    let mut change_events = Vec::new();
-    let mut pending_tools: Vec<Option<PendingClaudeTool>> = Vec::new();
-    let mut pending_tool_indices: HashMap<String, usize> = HashMap::new();
-    let mut completed_tool_ids = HashSet::new();
-    let mut lines_read = 0;
-    let mut parse_failures = 0_usize;
-    let mut cwd: Option<String> = None;
-    // custom-title, agent-name, ai-title: the first set one names the session.
-    let mut titles: [Option<String>; 3] = Default::default();
+    let mut reader = BufReader::new(file);
+    let mut state = ClaudeSessionState::new(path);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(_) => state.push_line(&line),
+            Err(e) => {
+                tracing::warn!("Failed to read session file {}: {e}", path.display());
+                return (Vec::new(), Vec::new(), state.lines_read + 1, false);
+            }
+        }
+    }
+    state.finish(path)
+}
 
-    for line in reader.lines() {
-        lines_read += 1;
-        let line = match line {
-            Ok(line) => line,
-            Err(_) => continue,
+/// State after reading a prefix, before emitting unmatched tool calls or
+/// attaching the latest session metadata. Neither operation may change a
+/// checkpoint: a later line can complete a pending tool or rename the session.
+#[derive(Clone)]
+pub(crate) struct ClaudeSessionState {
+    entries: Vec<ParsedEntry>,
+    change_events: Vec<ParsedChangeEvent>,
+    pending_tools: Vec<Option<PendingClaudeTool>>,
+    pending_tool_indices: HashMap<String, usize>,
+    completed_tool_ids: HashSet<String>,
+    lines_read: usize,
+    parse_failures: usize,
+    cwd: Option<String>,
+    // custom-title, agent-name, ai-title: the first set one names the session.
+    titles: [Option<String>; 3],
+    fallback_session_key: String,
+}
+
+impl ClaudeSessionState {
+    pub(crate) fn new(path: &Path) -> Self {
+        Self {
+            entries: Vec::new(),
+            change_events: Vec::new(),
+            pending_tools: Vec::new(),
+            pending_tool_indices: HashMap::new(),
+            completed_tool_ids: HashSet::new(),
+            lines_read: 0,
+            parse_failures: 0,
+            cwd: None,
+            titles: Default::default(),
+            fallback_session_key: format!("claude:file:{}", path_to_string(path)),
+        }
+    }
+
+    /// Consume one physical line, including LF/CRLF if present. A final line
+    /// without LF can be parsed for a snapshot, but not in a saved checkpoint.
+    pub(crate) fn push_line(&mut self, line: &[u8]) {
+        let Ok(line) = std::str::from_utf8(line) else {
+            self.lines_read += 1;
+            return;
         };
+        let Self {
+            entries,
+            change_events,
+            pending_tools,
+            pending_tool_indices,
+            completed_tool_ids,
+            lines_read,
+            parse_failures,
+            cwd,
+            titles,
+            fallback_session_key,
+        } = self;
+        *lines_read += 1;
 
         if line.contains("Title\"") || line.contains("\"agentName\"") {
-            if let Ok(t) = serde_json::from_str::<ClaudeTitleLine>(&line) {
+            if let Ok(t) = serde_json::from_str::<ClaudeTitleLine>(line) {
                 let slot = match t.entry_type.as_str() {
                     "custom-title" => Some((0, t.custom_title)),
                     "agent-name" => Some((1, t.agent_name)),
@@ -422,21 +476,21 @@ pub(crate) fn parse_claude_session_file(path: &Path) -> ClaudeParseResult {
                 };
                 if let Some((i, Some(title))) = slot {
                     titles[i] = Some(title).filter(|t| !t.trim().is_empty());
-                    continue;
+                    return;
                 }
             }
         }
 
         // Fast pre-filter: skip lines that can't contain assistant/tool_result data
         if !line.contains("\"assistant\"") && !line.contains("\"tool_result\"") {
-            continue;
+            return;
         }
 
-        let entry: ClaudeJsonlEntry = match serde_json::from_str(&line) {
+        let entry: ClaudeJsonlEntry = match serde_json::from_str(line) {
             Ok(entry) => entry,
             Err(_) => {
-                parse_failures += 1;
-                continue;
+                *parse_failures += 1;
+                return;
             }
         };
         if entry.cwd.is_some() {
@@ -444,18 +498,18 @@ pub(crate) fn parse_claude_session_file(path: &Path) -> ClaudeParseResult {
         }
         let ts = match chrono::DateTime::parse_from_rfc3339(&entry.timestamp) {
             Ok(ts) => ts.with_timezone(&Local),
-            Err(_) => continue,
+            Err(_) => return,
         };
 
         match entry.entry_type.as_str() {
             "assistant" => {
                 let msg = match &entry.message {
                     Some(message) => message,
-                    None => continue,
+                    None => return,
                 };
                 let model = match &msg.model {
                     Some(model) if !model.starts_with('<') => model.clone(), // skip <synthetic> etc.
-                    _ => continue,
+                    _ => return,
                 };
 
                 let agent_scope = if entry.is_sidechain == Some(true) {
@@ -466,7 +520,7 @@ pub(crate) fn parse_claude_session_file(path: &Path) -> ClaudeParseResult {
                 let session_key = match (&entry.session_id, &entry.agent_id, entry.is_sidechain) {
                     (Some(sid), Some(aid), Some(true)) => format!("claude:{sid}:subagent:{aid}"),
                     (Some(sid), _, _) => format!("claude:{sid}:main"),
-                    _ => format!("claude:file:{}", path_to_string(path)),
+                    _ => fallback_session_key.clone(),
                 };
 
                 let model_key = crate::models::normalized_model_key(&model);
@@ -595,7 +649,7 @@ pub(crate) fn parse_claude_session_file(path: &Path) -> ClaudeParseResult {
             }
             "user" => {
                 let Some(msg) = entry.message.as_ref() else {
-                    continue;
+                    return;
                 };
                 // Read on the first result that completes a pending tool.
                 let mut tool_result: Option<Option<ClaudeToolUseResult>> = None;
@@ -657,36 +711,49 @@ pub(crate) fn parse_claude_session_file(path: &Path) -> ClaudeParseResult {
         }
     }
 
-    for pending in pending_tools.into_iter().flatten() {
-        let path = pending.path.clone();
-        change_events.push(ParsedChangeEvent {
-            timestamp: pending.timestamp,
-            model: pending.model_key,
-            provider: "claude".to_string(),
-            path: path.clone(),
-            kind: pending.kind,
-            added_lines: pending.fallback_added_lines,
-            removed_lines: pending.fallback_removed_lines,
-            category: classify_file(&path),
-            dedupe_key: pending.dedupe_key,
-            agent_scope: pending.agent_scope,
-            session_key: pending.session_key,
-        });
-    }
-
-    // Warn when a high proportion of candidate lines fail to parse,
-    // which may indicate a schema change in the JSONL format.
-    if parse_failures > 0 && entries.is_empty() && lines_read > 10 {
-        tracing::warn!(
-            "All {} candidate lines failed to parse in {}; JSONL schema may have changed",
+    pub(crate) fn finish(self, path: &Path) -> ClaudeParseResult {
+        let Self {
+            mut entries,
+            mut change_events,
+            pending_tools,
+            lines_read,
             parse_failures,
-            path.display()
-        );
-    }
+            cwd,
+            titles,
+            ..
+        } = self;
 
-    let [custom, agent, ai] = titles;
-    crate::stats::project::attach_session_meta(&mut entries, cwd, custom.or(agent).or(ai));
-    (entries, change_events, lines_read, true)
+        for pending in pending_tools.into_iter().flatten() {
+            let path = pending.path.clone();
+            change_events.push(ParsedChangeEvent {
+                timestamp: pending.timestamp,
+                model: pending.model_key,
+                provider: "claude".to_string(),
+                path: path.clone(),
+                kind: pending.kind,
+                added_lines: pending.fallback_added_lines,
+                removed_lines: pending.fallback_removed_lines,
+                category: classify_file(&path),
+                dedupe_key: pending.dedupe_key,
+                agent_scope: pending.agent_scope,
+                session_key: pending.session_key,
+            });
+        }
+
+        // Warn when a high proportion of candidate lines fail to parse,
+        // which may indicate a schema change in the JSONL format.
+        if parse_failures > 0 && entries.is_empty() && lines_read > 10 {
+            tracing::warn!(
+                "All {} candidate lines failed to parse in {}; JSONL schema may have changed",
+                parse_failures,
+                path.display()
+            );
+        }
+
+        let [custom, agent, ai] = titles;
+        crate::stats::project::attach_session_meta(&mut entries, cwd, custom.or(agent).or(ai));
+        (entries, change_events, lines_read, true)
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -869,6 +936,53 @@ pub(crate) fn test_is_provider_internal_path(path: &str) -> bool {
 mod tests {
     use super::*;
     use chrono::{Local, TimeZone};
+
+    #[test]
+    fn claude_resume_keeps_pending_tools_and_latest_metadata() {
+        let path = Path::new("claude.jsonl");
+        let assistant = r#"{"type":"assistant","cwd":"/old","timestamp":"2026-10-22T10:00:00Z","requestId":"req","sessionId":"session","message":{"id":"msg","model":"claude-opus-4-6","usage":{"output_tokens":24},"content":[{"type":"tool_use","name":"Write","id":"tool","input":{"file_path":"src/lib.rs","content":"a\nb\n"}}]}}"#;
+        let result = r#"{"type":"user","cwd":"/new","timestamp":"2026-10-22T10:00:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"tool","content":[{"type":"text","text":"File created successfully at: src/lib.rs"}]}]}}"#;
+        let title = r#"{"type":"custom-title","customTitle":"Renamed"}"#;
+        let lines = [
+            assistant.as_bytes(),
+            b"\xff\r\n",
+            result.as_bytes(),
+            title.as_bytes(),
+        ];
+
+        let mut prefix = ClaudeSessionState::new(path);
+        for (split, line) in lines.iter().enumerate() {
+            let mut resumed = prefix.clone();
+            for remaining in &lines[split..] {
+                resumed.push_line(remaining);
+            }
+            let (entries, changes, lines_read, opened) = resumed.finish(path);
+            assert!(opened);
+            assert_eq!(lines_read, 4);
+            assert_eq!(entries.len(), 1);
+            assert_eq!(changes.len(), 1);
+            assert_eq!(entries[0].unique_hash.as_deref(), Some("msg:req"));
+            assert_eq!(entries[0].output_tokens, 24);
+            assert_eq!(entries[0].session_key, "claude:session:main");
+            let meta = entries[0].session_meta.as_deref().unwrap();
+            assert_eq!(meta.cwd.as_deref(), Some("/new"));
+            assert_eq!(meta.title.as_deref(), Some("Renamed"));
+            assert_eq!(changes[0].path, "src/lib.rs");
+            assert_eq!(changes[0].dedupe_key.as_deref(), Some("msg:req:tool"));
+            assert_eq!((changes[0].added_lines, changes[0].removed_lines), (2, 0));
+
+            prefix.push_line(line);
+            if split == 0 {
+                let (entries, changes, _, _) = prefix.clone().finish(path);
+                assert_eq!(
+                    entries[0].session_meta.as_deref().unwrap().cwd.as_deref(),
+                    Some("/old")
+                );
+                assert_eq!(changes.len(), 1);
+                assert_eq!(changes[0].added_lines, 0);
+            }
+        }
+    }
 
     fn parse_lines(lines: &[&str]) -> ClaudeParseResult {
         let dir = tempfile::TempDir::new().unwrap();

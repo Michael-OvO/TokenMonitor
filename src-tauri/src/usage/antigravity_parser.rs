@@ -20,7 +20,7 @@
 //! ponytail: older `<uuid>.pb` conversations are encrypted and not read.
 
 use chrono::{DateTime, Local, TimeZone, Utc};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{types::ValueRef, Connection, OpenFlags};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -149,45 +149,43 @@ fn generation_entry(
 }
 
 fn open_read_only(path: &Path) -> rusqlite::Result<Connection> {
-    let mut wal = path.as_os_str().to_owned();
-    wal.push("-wal");
-    let wal_pending = std::fs::metadata(wal).is_ok_and(|meta| meta.len() > 0);
-    // With nothing in the WAL the file is opened immutable, which takes no
-    // locks and creates no `-shm` beside a database that is not ours. A read
-    // that races a checkpoint fails or comes up short, and is redone when the
-    // file's stamp next changes.
-    let uri = format!(
-        "file:{}{}?mode=ro{}",
-        if cfg!(windows) { "/" } else { "" },
-        path.to_string_lossy()
-            .replace('\\', "/")
-            .replace('%', "%25")
-            .replace('?', "%3f")
-            .replace('#', "%23"),
-        if wal_pending { "" } else { "&immutable=1" },
-    );
-    let conn = Connection::open_with_flags(
-        uri,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
-    )?;
+    // An empty or absent WAL can become active at any time; let SQLite take
+    // its normal read locks and coordinate with writers and checkpoints.
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     conn.busy_timeout(std::time::Duration::from_millis(250))?;
     Ok(conn)
 }
 
-fn blobs(conn: &Connection, sql: &str) -> rusqlite::Result<Vec<Vec<u8>>> {
+fn for_each_blob(
+    conn: &Connection,
+    sql: &str,
+    mut consume: impl FnMut(&[u8]),
+) -> rusqlite::Result<usize> {
     let mut statement = conn.prepare(sql)?;
-    let rows = statement.query_map([], |row| row.get::<_, Option<Vec<u8>>>(0))?;
-    Ok(rows.flatten().flatten().collect())
+    let mut rows = statement.query([])?;
+    let mut count = 0;
+    while let Some(row) = rows.next()? {
+        // Wrong column types and NULLs are not protobufs. Borrow each blob
+        // only until SQLite advances the statement.
+        if let ValueRef::Blob(blob) = row.get_ref(0)? {
+            consume(blob);
+            count += 1;
+        }
+    }
+    Ok(count)
 }
 
 fn read_conversation(path: &Path) -> rusqlite::Result<(Vec<ParsedEntry>, usize)> {
-    let conn = open_read_only(path)?;
-    let stamps: HashMap<String, DateTime<Local>> =
-        blobs(&conn, "SELECT metadata FROM steps ORDER BY idx")?
-            .iter()
-            .filter_map(|metadata| step_stamp(metadata))
-            .collect();
-    let generations = blobs(&conn, "SELECT data FROM gen_metadata ORDER BY idx")?;
+    let mut conn = open_read_only(path)?;
+    // Both tables can change, including older rows. Inspect all rows from a
+    // single snapshot so the message-id join never spans two commits.
+    let tx = conn.transaction()?;
+    let mut stamps = HashMap::new();
+    for_each_blob(&tx, "SELECT metadata FROM steps ORDER BY idx", |blob| {
+        if let Some((id, timestamp)) = step_stamp(blob) {
+            stamps.insert(id, timestamp);
+        }
+    })?;
 
     let session_key = format!("antigravity-file:{}", path_to_string(path));
     // A call whose step is missing takes the previous call's time, or the
@@ -197,14 +195,15 @@ fn read_conversation(path: &Path) -> rusqlite::Result<(Vec<ParsedEntry>, usize)>
         .map(DateTime::from)
         .unwrap_or_else(|_| Local::now());
     let mut entries = Vec::new();
-    for data in &generations {
-        if let Some(entry) = generation_entry(data, &stamps, fallback, &session_key) {
+    let rows = for_each_blob(&tx, "SELECT data FROM gen_metadata ORDER BY idx", |blob| {
+        if let Some(entry) = generation_entry(blob, &stamps, fallback, &session_key) {
             fallback = entry.timestamp;
             entries.push(entry);
         }
-    }
+    })?;
+    tx.commit()?;
     entries.sort_by_key(|entry| entry.timestamp);
-    Ok((entries, generations.len()))
+    Ok((entries, rows))
 }
 
 pub(crate) fn parse_antigravity_conversation(path: &Path) -> SessionParseResult {
@@ -212,7 +211,7 @@ pub(crate) fn parse_antigravity_conversation(path: &Path) -> SessionParseResult 
         Ok((entries, rows)) => (entries, Vec::new(), rows, true),
         Err(error) => {
             tracing::debug!(path = %path.display(), %error, "Antigravity conversation unreadable");
-            (Vec::new(), Vec::new(), 0, true)
+            (Vec::new(), Vec::new(), 0, false)
         }
     }
 }
@@ -296,10 +295,68 @@ mod tests {
     }
 
     #[test]
+    fn reads_rewritten_rows_in_wal_and_after_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wal.db");
+        let mut writer = Connection::open(&path).unwrap();
+        writer
+            .execute_batch(
+                "PRAGMA journal_mode=WAL;
+                 PRAGMA wal_autocheckpoint=0;
+                 CREATE TABLE steps(idx INTEGER PRIMARY KEY, metadata BLOB);
+                 CREATE TABLE gen_metadata(idx INTEGER PRIMARY KEY, data BLOB);
+                 PRAGMA wal_checkpoint(TRUNCATE);",
+            )
+            .unwrap();
+        let main = std::fs::read(&path).unwrap();
+        let step = |seconds| [msg(1, &int(1, seconds)), msg(9, &usage("bot-1"))].concat();
+        let generation = |model| msg(1, &[msg(4, &usage("bot-1")), msg(19, model)].concat());
+        let write = |writer: &mut Connection, seconds, model| {
+            let tx = writer.transaction().unwrap();
+            tx.execute(
+                "INSERT OR REPLACE INTO steps VALUES (0, ?1)",
+                [step(seconds)],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT OR REPLACE INTO gen_metadata VALUES (0, ?1)",
+                [generation(model)],
+            )
+            .unwrap();
+            // Count only BLOBs, including BLOBs that don't decode.
+            tx.execute(
+                "INSERT OR REPLACE INTO gen_metadata VALUES (1, 'not a blob'), (2, NULL), (3, x'ff')",
+                [],
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        };
+        let check = |seconds, model| {
+            let (entries, changes, rows, opened) = parse_antigravity_conversation(&path);
+            assert!(opened && changes.is_empty());
+            assert_eq!(rows, 2);
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].timestamp.timestamp(), seconds);
+            assert_eq!(entries[0].model, model);
+        };
+
+        write(&mut writer, 1_800_000_000, b"gemini-4-argon-trial");
+        check(1_800_000_000, "gemini-4-argon");
+        write(&mut writer, 1_800_000_001, b"gemini-4-hydrogen");
+        assert_eq!(std::fs::read(&path).unwrap(), main);
+        check(1_800_000_001, "gemini-4-hydrogen");
+        writer
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        check(1_800_000_001, "gemini-4-hydrogen");
+    }
+
+    #[test]
     fn an_unreadable_file_yields_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("broken.db");
         std::fs::write(&path, b"not a database").unwrap();
-        assert!(parse_antigravity_conversation(&path).0.is_empty());
+        let (entries, _, _, opened) = parse_antigravity_conversation(&path);
+        assert!(entries.is_empty() && !opened);
     }
 }
