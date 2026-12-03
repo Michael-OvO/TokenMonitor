@@ -108,12 +108,12 @@
     return range ? `${formatCostRange(...range)} / ${span.unit}` : "";
   }
 
-  // "Opus 4.1 $900 · Sonnet 4.5 $2,500" when per-model budgets are known.
+  // "Opus 4.1 $900, Sonnet 4.5 $2,500" when per-model budgets are known.
   function budgetTitle(w: RateLimitWindow): string {
     if (w.budgetUsd) return "Included in the plan";
     const models = budgetFor(w)?.models ?? [];
     if (models.length === 0) return "Plan budget at API prices (rough until more usage is recorded)";
-    return models.map((m) => `${m.model} ${formatCostRange(m.usd, m.usd)}`).join(" · ");
+    return models.map((m) => `${m.model} ${formatCostRange(m.usd, m.usd)}`).join(", ");
   }
 
   /** Credits sit in the header as a pill, like the plan, so they do not cost a row. */
@@ -312,7 +312,7 @@
 
   {#if currentResetWatch}
     <div class="ub-watch" title={resetWatchTitle(currentResetWatch)}>
-      <span>Reset · 24h {currentResetWatch.resetChance24hPercent}% · 48h {currentResetWatch.resetChance48hPercent}% · {currentResetWatch.confidence}</span>
+      <span>Reset: 24h {currentResetWatch.resetChance24hPercent}%, 48h {currentResetWatch.resetChance48hPercent}%, {currentResetWatch.confidence}</span>
       <a href="https://codex-reset.com/" onclick={(event) => { event.preventDefault(); void openUrl("https://codex-reset.com/").catch(() => {}); }}>Data: codex-reset.com</a>
     </div>
   {/if}
@@ -376,15 +376,15 @@
             {/if}
           </div>
         {:else}
-        <div class="ub-sub">
+        <div class="ub-sub ub-facts">
           {#if eta}
             <span class="ub-eta" style="color: {utilizationColor(w.utilization)}">{eta}</span>
-            <span class="ub-eta-reset"> · {resetsIn(w.resetsAt)}</span>
-          {:else}
-            {resetsIn(w.resetsAt)}
+          {/if}
+          {#if resetsIn(w.resetsAt)}
+            <span>{resetsIn(w.resetsAt)}</span>
           {/if}
           {#if budget}
-            <span>· {budget}</span>
+            <span>{budget}</span>
           {/if}
         </div>
         {/if}
@@ -441,7 +441,7 @@
       <div class="ub-head">
         <span class="ub-label">Resets</span>
         <span class="ub-val">
-          {resetTimeline.available} available{#if resetTimeline.nextLeftLabel}<span class="ub-val-dim">· next in {resetTimeline.nextLeftLabel}</span>{/if}
+          {resetTimeline.available} available{#if resetTimeline.nextLeftLabel}<span class="ub-val-dim">next in {resetTimeline.nextLeftLabel}</span>{/if}
         </span>
       </div>
       {#if resetTimeline.markers.length > 0}
@@ -502,8 +502,10 @@
     display: flex;
     justify-content: space-between;
     align-items: baseline;
+    gap: 10px;
   }
   .ub-head-right {
+    flex-shrink: 0;
     display: flex;
     align-items: baseline;
     gap: 5px;
@@ -617,6 +619,14 @@
     font: 400 9px/1 system-ui, sans-serif;
     color: var(--t3);
   }
+  /* Facts spread over the row, so spacing alone separates them. */
+  .ub-facts {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 3px 10px;
+    white-space: nowrap;
+  }
   .ub-untracked {
     margin-top: 2px;
     font: 400 9px/1.3 system-ui, sans-serif;
@@ -624,9 +634,6 @@
   }
   .ub-eta {
     font-weight: 500;
-  }
-  .ub-eta-reset {
-    opacity: 0.7;
   }
   .ub-empty {
     display: flex;
