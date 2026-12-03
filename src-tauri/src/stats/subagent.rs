@@ -202,6 +202,14 @@ pub fn aggregate_subagent_stats(
     change_events: &[crate::stats::change::ParsedChangeEvent],
     total_cost: f64,
 ) -> Option<SubagentStats> {
+    // Changes alone never produce a subagent card. Most sessions contain
+    // only main-agent rows: don't price and group them just to discard it.
+    if !entries
+        .iter()
+        .any(|entry| entry.agent_scope == AgentScope::Subagent)
+    {
+        return None;
+    }
     let mut main_builder = ScopeSummaryBuilder::new();
     let mut sub_builder = ScopeSummaryBuilder::new();
 

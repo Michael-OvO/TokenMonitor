@@ -11,6 +11,7 @@ pub mod device_aggregation;
 pub mod exchange_rates;
 pub mod gemini_parser;
 pub mod integrations;
+pub(crate) mod jsonl;
 pub mod kimi_parser;
 pub mod litellm;
 pub mod money;

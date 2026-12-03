@@ -1922,12 +1922,21 @@ impl UsageParser {
     /// [`Self::check_cache`] that returns the stored `from_cache` unchanged,
     /// so only a copy restored from disk reads as cached.
     pub fn check_cache_as_stored(&self, key: &str) -> Option<UsagePayload> {
+        self.cached_payload_field(key, Clone::clone)
+    }
+
+    /// The tray needs a single number, not a clone of every chart and session.
+    pub(crate) fn cached_payload_field<T>(
+        &self,
+        key: &str,
+        field: impl FnOnce(&UsagePayload) -> T,
+    ) -> Option<T> {
         let mut c = self.cache.lock().ok()?;
         prune_payload_cache(&mut c, self.payload_ttl_secs.load(Ordering::SeqCst));
 
         let entry = c.get_mut(key)?;
         entry.last_accessed_at = Instant::now();
-        Some(entry.payload.clone())
+        Some(field(&entry.payload))
     }
 
     pub fn store_cache(&self, key: &str, payload: UsagePayload) {

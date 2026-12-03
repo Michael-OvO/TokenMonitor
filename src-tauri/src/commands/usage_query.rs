@@ -353,11 +353,21 @@ fn attach_local_stats(
     // Session-level stats read the live rows: the archive rows that stand in
     // for completed hours carry no session, which would fold every earlier
     // hour into one session that never edited and never ran a subagent.
-    let session_entries: Vec<_> = loaded
-        .session_entries()
-        .filter(|entry| bounds.contains_timestamp(entry.timestamp))
-        .cloned()
-        .collect();
+    let session_entries = if loaded.archived_live_entries.is_empty()
+        && !entries
+            .iter()
+            .any(|e| crate::usage::archive::is_archive_session_key(&e.session_key))
+    {
+        Cow::Borrowed(entries.as_ref())
+    } else {
+        Cow::Owned(
+            loaded
+                .session_entries()
+                .filter(|entry| bounds.contains_timestamp(entry.timestamp))
+                .cloned()
+                .collect(),
+        )
+    };
 
     payload.change_stats = aggregate_change_stats(
         &change_events,
@@ -378,11 +388,23 @@ fn attach_local_stats(
         payload.web_search_requests = entries.iter().map(|e| e.web_search_requests).sum();
     }
 
-    let codex_titles = crate::paths::codex_session_index_file()
-        .map(|index| crate::stats::project::read_codex_titles(&index))
-        .unwrap_or_default();
-    payload.project_stats =
-        crate::stats::project::aggregate_project_stats(&session_entries, &codex_titles);
+    // Without a working directory the project breakdown is always absent.
+    // Don't price and group every session or open an unrelated title index.
+    payload.project_stats = if session_entries
+        .iter()
+        .any(|e| e.session_meta.as_ref().is_some_and(|m| m.cwd.is_some()))
+    {
+        let codex_titles = session_entries
+            .iter()
+            .any(|e| e.session_key.starts_with("codex:"))
+            .then(crate::paths::codex_session_index_file)
+            .flatten()
+            .map(|index| crate::stats::project::read_codex_titles(&index))
+            .unwrap_or_default();
+        crate::stats::project::aggregate_project_stats(&session_entries, &codex_titles)
+    } else {
+        None
+    };
     // Every row, archived hours included (as "No project"), so the bars sum
     // to the same local total as the model chart.
     payload.project_chart_buckets = payload
@@ -605,6 +627,19 @@ pub(crate) fn get_provider_totals(
     let payload = parser_payload_for_period_with(parser, provider, period, &bounds, false)?;
     parser.store_cache_at_cursor_generation(&totals_key, payload.clone(), cursor_generation);
     Ok(payload)
+}
+
+/// Same cache keys and expiry as the calendar, without copying a dashboard
+/// or recalculating its burn rate on a hit. Use the normal builder on a miss.
+pub(crate) fn provider_day_cost(parser: &UsageParser, provider: &str) -> Result<f64, String> {
+    let key = full_usage_cache_key_with_reset(provider, "day", 0, 0, None);
+    if let Some(cost) = parser
+        .cached_payload_field(&key, |p| p.total_cost)
+        .or_else(|| parser.cached_payload_field(&format!("totals:{key}"), |p| p.total_cost))
+    {
+        return Ok(cost);
+    }
+    get_provider_totals(parser, provider, "day", 0).map(|p| p.total_cost)
 }
 
 fn get_provider_data_for_interval(

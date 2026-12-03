@@ -179,7 +179,9 @@
     width: 4px; height: 4px; border-radius: 50%;
     background: var(--accent);
     flex-shrink: 0;
-    animation: livePulse 2s ease-in-out infinite;
+    /* Signal the transition to live, then keep the accent dot without
+       scheduling frames throughout a potentially hours-long session. */
+    animation: livePulse 2s ease-in-out 2;
   }
   @keyframes livePulse {
     0%, 100% { opacity: 1; }

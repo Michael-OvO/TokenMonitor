@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { formatTimeAgo } from "../utils/format.js";
+  import { formatTimeAgo, nextTimeAgoUpdate } from "../utils/format.js";
   import { tr } from "../i18n/index.js";
-  import { untrack } from "svelte";
   import { popoverVisible } from "../visibility.js";
   import type { UsagePayload } from "../types/index.js";
 
@@ -13,20 +12,21 @@
   }
   let { data, onSettings, onCalendar, onDevices }: Props = $props();
 
-  let refreshTick = $state(0);
-  let timeAgo = $derived.by(() => {
-    refreshTick;
-    return formatTimeAgo(data.last_updated, $tr);
-  });
+  let now = $state(Date.now());
+  let timeAgo = $derived(formatTimeAgo(data.last_updated, $tr, now));
 
-  // Update "time ago" every 10 seconds while shown, and at once on show.
   $effect(() => {
     if (!$popoverVisible) return;
-    refreshTick = untrack(() => refreshTick) + 1;
-    const interval = setInterval(() => {
-      refreshTick += 1;
-    }, 10_000);
-    return () => clearInterval(interval);
+    const timestamp = Date.parse(data.last_updated);
+    let timer: ReturnType<typeof setTimeout>;
+    const update = () => {
+      const current = Date.now();
+      now = current;
+      const delay = nextTimeAgoUpdate(current - timestamp);
+      if (delay !== null) timer = setTimeout(update, delay);
+    };
+    update();
+    return () => clearTimeout(timer);
   });
 </script>
 

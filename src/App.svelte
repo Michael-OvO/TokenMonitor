@@ -883,8 +883,8 @@
       // the cache + cold-fetching here re-showed the loading spinner over
       // live data every ~120s; keep the view and swap in fresh numbers.
       // While the popover is hidden, a 5h/day view refetches on a publish
-      // every 5 min at most (the backend keeps those warm, so it is a memory
-      // hit), so a show paints recent numbers at the right height. Longer
+      // every 5 min at most, so a show paints recent numbers at the right
+      // height without rebuilding the rolling window at every tick. Longer
       // views are not kept warm while hidden: a refetch would compute them
       // under the backend's compute gate for nobody, so they wait for the
       // next show, which paints the cached payload and swaps in the refetch.

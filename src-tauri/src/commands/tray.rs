@@ -1,4 +1,4 @@
-use super::usage_query::get_provider_totals;
+use super::usage_query::provider_day_cost;
 use super::AppState;
 use crate::models::*;
 use crate::usage::integrations::UsageIntegrationId;
@@ -288,9 +288,7 @@ fn current_daily_total_cost(state: &AppState) -> f64 {
     enabled_integrations(state)
         .iter()
         .map(|integration_id| {
-            get_provider_totals(&state.parser, integration_id.as_str(), "day", 0)
-                .map(|payload| payload.total_cost)
-                .unwrap_or(0.0)
+            provider_day_cost(&state.parser, integration_id.as_str()).unwrap_or(0.0)
         })
         .sum()
 }
