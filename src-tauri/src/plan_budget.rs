@@ -705,6 +705,8 @@ struct CodexLog {
     modified: SystemTime,
     /// A sample per meter per reading, in the log's order.
     samples: Vec<Sample>,
+    /// A latest-only probe does not populate historical samples.
+    history_complete: bool,
     /// The last reading whole, with when it was logged.
     last: Option<(DateTime<Utc>, serde_json::Value)>,
 }
@@ -714,9 +716,13 @@ static CODEX_LOGS: OnceLock<Mutex<HashMap<PathBuf, Arc<CodexLog>>>> = OnceLock::
 
 /// Codex writes its meters into every `token_count` event, so its readings
 /// come straight from the session logs: exact times and full history. The
-/// logs last written at or after `since`; each is read again only once it
-/// has changed.
+/// logs last written at or after `since`; a latest-only cache entry is
+/// upgraded to history on demand, then reused until the file changes.
 fn codex_logs(dir: &Path, since: DateTime<Utc>) -> Vec<Arc<CodexLog>> {
+    load_codex_logs(dir, since, true)
+}
+
+fn load_codex_logs(dir: &Path, since: DateTime<Utc>, need_history: bool) -> Vec<Arc<CodexLog>> {
     let lookback = Utc::now() - Duration::days(LOOKBACK_DAYS);
     let mut files = Vec::new();
     // A directory listing on Windows can show a log Codex still has open at
@@ -734,12 +740,14 @@ fn codex_logs(dir: &Path, since: DateTime<Utc>) -> Vec<Arc<CodexLog>> {
                 return None;
             }
             let cached = cache.get(&path);
-            if let Some(log) =
-                cached.filter(|log| log.len == meta.len() && log.modified == modified)
-            {
+            if let Some(log) = cached.filter(|log| {
+                log.len == meta.len()
+                    && log.modified == modified
+                    && (!need_history || log.history_complete)
+            }) {
                 return Some(log.clone());
             }
-            let log = Arc::new(read_codex_log(&path, meta.len(), modified)?);
+            let log = Arc::new(read_codex_log(&path, meta.len(), modified, need_history)?);
             cache.insert(path, log.clone());
             Some(log)
         })
@@ -752,7 +760,7 @@ pub(crate) fn latest_codex_reading(
     dir: &Path,
     since: DateTime<Utc>,
 ) -> Option<(DateTime<Utc>, serde_json::Value)> {
-    let logs = codex_logs(dir, since);
+    let logs = load_codex_logs(dir, since, false);
     logs.iter()
         .filter_map(|log| log.last.as_ref())
         .filter(|(t, _)| *t >= since)
@@ -760,19 +768,43 @@ pub(crate) fn latest_codex_reading(
         .cloned()
 }
 
-fn read_codex_log(path: &Path, len: u64, modified: SystemTime) -> Option<CodexLog> {
+fn read_codex_log(
+    path: &Path,
+    len: u64,
+    modified: SystemTime,
+    need_history: bool,
+) -> Option<CodexLog> {
     let file = fs::File::open(path).ok()?;
     let mut log = CodexLog {
         len,
         modified,
+        history_complete: need_history,
         samples: Vec::new(),
         last: None,
     };
-    for line in BufReader::new(file).lines().map_while(Result::ok) {
+    let parse = |line: &str| {
         if !line.contains("rate_limits") {
-            continue;
+            return None;
         }
-        let Some((t, rl)) = serde_json::from_str(&line).ok().and_then(codex_reading) else {
+        codex_reading(serde_json::from_str(line).ok()?)
+    };
+    if !need_history {
+        log.last = crate::usage::jsonl::last_matching(file, parse).ok()?;
+        return Some(log);
+    }
+    let mut reader = BufReader::new(file);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            // A malformed line must not hide a later valid reading when a
+            // latest-only cache entry is upgraded to history.
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => continue,
+            Err(_) => return None,
+        }
+        let Some((t, rl)) = parse(&line) else {
             continue;
         };
         log.samples.extend(codex_samples(t, &rl));
@@ -1416,23 +1448,66 @@ mod tests {
         };
         fs::write(&path, line(5.0)).unwrap();
         let since = Utc::now() - Duration::hours(1);
+        assert_eq!(
+            latest_codex_reading(dir.path(), since).unwrap().1["primary"]["used_percent"],
+            5.0
+        );
         let first = codex_logs(dir.path(), since);
         assert_eq!(first.len(), 1);
+        assert_eq!(
+            first[0].samples.len(),
+            1,
+            "a latest-only cache hit is not history"
+        );
         assert!(
             Arc::ptr_eq(&first[0], &codex_logs(dir.path(), since)[0]),
             "unchanged: reused"
         );
 
-        OpenOptions::new()
-            .append(true)
-            .open(&path)
-            .unwrap()
-            .write_all(line(7.0).as_bytes())
-            .unwrap();
-        let grown = codex_logs(dir.path(), since);
-        assert_eq!(grown[0].samples.len(), 2, "grown: read again");
+        let mut writer = OpenOptions::new().append(true).open(&path).unwrap();
+        writer.write_all(b"\xff\n").unwrap();
+        writer.write_all(line(7.0).as_bytes()).unwrap();
         let (_, last) = latest_codex_reading(dir.path(), since).unwrap();
         assert_eq!(last["primary"]["used_percent"], 7.0);
+        let grown = codex_logs(dir.path(), since);
+        assert_eq!(grown[0].samples.len(), 2, "grown: all readings retained");
+        assert_eq!(grown[0].last.as_ref().unwrap().1, last);
+    }
+
+    #[test]
+    #[ignore = "synthetic per-file benchmark; run with --ignored --nocapture"]
+    fn bench_codex_quota_lookup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        let output = format!("{{\"payload\":{{\"output\":\"{}\"}}}}\n", "x".repeat(4096));
+        let mut file = std::io::BufWriter::new(fs::File::create(&path).unwrap());
+        for i in 0..1024 {
+            file.write_all(output.as_bytes()).unwrap();
+            writeln!(file, r#"{{"timestamp":"2026-09-11T20:09:44Z","payload":{{"rate_limits":{{"primary":{{"used_percent":{}}}}}}}}}"#, i % 100).unwrap();
+        }
+        file.flush().unwrap();
+        let meta = fs::metadata(&path).unwrap();
+        let read =
+            |full| read_codex_log(&path, meta.len(), meta.modified().unwrap(), full).unwrap();
+        let expected = read(true).last.expect("fixture contains meter readings");
+        assert_eq!(read(false).last, Some(expected));
+        let mut times = [Vec::new(), Vec::new()];
+        for run in 0..21 {
+            for i in [run % 2, 1 - run % 2] {
+                let start = Instant::now();
+                std::hint::black_box(read(i == 0));
+                times[i].push(start.elapsed());
+            }
+        }
+        for t in &mut times {
+            t.sort();
+        }
+        eprintln!(
+            "{} bytes, warm filesystem, median of 21: history {:?}, latest {:?}",
+            meta.len(),
+            times[0][10],
+            times[1][10]
+        );
     }
 
     #[test]

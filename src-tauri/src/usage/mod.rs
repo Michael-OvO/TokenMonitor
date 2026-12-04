@@ -1,4 +1,5 @@
 pub mod antigravity_parser;
+mod append_cache;
 pub mod archive;
 pub mod cache_warmup;
 pub mod claude_otel;
@@ -11,6 +12,7 @@ pub mod device_aggregation;
 pub mod exchange_rates;
 pub mod gemini_parser;
 pub mod integrations;
+pub(crate) mod jsonl;
 pub mod kimi_parser;
 pub mod litellm;
 pub mod money;

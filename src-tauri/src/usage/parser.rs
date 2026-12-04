@@ -960,6 +960,7 @@ pub struct UsageParser {
     integrations: Vec<UsageIntegrationConfig>,
     cache: Mutex<HashMap<String, PayloadCacheEntry>>,
     file_cache: Mutex<HashMap<String, CachedFileEntries>>,
+    append_cache: super::append_cache::AppendCache,
     root_file_lists: Mutex<HashMap<String, CachedRootFileList>>,
     last_query_debug: Mutex<Option<UsageQueryDebugReport>>,
     archive: Mutex<Option<super::archive::ArchiveManager>>,
@@ -1230,6 +1231,7 @@ impl UsageParser {
             integrations,
             cache: Mutex::new(HashMap::new()),
             file_cache: Mutex::new(HashMap::new()),
+            append_cache: Default::default(),
             root_file_lists: Mutex::new(HashMap::new()),
             last_query_debug: Mutex::new(None),
             archive: Mutex::new(None),
@@ -1564,6 +1566,7 @@ impl UsageParser {
         if let Ok(mut c) = self.file_cache.lock() {
             c.clear();
         }
+        self.append_cache.clear();
         if let Ok(mut c) = self.earliest_date_cache.lock() {
             c.clear();
         }
@@ -1671,11 +1674,13 @@ impl UsageParser {
                 })
                 .collect();
             let keep = |entry: &ParsedEntry| provider_matches_model(provider, &entry.model);
+            // Consecutive turns often use one model. Classify it once per run.
+            let all_match = |rows: &[ParsedEntry]| {
+                rows.chunk_by(|a, b| a.model == b.model)
+                    .all(|run| keep(&run[0]))
+            };
             match parts.as_slice() {
-                [part]
-                    if part.entries.iter().all(keep)
-                        && part.archived_live_entries.iter().all(keep) =>
-                {
+                [part] if all_match(&part.entries) && all_match(&part.archived_live_entries) => {
                     part.clone()
                 }
                 _ => Arc::new(LoadedEntries {
@@ -1922,12 +1927,21 @@ impl UsageParser {
     /// [`Self::check_cache`] that returns the stored `from_cache` unchanged,
     /// so only a copy restored from disk reads as cached.
     pub fn check_cache_as_stored(&self, key: &str) -> Option<UsagePayload> {
+        self.cached_payload_field(key, Clone::clone)
+    }
+
+    /// The tray needs a single number, not a clone of every chart and session.
+    pub(crate) fn cached_payload_field<T>(
+        &self,
+        key: &str,
+        field: impl FnOnce(&UsagePayload) -> T,
+    ) -> Option<T> {
         let mut c = self.cache.lock().ok()?;
         prune_payload_cache(&mut c, self.payload_ttl_secs.load(Ordering::SeqCst));
 
         let entry = c.get_mut(key)?;
         entry.last_accessed_at = Instant::now();
-        Some(entry.payload.clone())
+        Some(field(&entry.payload))
     }
 
     pub fn store_cache(&self, key: &str, payload: UsagePayload) {
@@ -2046,6 +2060,36 @@ impl UsageParser {
         }
 
         (files, Some(file_stamps), false)
+    }
+
+    fn parse_changed_file(
+        &self,
+        kind: ProviderFileKind,
+        path: &Path,
+        stamp: Option<&FileStamp>,
+    ) -> SessionParseResult {
+        use super::append_cache::Format;
+        let format = match kind {
+            ProviderFileKind::Claude => Format::Claude,
+            ProviderFileKind::Codex => Format::Codex,
+            ProviderFileKind::Kimi => Format::Kimi,
+            ProviderFileKind::Gemini if path.extension().is_some_and(|e| e == "jsonl") => {
+                Format::GeminiLines
+            }
+            _ => return kind.parse(path),
+        };
+        // A second copy of decoder state is worthwhile only for sizable hot
+        // logs. Never keep a checkpoint for every file in a cold history walk.
+        if stamp.is_some_and(|s| {
+            (256 * 1024..=128 * 1024 * 1024).contains(&s.len)
+                && s.modified.elapsed().unwrap_or_default() < HOT_FILE_AGE
+        }) && self.append_cache.seen_before(format, path)
+        {
+            if let Ok(snapshot) = self.append_cache.parse(format, path) {
+                return snapshot;
+            }
+        }
+        kind.parse(path)
     }
 
     fn load_integration_entries_with_debug(
@@ -2214,7 +2258,8 @@ impl UsageParser {
             let parsed: Vec<(PathBuf, Option<FileStamp>, CachedFileLoad)> = to_parse
                 .par_iter()
                 .map(|(_i, path, stamp)| {
-                    let (raw_entries, raw_change_events, lines_read, opened) = kind.parse(path);
+                    let (raw_entries, raw_change_events, lines_read, opened) =
+                        self.parse_changed_file(kind, path, stamp.as_ref());
                     let earliest_date = earliest_entry_date(&raw_entries);
                     let loaded = CachedFileLoad {
                         entries: raw_entries.into(),
@@ -2307,6 +2352,15 @@ impl UsageParser {
                     change_events.push(cev.clone());
                 }
 
+                // No dedupe and every row passes the date filter: size the output
+                // for this file once and account for its emitted rows in bulk.
+                if !config.dedupe_entry_hashes()
+                    && since.is_none_or(|cutoff| loaded.earliest_date >= Some(cutoff))
+                {
+                    entries.extend_from_slice(&loaded.entries);
+                    reports[report_idx].emitted_entries += loaded.entries.len();
+                    continue;
+                }
                 for entry in loaded.entries.iter() {
                     if since.is_some_and(|since_date| entry.timestamp.date_naive() < since_date) {
                         continue;
@@ -7294,3 +7348,7 @@ mod cursor_remote_cache_tests {
         assert!(!parser.cursor_remote_failure_cooldown_active());
     }
 }
+
+#[cfg(test)]
+#[path = "growing_bench.rs"]
+mod growing_bench;

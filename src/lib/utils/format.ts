@@ -116,12 +116,21 @@ export function formatAxisTokens(count: number): string {
 }
 
 /** Short past offset from now, e.g. "5m ago" (footer, synced devices). */
-export function formatTimeAgo(isoString: string, t: Messages): string {
-  const seconds = Math.floor((Date.now() - new Date(isoString).getTime()) / 1000);
+export function formatTimeAgo(isoString: string, t: Messages, now = Date.now()): string {
+  const seconds = Math.floor((now - new Date(isoString).getTime()) / 1000);
   if (seconds < 5) return t.time.justNow;
   if (seconds < 60) return t.time.secondsAgo(seconds);
   if (seconds < 3600) return t.time.minutesAgo(Math.floor(seconds / 60));
   return t.time.hoursAgo(Math.floor(seconds / 3600));
+}
+
+/** Keep the footer's ten-second cadence only while it shows seconds. Once it
+ * shows minutes or hours, sleep until the displayed number actually changes. */
+export function nextTimeAgoUpdate(ageMs: number): number | null {
+  if (!Number.isFinite(ageMs)) return null;
+  if (ageMs < 0) return 10_000;
+  const unit = ageMs < 60_000 ? 10_000 : ageMs < 3_600_000 ? 60_000 : 3_600_000;
+  return unit - ageMs % unit;
 }
 
 /** `YYYY-MM-DD` as parts, or null unless it names a real calendar date. */

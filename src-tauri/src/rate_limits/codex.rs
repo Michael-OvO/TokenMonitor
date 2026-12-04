@@ -2,7 +2,6 @@ use crate::models::{ProviderRateLimits, RateLimitWindow};
 use chrono::{DateTime, Local, Utc};
 use serde::Deserialize;
 use serde_json::Value;
-use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -48,28 +47,17 @@ pub(super) fn extract_codex_rate_limits(codex_dir: &Path) -> Result<ProviderRate
     tracing::debug!(path = %file_path.display(), "opening file (codex rate limits)");
     let file =
         std::fs::File::open(&file_path).map_err(|e| format!("Failed to open Codex file: {e}"))?;
-    let reader = BufReader::new(file);
-
-    let mut last_rate_limits: Option<Value> = None;
-    for line in reader.lines() {
-        let line = match line {
-            Ok(l) => l,
-            Err(_) => continue,
-        };
+    let rl = crate::usage::jsonl::last_matching(file, |line| {
         if !line.contains("rate_limits") {
-            continue;
+            return None;
         }
-        if let Ok(entry) = serde_json::from_str::<CodexJsonlLine>(&line) {
-            if let Some(payload) = entry.payload {
-                if let Some(rl) = payload.rate_limits {
-                    last_rate_limits = Some(rl);
-                }
-            }
-        }
-    }
-
-    let rl =
-        last_rate_limits.ok_or_else(|| "No rate limit data in Codex session files".to_string())?;
+        serde_json::from_str::<CodexJsonlLine>(line)
+            .ok()?
+            .payload?
+            .rate_limits
+    })
+    .map_err(|e| format!("Failed to read Codex file: {e}"))?
+    .ok_or_else(|| "No rate limit data in Codex session files".to_string())?;
 
     let windows = codex_windows_from_rate_limits(&rl);
     let plan_tier = rl

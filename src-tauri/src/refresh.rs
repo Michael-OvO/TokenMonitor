@@ -588,10 +588,9 @@ fn put<T>(slot: &Mutex<Option<T>>, value: T) {
 }
 
 /// Recompute the view the popover last asked for, so its re-read after the
-/// publish is a hit. A failure is logged; the cycle goes on. While the
-/// popover is hidden only the cheap 5h/day views are kept warm: a long view
-/// (a year can take seconds) would hold the compute gate every cycle for a
-/// payload nobody sees; it recomputes when the popover asks for it again.
+/// publish is a hit. While hidden, the page already requests a 5h/day
+/// snapshot every five minutes and on show. Let those requests drive the
+/// compute instead of rebuilding the rolling window at every tray tick.
 async fn refresh_active_view(app: Option<&AppHandle>, state: &AppState) {
     let view = state
         .refresh
@@ -602,7 +601,7 @@ async fn refresh_active_view(app: Option<&AppHandle>, state: &AppState) {
     let Some((provider, period, offset)) = view else {
         return;
     };
-    if !keeps_active_view_warm(&period, popover_visible(app)) {
+    if !popover_visible(app) {
         return;
     }
     if let Err(e) =
@@ -611,12 +610,6 @@ async fn refresh_active_view(app: Option<&AppHandle>, state: &AppState) {
     {
         tracing::warn!("Refresh: recomputing {provider}/{period}/{offset} failed: {e}");
     }
-}
-
-/// Whether the cycle recomputes an active view of `period`: always while the
-/// popover shows, else only the cheap rolling ones.
-fn keeps_active_view_warm(period: &str, popover_visible: bool) -> bool {
-    popover_visible || matches!(period, "5h" | "day")
 }
 
 /// Whether the popover window is on screen. No app (tests) or no window
@@ -1026,17 +1019,22 @@ mod tests {
     use std::time::{Duration, Instant};
     use tempfile::TempDir;
 
-    #[test]
-    fn a_hidden_popover_keeps_only_the_rolling_views_warm() {
-        for period in ["5h", "day", "week", "month", "year"] {
-            assert!(keeps_active_view_warm(period, true), "{period} shown");
-        }
-        assert!(keeps_active_view_warm("5h", false));
-        assert!(keeps_active_view_warm("day", false));
-        for period in ["week", "month", "year"] {
-            assert!(!keeps_active_view_warm(period, false), "{period} hidden");
-        }
-        assert!(!popover_visible(None), "no app: no popover on screen");
+    #[tokio::test]
+    async fn hidden_refresh_updates_tray_and_serves_the_new_window_on_demand() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("claude");
+        let log = root.join("s.jsonl");
+        append(&log, &claude_line(10));
+        let state = claude_state(&root, dir.path()).await;
+        *state.refresh.active_view.lock().unwrap() = Some(("claude".into(), "5h".into(), 0));
+        run_cycle(None, &state, true).await;
+        let before = tray_cost(&state).await;
+        let query = || get_usage_data_inner(None, &state, "claude", "5h", 0);
+        let tokens = query().await.unwrap().total_tokens;
+        append(&log, &claude_line(500));
+        run_cycle(None, &state, false).await;
+        assert!(tray_cost(&state).await > before);
+        assert_eq!(query().await.unwrap().total_tokens - tokens, 1000);
     }
 
     fn position(steps: &[Step], step: Step) -> usize {
@@ -1352,6 +1350,45 @@ mod tests {
         get_usage_data_inner(None, state, "claude", "day", 0)
             .await
             .unwrap()
+    }
+
+    /// Repeat on both revisions. Model the hidden page's existing five-minute
+    /// catch-up every tenth 30s tick, without sleeping or contacting providers.
+    #[tokio::test]
+    #[ignore = "synthetic hidden refresh workload; run with --ignored --nocapture"]
+    async fn bench_hidden_refresh_cycles() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("claude");
+        let at = Local::now();
+        let log = (0..128)
+            .map(|i| model_line_at("claude-sonnet-4-6", 1000 + i, at))
+            .collect::<String>();
+        for i in 0..32 {
+            append(&root.join(format!("session-{i}.jsonl")), &log);
+        }
+        let state = claude_state(&root, dir.path()).await;
+        *state.refresh.active_view.lock().unwrap() = Some(("claude".into(), "5h".into(), 0));
+        run_cycle(None, &state, true).await;
+        let query = || get_usage_data_inner(None, &state, "claude", "5h", 0);
+        let tokens = query().await.unwrap().total_tokens;
+        assert!(tokens > 0);
+        let mut ticks = Vec::new();
+        let mut catchups = Vec::new();
+        let start = Instant::now();
+        for i in 1..=100 {
+            let tick = Instant::now();
+            run_cycle(None, &state, false).await;
+            ticks.push(tick.elapsed());
+            if i % 10 == 0 {
+                let fetch = Instant::now();
+                assert_eq!(query().await.unwrap().total_tokens, tokens);
+                catchups.push(fetch.elapsed());
+            }
+        }
+        let total = start.elapsed();
+        ticks.sort_unstable();
+        catchups.sort_unstable();
+        eprintln!("100 cycles including 10 page catch-ups: {total:?}; cycle p50 {:?}, p95 {:?}; catch-up p50 {:?}", ticks[49], ticks[94], catchups[4]);
     }
 
     #[tokio::test]

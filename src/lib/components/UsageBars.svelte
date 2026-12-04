@@ -39,6 +39,9 @@
   const budgetKey = (provider: string, windowId: string) => `${provider}:${windowId}`;
   let asks = $derived(budgetAsks(rateLimits));
   $effect(() => {
+    // Hidden bars need no IPC and must not renew their backend refresh jobs.
+    // Showing the popover requests the current reading immediately.
+    if (!$popoverVisible) return;
     const { provider, asks: bars } = JSON.parse(asks) as { provider: string; asks: BudgetAsk[] };
     let cancelled = false;
     for (const { windowId, since } of bars) {
@@ -189,7 +192,7 @@
   $effect(() => {
     void refreshTick;
     const provider = rateLimits.provider;
-    if (!$settings.showDailyPlan) return;
+    if (!$popoverVisible || !$settings.showDailyPlan) return;
     for (const w of visibleWindows) {
       const a = planAnchor(w);
       if (!a || a.fresh || a.key in untrack(() => startReadings)) continue;

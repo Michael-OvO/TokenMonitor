@@ -76,6 +76,7 @@ scripts/tmp-*
 scripts/*.exe
 
 # Local assistant/tool state
+.context/
 .claude/
 .codex/
 .agents/

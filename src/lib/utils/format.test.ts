@@ -10,6 +10,7 @@ import {
   formatTokens,
   formatAxisTokens,
   formatTimeAgo,
+  nextTimeAgoUpdate,
   formatDuration,
   modelColor,
   formatDeviceName,
@@ -19,6 +20,14 @@ import {
 
 beforeEach(() => {
   setCurrency("USD");
+});
+
+it("schedules footer updates at the next displayed minute or hour", () => {
+  expect(nextTimeAgoUpdate(59_999)).toBe(1);
+  expect(nextTimeAgoUpdate(60_000)).toBe(60_000);
+  expect(nextTimeAgoUpdate(3_599_999)).toBe(1);
+  expect(nextTimeAgoUpdate(3_600_000)).toBe(3_600_000);
+  expect(nextTimeAgoUpdate(NaN)).toBeNull();
 });
 
 // ── formatCost ──────────────────────────────────────────────────────
