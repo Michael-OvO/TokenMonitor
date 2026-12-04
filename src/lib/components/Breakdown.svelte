@@ -152,7 +152,7 @@
             <div class="sub-info">
               <div class="sub-name-row">
                 <span class="sub-name">{m.display_name}</span>
-                <span class="sub-cost">{formatModelCost(m.cost, m.pricing_available, m.model_key)}</span>
+                <span class="sub-cost">{formatModelCost(m.cost, m.pricing_available, m.model_key, $tr)}</span>
               </div>
               <div class="sub-tokens"><span>{$tr.breakdown.tokensIn(formatTokens(m.input_tokens))}</span><span>{$tr.breakdown.tokensOut(formatTokens(m.output_tokens))}</span>{#if m.cache_read_tokens > 0}<span>{$tr.breakdown.tokensCache(formatTokens(m.cache_read_tokens))}</span>{/if}</div>
             </div>
@@ -190,7 +190,7 @@
             <div class="sub-info">
               <div class="sub-name-row">
                 <span class="sub-name">{m.display_name}</span>
-                <span class="sub-cost">{formatModelCost(m.cost, m.pricing_available, m.model_key)}</span>
+                <span class="sub-cost">{formatModelCost(m.cost, m.pricing_available, m.model_key, $tr)}</span>
               </div>
               <div class="sub-tokens"><span>{$tr.breakdown.tokensIn(formatTokens(m.input_tokens))}</span><span>{$tr.breakdown.tokensOut(formatTokens(m.output_tokens))}</span>{#if m.cache_read_tokens > 0}<span>{$tr.breakdown.tokensCache(formatTokens(m.cache_read_tokens))}</span>{/if}</div>
             </div>
@@ -263,7 +263,7 @@
       <div class="model-row">
         <span class="model-bar" style="background:{modelColor(row.model_key)}"></span>
         <span class="model-name">{row.display_name}</span>
-        <span class="model-cost">{formatModelCost(row.cost, row.pricing_available, row.model_key)}</span>
+        <span class="model-cost">{formatModelCost(row.cost, row.pricing_available, row.model_key, $tr)}</span>
         <span class="model-tokens">{formatTokens(row.tokens)}</span>
       </div>
     {/each}

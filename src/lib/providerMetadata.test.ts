@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { getUsageProviderPlanTierCost, isRateLimitMissingMetadataError } from "./providerMetadata.js";
+import { getMessages } from "./i18n/index.js";
+import {
+  formatRateLimitUtilizationLabel,
+  getUsageProviderPlanTierCost,
+  isRateLimitMissingMetadataError,
+} from "./providerMetadata.js";
 import {
   createDefaultHeaderTabs,
   effectiveIntegrationIds,
@@ -113,5 +118,16 @@ describe("getUsageProviderPlanTierCost", () => {
   it("returns 0 when provider is 'all'", () => {
     expect(getUsageProviderPlanTierCost("all", "Pro")).toBe(0);
     expect(getUsageProviderPlanTierCost("all", "Max 5x")).toBe(0);
+  });
+});
+
+describe("formatRateLimitUtilizationLabel", () => {
+  const EN = getMessages("en");
+  const ZH = getMessages("zh-Hans");
+
+  it("words the providers that say \"used\" and keeps plain percentages", () => {
+    expect(formatRateLimitUtilizationLabel("codex", 21.46, EN)).toBe("21.5% used");
+    expect(formatRateLimitUtilizationLabel("codex", 21, ZH)).toBe("已用 21%");
+    expect(formatRateLimitUtilizationLabel("claude", 21, ZH)).toBe("21%");
   });
 });

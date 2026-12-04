@@ -27,7 +27,7 @@ export const usageData = writable<UsagePayload | null>(null);
 export const isLoading = writable(false);
 export const isPlaceholderLoading = writable(false);
 /** Non-blocking hint when a silent/SWR refresh fails while stale data is still shown. */
-export const usageRefreshError = writable<string | null>(null);
+export const usageRefreshError = writable(false);
 
 function emptyPayload(): UsagePayload {
   return {
@@ -173,7 +173,7 @@ function invalidateMatchingUsageCache(
   currentRequestId += 1;
   isLoading.set(false);
   isPlaceholderLoading.set(false);
-  usageRefreshError.set(null);
+  usageRefreshError.set(false);
 }
 
 /** `background` requests (warm-ups) do not become the backend's active view. */
@@ -210,7 +210,7 @@ function applyUsageDataIfCurrent(requestId: number, data: UsagePayload): boolean
       usageData.set({ ...current, from_cache: data.from_cache, last_updated: data.last_updated });
     }
     isPlaceholderLoading.set(false);
-    usageRefreshError.set(null);
+    usageRefreshError.set(false);
   }
   return appliedToUi;
 }
@@ -218,7 +218,7 @@ function applyUsageDataIfCurrent(requestId: number, data: UsagePayload): boolean
 function noteRefreshFailure(requestId: number, error: unknown, source: string) {
   logger.error("usage", `${source} failed: ${formatDebugError(error).message}`);
   if (requestId === currentRequestId) {
-    usageRefreshError.set("Couldn't refresh usage. Showing last known data.");
+    usageRefreshError.set(true);
   }
 }
 

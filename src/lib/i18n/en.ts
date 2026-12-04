@@ -17,6 +17,7 @@ export const en = {
     cancel: "Cancel",
     copy: "Copy",
     copied: "Copied",
+    free: "Free",
   },
 
   time: {
@@ -85,6 +86,7 @@ export const en = {
     usageWarningTitle: "Usage warning",
     dismissWarningAria: "Dismiss warning",
     refreshFailedTitle: "Refresh failed",
+    refreshFailedText: "Couldn't refresh usage. Showing last known data.",
     dismissRefreshErrorAria: "Dismiss refresh error",
   },
 
@@ -412,6 +414,8 @@ export const en = {
     showTotalLine: "Show the total line",
     hideTotalLine: "Hide the total line",
     noData: "No data",
+    otherProjects: "Other projects",
+    bucketLabel: (label, _sortKey) => label,
     costShareAria: (noun) => `Cost share by ${noun}`,
   },
 
@@ -438,6 +442,7 @@ export const en = {
     settings: "Settings",
     syncing: "Syncing...",
     syncAll: "Sync All",
+    status: { online: "online", offline: "offline", syncing: "syncing", error: "error", unknown: "unknown" },
   },
 
   update: {
@@ -457,6 +462,7 @@ export const en = {
 
   rateLimits: {
     windowLabel: (label) => label,
+    percentUsed: (pct) => `${pct}% used`,
     budgetUnit: (unit) => unit,
     statuslineAttention: "Statusline needs attention",
     statuslineBody: "Reinstall the statusline to restore live updates.",

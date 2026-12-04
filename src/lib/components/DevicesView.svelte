@@ -14,7 +14,6 @@
   import { formatCost, formatModelCost, formatTimeAgo, deviceColor, deviceDisplayNames } from "../utils/format.js";
   import { tr } from "../i18n/index.js";
 
-  // The devices view is not localized yet (follow-up PR); keep its English until then.
   import { activePeriod, activeOffset, activeProvider } from "../stores/usage.js";
   import type { DeviceUsagePayload, DeviceSummary } from "../types/index.js";
 
@@ -182,7 +181,7 @@
               <span
                 class="status-dot"
                 style:background={STATUS_COLORS[device.status] ?? "#6b7280"}
-                title={device.status}
+                title={$tr.devices.status[device.status] ?? device.status}
               ></span>
               <span class="device-name">{deviceNames.get(device.device) ?? device.device}</span>
               {#if device.is_local}
@@ -216,7 +215,7 @@
               <div class="model-row">
                 <div class="model-dot" style:background={deviceColor(device.device)}></div>
                 <span class="model-name">{model.display_name}</span>
-                <span class="model-cost">{formatModelCost(model.cost, model.pricing_available, model.model_key)}</span>
+                <span class="model-cost">{formatModelCost(model.cost, model.pricing_available, model.model_key, $tr)}</span>
               </div>
             {/each}
           </div>

@@ -124,6 +124,7 @@
     <div class="row border">
       <span class="label">{$tr.settings.brandTheming}</span>
       <ToggleSwitch
+        label={$tr.settings.brandTheming}
         checked={current.brandTheming}
         onChange={handleBrandTheming}
       />
@@ -131,6 +132,7 @@
     <div class="row border">
       <span class="label">{$tr.settings.cardDetails}</span>
       <ToggleSwitch
+        label={$tr.settings.cardDetails}
         checked={current.showCardDetails}
         onChange={handleCardDetails}
       />
@@ -139,6 +141,7 @@
     <div class="row">
       <span class="label">{$tr.settings.glassEffect}</span>
       <ToggleSwitch
+        label={$tr.settings.glassEffect}
         checked={current.glassEffect}
         onChange={handleGlassEffect}
       />

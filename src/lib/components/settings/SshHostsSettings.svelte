@@ -365,7 +365,7 @@
     if (device.last_synced) {
       parts.push($tr.settings.syncedAgo(formatTimeAgo(device.last_synced, $tr)));
     } else {
-      parts.push(device.status);
+      parts.push($tr.devices.status[device.status] ?? device.status);
     }
     return parts.join(" - ");
   }
