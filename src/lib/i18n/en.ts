@@ -81,6 +81,61 @@ export const en = {
     dismissRefreshErrorAria: "Dismiss refresh error",
   },
 
+  permissions: {
+    status: {
+      enabled: "Enabled",
+      afterWelcome: "After welcome",
+      installed: "Installed",
+      pendingInstall: "Pending install",
+      off: "Off",
+      on: "On",
+      configured: "Configured",
+      bannerOnly: "Banner only",
+    },
+    usageLogs: {
+      title: "Session logs",
+      why: "Reads Claude Code and Codex session logs to calculate tokens, cost, models, and local activity. Groups sessions into projects by the git repository they ran in.",
+      requestCopy: "Reads files inside your home directory only — TokenMonitor never opens an OS-level permission prompt for these paths.",
+    },
+    claudeStatusline: {
+      title: "Claude statusline",
+      why: "Lets TokenMonitor see which Claude Code session is active so it can show live 5h and weekly utilization. The script is plain shell, runs as you, and writes a single JSON line per prompt.",
+      requestCopy: "Click \"Install\" to write a small script under TokenMonitor's data directory and add a `statusLine` entry to ~/.claude/settings.json. No Keychain prompt, no network request.",
+    },
+    claudeOtel: {
+      title: "Headless Claude Code",
+      why: "Records claude -p runs that write no session log. Claude Code sends each request's model and token counts to TokenMonitor on 127.0.0.1; prompts and account details are not stored.",
+      requestCopy: "Turn on in Settings → Integrations. Adds four OpenTelemetry variables to the env of ~/.claude/settings.json (backed up first); turning it off removes them.",
+    },
+    loginItem: {
+      title: "Launch at login",
+      why: "Registers TokenMonitor as a login item only when you enable Launch at Login.",
+      requestCopy: "TokenMonitor changes this only from the welcome card or Settings toggle.",
+    },
+    sshConfig: {
+      title: "SSH remote devices",
+      why: "Reads SSH host config only when remote devices are configured, so remote usage can be shown separately.",
+      requestCopy: "No SSH config is read for remote devices until hosts are configured.",
+    },
+    codexResetWatch: {
+      title: "Codex reset watch",
+      why: "Reads codex-reset.com's third-party 24h/48h reset forecast, shows its probabilities and source, and adjusts Codex daily recommendations. Unavailable or expired forecasts use the normal plan.",
+      requestCopy: "Off until you turn it on in Settings. At most one GET every 10 minutes while the popover is shown; identifies TokenMonitor but sends no account or usage data.",
+    },
+    updates: {
+      title: "Updates",
+      why: "Checks for releases and shows update availability inside the app.",
+      requestCopy: "The app does not request notification permission for update checks.",
+    },
+    paths: {
+      sessionIndex: "~/.codex/session_index.jsonl (session titles)",
+      sessionGit: "<session folder>/.git (project grouping; git is never run)",
+      statuslineSettings: "~/.claude/settings.json (statusLine entry)",
+      otelSettings: "~/.claude/settings.json (env entries)",
+      sshIncludes: "Include files referenced by ~/.ssh/config",
+    },
+  },
+
   settings: {
     // General
     displaySizeAuto: "Auto",
@@ -244,6 +299,20 @@ export const en = {
     privacyAndPermissions: "Privacy & Permissions",
     permissions: "Permissions",
     quitApp: "Quit TokenMonitor",
+
+    exportNothing: "Nothing to export yet",
+    exportSaved: (records, sources, file) =>
+      `Saved ${records.toLocaleString()} records from ${sources === 1 ? "1 source" : `${sources} sources`} → ${file}`,
+    importNothing: "No usage records found in that file",
+    importNothingSkipped: (skipped) =>
+      `No usable records found · ${skipped.toLocaleString()} line${skipped === 1 ? "" : "s"} skipped`,
+    importDone: (seen, added, deduplicated) =>
+      `Imported ${seen.toLocaleString()} records · ${added.toLocaleString()} new · ${deduplicated.toLocaleString()} deduplicated`,
+    importSkippedSuffix: (skipped) => ` · ${skipped.toLocaleString()} line${skipped === 1 ? "" : "s"} skipped`,
+    cursorAuthReadFailed: (error) => `Unable to read Cursor auth status: ${error}`,
+    cursorDashboardOpenFailed: (error) => `Unable to open Cursor Dashboard: ${error}`,
+    cursorLaunchFailed: (error) => `Unable to launch Cursor: ${error}`,
+    autostartFailed: (enable, error) => `Couldn't ${enable ? "enable" : "disable"} Launch at Login (${error}).`,
 
     // Headless Claude Code (OpenTelemetry) status
     otelUnavailable: "Unavailable",

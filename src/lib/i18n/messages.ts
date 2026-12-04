@@ -15,6 +15,13 @@ export interface DateParts {
   day: number;
 }
 
+/** Copy for one row of the Privacy & Permissions panel. */
+export interface PermissionCopy {
+  title: string;
+  why: string;
+  requestCopy: string;
+}
+
 export interface Messages {
   /** Words that mean exactly the same on every screen. */
   common: {
@@ -96,6 +103,35 @@ export interface Messages {
     dismissWarningAria: string;
     refreshFailedTitle: string;
     dismissRefreshErrorAria: string;
+  };
+
+  /** Privacy & Permissions panel in Settings (`permissions/surfaces.ts`). */
+  permissions: {
+    status: {
+      enabled: string;
+      afterWelcome: string;
+      installed: string;
+      pendingInstall: string;
+      off: string;
+      on: string;
+      configured: string;
+      bannerOnly: string;
+    };
+    usageLogs: PermissionCopy;
+    claudeStatusline: PermissionCopy;
+    claudeOtel: PermissionCopy;
+    loginItem: PermissionCopy;
+    sshConfig: PermissionCopy;
+    codexResetWatch: PermissionCopy;
+    updates: PermissionCopy;
+    /** Paths with a note; the path part must stay exactly as written. */
+    paths: {
+      sessionIndex: string;
+      sessionGit: string;
+      statuslineSettings: string;
+      otelSettings: string;
+      sshIncludes: string;
+    };
   };
 
   /** Settings screen. */
@@ -261,6 +297,18 @@ export interface Messages {
     privacyAndPermissions: string;
     permissions: string;
     quitApp: string;
+
+    // Import / export results and inline errors
+    exportNothing: string;
+    exportSaved: (records: number, sources: number, file: string) => string;
+    importNothing: string;
+    importNothingSkipped: (skipped: number) => string;
+    importDone: (seen: number, added: number, deduplicated: number) => string;
+    importSkippedSuffix: (skipped: number) => string;
+    cursorAuthReadFailed: (error: string) => string;
+    cursorDashboardOpenFailed: (error: string) => string;
+    cursorLaunchFailed: (error: string) => string;
+    autostartFailed: (enable: boolean, error: string) => string;
 
     // Headless Claude Code (OpenTelemetry) status
     otelUnavailable: string;

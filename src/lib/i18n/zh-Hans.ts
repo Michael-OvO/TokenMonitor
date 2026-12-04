@@ -73,6 +73,61 @@ export const zhHans = {
     dismissRefreshErrorAria: "关闭刷新失败提示",
   },
 
+  permissions: {
+    status: {
+      enabled: "已启用",
+      afterWelcome: "欢迎页后启用",
+      installed: "已安装",
+      pendingInstall: "待安装",
+      off: "已关闭",
+      on: "已开启",
+      configured: "已配置",
+      bannerOnly: "仅横幅提示",
+    },
+    usageLogs: {
+      title: "会话日志",
+      why: "读取 Claude Code 和 Codex 的会话日志，计算 token、花费、模型和本机活动；并按会话所在的 git 仓库把会话归入项目。",
+      requestCopy: "只读取主目录内的文件；TokenMonitor 不会为这些路径弹出系统权限提示。",
+    },
+    claudeStatusline: {
+      title: "Claude 状态行",
+      why: "让 TokenMonitor 知道当前活跃的是哪个 Claude Code 会话，从而显示 5 小时和每周限额的实时用量。脚本是普通 shell 脚本，以你的身份运行，每次提示只写入一行 JSON。",
+      requestCopy: "安装时会在 TokenMonitor 的数据目录下写入一个小脚本，并在 ~/.claude/settings.json 中添加 `statusLine` 项。不会弹出钥匙串提示，也不会发起网络请求。",
+    },
+    claudeOtel: {
+      title: "无头 Claude Code",
+      why: "记录不写会话日志的 claude -p 运行。Claude Code 会把每次请求的模型和 token 数发给 127.0.0.1 上的 TokenMonitor；不保存提示词和账号信息。",
+      requestCopy: "在“设置 → 集成”中开启。开启后会向 ~/.claude/settings.json 的 env 写入四个 OpenTelemetry 变量（修改前先备份）；关闭时删除这些变量。",
+    },
+    loginItem: {
+      title: "登录时启动",
+      why: "只有在你开启“登录时启动”后，才把 TokenMonitor 注册为登录项。",
+      requestCopy: "TokenMonitor 只会通过欢迎卡片或设置里的开关修改此项。",
+    },
+    sshConfig: {
+      title: "SSH 远程设备",
+      why: "只有在配置了远程设备时才读取 SSH 主机配置，以便单独显示远程用量。",
+      requestCopy: "配置主机之前，不会为远程设备读取任何 SSH 配置。",
+    },
+    codexResetWatch: {
+      title: "Codex 重置预测",
+      why: "读取 codex-reset.com 提供的第三方 24h/48h 重置预测，显示其概率和来源，并据此调整 Codex 每日建议用量。预测不可用或过期时使用常规计划。",
+      requestCopy: "默认关闭，需在设置中开启。弹窗显示期间最多每 10 分钟发起一次 GET 请求；请求会标明来自 TokenMonitor，但不发送任何账号或用量数据。",
+    },
+    updates: {
+      title: "版本更新",
+      why: "检查新版本，并在应用内显示是否有可用更新。",
+      requestCopy: "检查更新时不会申请通知权限。",
+    },
+    paths: {
+      sessionIndex: "~/.codex/session_index.jsonl（会话标题）",
+      sessionGit: "<session folder>/.git（用于项目分组；不会运行 git）",
+      statuslineSettings: "~/.claude/settings.json（statusLine 项）",
+      otelSettings: "~/.claude/settings.json（env 项）",
+      sshIncludes: "~/.ssh/config 中 Include 引用的文件",
+    },
+  },
+
   settings: {
     // General
     displaySizeAuto: "自动",
@@ -236,6 +291,19 @@ export const zhHans = {
     privacyAndPermissions: "隐私与权限",
     permissions: "权限明细",
     quitApp: "退出 TokenMonitor",
+
+    exportNothing: "暂无可导出的数据",
+    exportSaved: (records, sources, file) =>
+      `已从 ${sources} 个来源保存 ${records.toLocaleString()} 条记录 → ${file}`,
+    importNothing: "该文件中没有用量记录",
+    importNothingSkipped: (skipped) => `未找到可用记录 · 已跳过 ${skipped.toLocaleString()} 行`,
+    importDone: (seen, added, deduplicated) =>
+      `已导入 ${seen.toLocaleString()} 条记录 · 新增 ${added.toLocaleString()} 条 · 去重 ${deduplicated.toLocaleString()} 条`,
+    importSkippedSuffix: (skipped) => ` · 已跳过 ${skipped.toLocaleString()} 行`,
+    cursorAuthReadFailed: (error) => `无法读取 Cursor 登录状态：${error}`,
+    cursorDashboardOpenFailed: (error) => `无法打开 Cursor 控制台：${error}`,
+    cursorLaunchFailed: (error) => `无法启动 Cursor：${error}`,
+    autostartFailed: (enable, error) => `无法${enable ? "开启" : "关闭"}“登录时启动”（${error}）。`,
 
     // Headless Claude Code (OpenTelemetry) status
     otelUnavailable: "不可用",

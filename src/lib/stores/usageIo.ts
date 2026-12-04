@@ -1,3 +1,4 @@
+import type { Messages } from "../i18n/messages.js";
 import { invoke } from "@tauri-apps/api/core";
 
 // Mirrors src-tauri/src/commands/usage_io.rs (camelCase wire format).
@@ -68,24 +69,15 @@ export function exportFileName(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
-export function formatExportSummary(r: ExportResult): string {
-  if (r.recordCount === 0) {
-    return "Nothing to export yet";
-  }
-  const records = r.recordCount.toLocaleString();
-  const sources = r.sourceCount === 1 ? "1 source" : `${r.sourceCount} sources`;
-  return `Saved ${records} records from ${sources} → ${exportFileName(r.path)}`;
+export function formatExportSummary(r: ExportResult, t: Messages): string {
+  if (r.recordCount === 0) return t.settings.exportNothing;
+  return t.settings.exportSaved(r.recordCount, r.sourceCount, exportFileName(r.path));
 }
 
-export function formatImportSummary(r: ImportResult): string {
+export function formatImportSummary(r: ImportResult, t: Messages): string {
   if (r.totalSeen === 0) {
-    return r.skipped > 0
-      ? `No usable records found · ${r.skipped.toLocaleString()} line${r.skipped === 1 ? "" : "s"} skipped`
-      : "No usage records found in that file";
+    return r.skipped > 0 ? t.settings.importNothingSkipped(r.skipped) : t.settings.importNothing;
   }
-  const seen = r.totalSeen.toLocaleString();
-  const base = `Imported ${seen} records · ${r.totalNew.toLocaleString()} new · ${r.totalDeduped.toLocaleString()} deduplicated`;
-  return r.skipped > 0
-    ? `${base} · ${r.skipped.toLocaleString()} line${r.skipped === 1 ? "" : "s"} skipped`
-    : base;
+  const base = t.settings.importDone(r.totalSeen, r.totalNew, r.totalDeduped);
+  return r.skipped > 0 ? `${base}${t.settings.importSkippedSuffix(r.skipped)}` : base;
 }
