@@ -385,7 +385,7 @@ impl ArchiveManager {
                 mk: pricing_key,
                 mn: known.display_name,
                 billed_cost: None,
-                raw_model: Some(entry.model.clone()),
+                raw_model: Some(entry.model.to_string()),
                 input_tokens: 0,
                 out: 0,
                 c5: 0,
@@ -397,7 +397,7 @@ impl ArchiveManager {
 
             // ponytail: one raw ID per normalized hourly bucket; use a list if
             // mixed aliases in one bucket ever need forensic fidelity.
-            if agg.raw_model.as_deref() != Some(entry.model.as_str()) {
+            if agg.raw_model.as_deref() != Some(&*entry.model) {
                 agg.raw_model = None;
             }
 
@@ -642,7 +642,7 @@ impl ArchiveManager {
 
             entries.push(ParsedEntry {
                 timestamp,
-                model: record.raw_model.unwrap_or(record.mk),
+                model: record.raw_model.unwrap_or(record.mk).into(),
                 input_tokens: record.input_tokens,
                 output_tokens: record.out,
                 cache_creation_5m_tokens: record.c5,
@@ -651,7 +651,7 @@ impl ArchiveManager {
                 web_search_requests: record.ws,
                 billed_cost: record.billed_cost,
                 unique_hash: None,
-                session_key: format!("{ARCHIVE_SESSION_PREFIX}{source_key}"),
+                session_key: format!("{ARCHIVE_SESSION_PREFIX}{source_key}").into(),
                 agent_scope: crate::stats::subagent::AgentScope::Main,
                 session_meta: None,
             });
@@ -1244,7 +1244,7 @@ mod tests {
         let timestamp = Local.from_local_datetime(&naive_dt).single().unwrap();
         ParsedEntry {
             timestamp,
-            model: model.to_string(),
+            model: model.to_string().into(),
             input_tokens: input,
             output_tokens: output,
             cache_creation_5m_tokens: 0,
@@ -1253,7 +1253,7 @@ mod tests {
             web_search_requests: 0,
             billed_cost: None,
             unique_hash: None,
-            session_key: "test-session".to_string(),
+            session_key: "test-session".to_string().into(),
             agent_scope: crate::stats::subagent::AgentScope::Main,
             session_meta: None,
         }
@@ -1518,7 +1518,7 @@ mod tests {
             loaded
                 .iter()
                 .find(|entry| entry.timestamp.hour() == hour)
-                .map(|entry| entry.model.as_str())
+                .map(|entry| &*entry.model)
         };
 
         assert_eq!(model_at_hour(1), Some("sonnet"));

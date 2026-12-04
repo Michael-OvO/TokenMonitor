@@ -957,6 +957,33 @@ pub(crate) fn bucket_key_for_local(local: &DateTime<Local>, period: &str) -> Str
     }
 }
 
+/// The local hour `local` falls in, with its UTC offset: every period's
+/// bucket is a whole local hour or coarser, so rows with the same hour key
+/// share a [`bucket_key_for_local`].
+pub(crate) fn local_hour_key(local: &DateTime<Local>) -> (chrono::NaiveDateTime, i32) {
+    let naive = local.naive_local();
+    (
+        naive
+            .date()
+            .and_hms_opt(naive.hour(), 0, 0)
+            .unwrap_or(naive),
+        local.offset().local_minus_utc(),
+    )
+}
+
+/// [`bucket_key_for_local`] memoized per local hour, so a run of rows formats
+/// its bucket once instead of once per row.
+#[derive(Default)]
+pub(crate) struct BucketKeys(rustc_hash::FxHashMap<(chrono::NaiveDateTime, i32), String>);
+
+impl BucketKeys {
+    pub(crate) fn get(&mut self, local: &DateTime<Local>, period: &str) -> &str {
+        self.0
+            .entry(local_hour_key(local))
+            .or_insert_with(|| bucket_key_for_local(local, period))
+    }
+}
+
 pub(crate) fn bucket_label_for_key(sort_key: &str, period: &str) -> String {
     match period {
         "5h" | "day" => {
@@ -1456,7 +1483,7 @@ mod tests {
         let rows = vec![
             ParsedEntry {
                 timestamp: row_ts,
-                model: String::from("claude-opus-4-6"),
+                model: (String::from("claude-opus-4-6")).into(),
                 input_tokens: 1_000,
                 output_tokens: 1_000,
                 cache_creation_5m_tokens: 0,
@@ -1465,13 +1492,13 @@ mod tests {
                 web_search_requests: 0,
                 billed_cost: None,
                 unique_hash: None,
-                session_key: String::from("test"),
+                session_key: String::from("test").into(),
                 agent_scope: AgentScope::Main,
                 session_meta: None,
             },
             ParsedEntry {
                 timestamp: row_ts,
-                model: String::from("gpt-5.4"),
+                model: (String::from("gpt-5.4")).into(),
                 input_tokens: 1_000,
                 output_tokens: 1_000,
                 cache_creation_5m_tokens: 0,
@@ -1480,7 +1507,7 @@ mod tests {
                 web_search_requests: 0,
                 billed_cost: None,
                 unique_hash: None,
-                session_key: String::from("test"),
+                session_key: String::from("test").into(),
                 agent_scope: AgentScope::Main,
                 session_meta: None,
             },
@@ -1566,7 +1593,7 @@ mod tests {
         let archive_mgr = ArchiveManager::new(app_data_dir.path());
         let archived_rows = vec![ParsedEntry {
             timestamp: archived_ts,
-            model: String::from("claude-sonnet-4-6"),
+            model: (String::from("claude-sonnet-4-6")).into(),
             input_tokens: 1_000,
             output_tokens: 1_000,
             cache_creation_5m_tokens: 0,
@@ -1575,7 +1602,7 @@ mod tests {
             web_search_requests: 0,
             billed_cost: None,
             unique_hash: None,
-            session_key: String::from("test"),
+            session_key: String::from("test").into(),
             agent_scope: AgentScope::Main,
             session_meta: None,
         }];

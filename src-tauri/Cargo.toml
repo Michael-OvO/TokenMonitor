@@ -30,6 +30,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
 rayon = "1"
+rustc-hash = "2" # fast hash for the dedupe index; already in the tree
+hashbrown = "0.15" # borrowed lookups into the kept dedupe index; already in the tree
 ring = "0.17" # SHA-256 for verified transcript prefixes; already used by rustls
 url = "2.5.8"
 base64 = "0.22"

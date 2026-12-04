@@ -11,7 +11,7 @@ use crate::usage::integrations::{
     all_usage_integrations, UsageIntegrationId, UsageIntegrationSelection,
     ALL_USAGE_INTEGRATIONS_ID,
 };
-use crate::usage::parser::{LogAppends, UsageParser};
+use crate::usage::parser::{LogAppends, ParsedEntry, UsageParser};
 #[cfg(test)]
 use chrono::Datelike;
 use chrono::{NaiveDate, Timelike};
@@ -61,7 +61,9 @@ pub(crate) fn spawn_cursor_remote_fetch_if_needed(
         // first, so a disk hit in flight cannot copy one back into memory.
         let stale = |key: &str| view_built_on_changed_cursor_data(key, fetched);
         state.clear_payload_disk_cache_where(stale).await;
-        state.parser.clear_payload_cache_where(stale);
+        state
+            .parser
+            .clear_payload_cache_where(stale, &[UsageIntegrationId::Cursor]);
         let generation = state.refresh.generation.load(Ordering::SeqCst);
         let _ = app_handle.emit("data-updated", generation);
         if today_uncovered {
@@ -343,35 +345,55 @@ fn attach_local_stats(
     period: &str,
     bounds: &PeriodBounds,
 ) {
-    let loaded = parser.load_entries_cached(provider, Some(bounds.start));
-    let entries = in_bounds(&loaded.entries, |entry| {
-        bounds.contains_timestamp(entry.timestamp)
-    });
-    let change_events = in_bounds(&loaded.change_events, |event| {
-        bounds.contains_timestamp(event.timestamp)
-    });
+    // Each integration's rows, read in place through references: combining
+    // the providers' loads would copy every row.
+    let parts = parser.load_entry_parts(provider, Some(bounds.start));
+    let keep = |all: bool, entry: &ParsedEntry| {
+        all || crate::usage::integrations::provider_matches_model(provider, &entry.model)
+    };
+    let entries: Vec<&ParsedEntry> = parts
+        .iter()
+        .flat_map(|(part, all)| part.entries.iter().filter(move |e| keep(*all, e)))
+        .filter(|entry| bounds.contains_timestamp(entry.timestamp))
+        .collect();
+    let change_events = match parts.as_slice() {
+        [(part, _)] => in_bounds(&part.change_events, |event| {
+            bounds.contains_timestamp(event.timestamp)
+        }),
+        _ => Cow::Owned(
+            parts
+                .iter()
+                .flat_map(|(part, _)| part.change_events.iter())
+                .filter(|event| bounds.contains_timestamp(event.timestamp))
+                .cloned()
+                .collect(),
+        ),
+    };
     // Session-level stats read the live rows: the archive rows that stand in
     // for completed hours carry no session, which would fold every earlier
     // hour into one session that never edited and never ran a subagent.
-    let session_entries = if loaded.archived_live_entries.is_empty()
+    let session_entries: Cow<[&ParsedEntry]> = if parts
+        .iter()
+        .all(|(part, _)| part.archived_live_entries.is_empty())
         && !entries
             .iter()
             .any(|e| crate::usage::archive::is_archive_session_key(&e.session_key))
     {
-        Cow::Borrowed(entries.as_ref())
+        Cow::Borrowed(&entries)
     } else {
         Cow::Owned(
-            loaded
-                .session_entries()
+            parts
+                .iter()
+                .flat_map(|(part, all)| part.session_entries().filter(move |e| keep(*all, e)))
                 .filter(|entry| bounds.contains_timestamp(entry.timestamp))
-                .cloned()
                 .collect(),
         )
     };
+    let session_entries: &[&ParsedEntry] = &session_entries;
 
     payload.change_stats = aggregate_change_stats(
         &change_events,
-        &session_entries,
+        session_entries,
         payload.total_cost,
         payload.total_tokens,
     );
@@ -401,7 +423,7 @@ fn attach_local_stats(
             .flatten()
             .map(|index| crate::stats::project::read_codex_titles(&index))
             .unwrap_or_default();
-        crate::stats::project::aggregate_project_stats(&session_entries, &codex_titles)
+        crate::stats::project::aggregate_project_stats(session_entries, &codex_titles)
     } else {
         None
     };
@@ -413,7 +435,7 @@ fn attach_local_stats(
         .then(|| crate::stats::project::project_chart_buckets(&entries, period));
 
     payload.subagent_stats = crate::stats::subagent::aggregate_subagent_stats(
-        &session_entries,
+        session_entries,
         &change_events,
         payload.total_cost,
     );
@@ -1103,7 +1125,6 @@ pub(crate) async fn get_usage_data_inner(
         payload.clone(),
         cursor_generation,
     );
-    parser.clear_entries_cache();
 
     // Persist to disk for next cold start (fire-and-forget). Never persist an
     // incomplete payload: a `cursor_loading` payload is missing its async
@@ -2802,5 +2823,154 @@ mod tests {
                 .map(|b| b.total)
                 .sum::<f64>()
         );
+    }
+}
+
+/// Real-data timing of the hot paths. Run in release:
+/// `TM_BENCH_ARCHIVE=<copy of usage-archive> cargo test --release --lib live_hot_paths -- --ignored --nocapture --test-threads=1`
+#[cfg(test)]
+mod live_bench {
+    use super::*;
+    use crate::usage::parser::UsageParser;
+    use std::time::{Duration, Instant};
+
+    const SCOPE: &str = "claude+codex+gemini";
+
+    fn time<T>(f: impl FnOnce() -> T) -> (T, Duration) {
+        let t = Instant::now();
+        let v = f();
+        (v, t.elapsed())
+    }
+
+    fn view(parser: &UsageParser, period: &str) -> f64 {
+        let bounds = resolve_period_bounds_with_reset(period, 0, None).unwrap();
+        let mut merged: Option<UsagePayload> = None;
+        for id in UsageIntegrationSelection::parse(SCOPE)
+            .unwrap()
+            .integration_ids()
+        {
+            let p = get_provider_chart_data(parser, id.as_str(), period, 0, None).unwrap();
+            merged = Some(match merged {
+                Some(m) => merge_payloads(m, p),
+                None => p,
+            });
+        }
+        let mut merged = merged.unwrap();
+        attach_local_stats(parser, &mut merged, SCOPE, period, &bounds);
+        merged.total_cost
+    }
+
+    fn day_cost(parser: &UsageParser) -> f64 {
+        ["claude", "codex", "gemini"]
+            .iter()
+            .map(|p| provider_day_cost(parser, p).unwrap())
+            .sum()
+    }
+
+    #[test]
+    #[ignore = "reads this machine's logs"]
+    fn live_hot_paths() {
+        let parser = UsageParser::new();
+        // As the refresh loop runs it: only the sample revalidates listings.
+        parser.set_listings_frozen(true);
+        if let Ok(dir) = std::env::var("TM_BENCH_ARCHIVE") {
+            parser.set_archive(crate::usage::archive::ArchiveManager::new(
+                std::path::Path::new(&dir),
+            ));
+        }
+        let periods = ["5h", "day", "week", "month", "year"];
+        // Startup: a fresh parser's first day view and tray cost.
+        let fresh = UsageParser::new();
+        fresh.set_listings_frozen(true);
+        let (_, t) = time(|| view(&fresh, "day"));
+        let (_, t2) = time(|| day_cost(&fresh));
+        println!("startup day view: {t:?}, then tray cost {t2:?}");
+        drop(fresh);
+        let (_, cold) = time(|| view(&parser, "year"));
+        println!("cold year (parse everything): {cold:?}");
+        let year_start = resolve_period_bounds_with_reset("year", 0, None)
+            .unwrap()
+            .start;
+        for p in ["claude", "codex", "gemini", SCOPE] {
+            parser.clear_payload_cache();
+            let (n, t) = time(|| {
+                parser
+                    .load_entries_cached(p, Some(year_start))
+                    .entries
+                    .len()
+            });
+            println!(
+                "load {p} year: {t:?} ({n} rows, {} change events)",
+                parser
+                    .load_entries_cached(p, Some(year_start))
+                    .change_events
+                    .len()
+            );
+        }
+        if let Ok(period) = std::env::var("TM_BENCH_LOOP") {
+            let n: usize = std::env::var("TM_BENCH_N")
+                .ok()
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(80);
+            if period == "startup" {
+                for _ in 0..n {
+                    let fresh = UsageParser::new();
+                    fresh.set_listings_frozen(true);
+                    view(&fresh, "day");
+                }
+                return;
+            }
+            for _ in 0..n {
+                // `hot`: the view recomputed from cached loads; else as after
+                // a Claude append.
+                let changed: &[UsageIntegrationId] = if std::env::var("TM_BENCH_HOT").is_ok() {
+                    &[]
+                } else {
+                    &[UsageIntegrationId::Claude]
+                };
+                parser.clear_payload_cache_where(|_| true, changed);
+                view(&parser, &period);
+            }
+            return;
+        }
+        // What a sample that found an append costs: payloads dropped, files cached.
+        for _round in 0..2 {
+            for period in periods {
+                parser.clear_payload_cache();
+                let (cost, t) = time(|| view(&parser, period));
+                println!("recompute {period:>5}: {t:>12?}  ${cost:.2}");
+            }
+        }
+        for (label, changed) in [
+            ("claude", UsageIntegrationId::Claude),
+            ("codex", UsageIntegrationId::Codex),
+        ] {
+            for period in ["day", "week", "year"] {
+                view(&parser, period);
+                parser.clear_payload_cache_where(|_| true, &[changed]);
+                let (_, t) = time(|| view(&parser, period));
+                println!("after a {label} append, {period:>5}: {t:?}");
+            }
+        }
+        // Switching periods within one data version (payload cache warm only for
+        // what was visited; here each period visited once after a drop).
+        parser.clear_payload_cache();
+        let mut total = Duration::ZERO;
+        for period in periods {
+            let (_, t) = time(|| view(&parser, period));
+            total += t;
+        }
+        println!("switch through all 5 after one drop: {total:?}");
+        for _ in 0..3 {
+            parser.clear_payload_cache();
+            let (c, t) = time(|| day_cost(&parser));
+            println!("tray day cost after drop: {t:?} ${c:.2}");
+        }
+        for _ in 0..3 {
+            parser.clear_payload_cache();
+            let since = chrono::Local::now() - chrono::Duration::days(8);
+            let (n, t) = time(|| parser.priced_entries_since("claude", since).len());
+            println!("budget priced_entries_since 8d claude: {t:?} ({n} rows)");
+        }
     }
 }

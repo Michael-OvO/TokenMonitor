@@ -169,7 +169,7 @@ fn assign_pending_codex_models(
     change_events: &mut [ParsedChangeEvent],
     pending_change_indices: &mut Vec<usize>,
 ) {
-    let model_raw = model_raw.to_string();
+    let model_raw: std::sync::Arc<str> = model_raw.into();
     let model_key = crate::models::normalized_model_key(&model_raw);
 
     for idx in pending_entry_indices.drain(..) {
@@ -408,7 +408,7 @@ pub(crate) struct CodexSessionState {
     saw_file_change_items: bool,
     lines_read: usize,
     parse_failures: usize,
-    session_key: String,
+    session_key: std::sync::Arc<str>,
     agent_scope: crate::stats::subagent::AgentScope,
     cwd: Option<String>,
 }
@@ -426,7 +426,7 @@ impl CodexSessionState {
             saw_file_change_items: false,
             lines_read: 0,
             parse_failures: 0,
-            session_key: format!("codex-file:{}", path_to_string(path)),
+            session_key: format!("codex-file:{}", path_to_string(path)).into(),
             agent_scope: crate::stats::subagent::AgentScope::Main,
             cwd: None,
         }
@@ -487,7 +487,8 @@ impl CodexSessionState {
                     *session_key = match parent {
                         Some(parent) => format!("codex:{parent}:subagent:{id}"),
                         None => format!("codex:{id}"),
-                    };
+                    }
+                    .into();
                 }
                 if payload.pointer("/source/subagent").is_some() {
                     *agent_scope = crate::stats::subagent::AgentScope::Subagent;
@@ -684,7 +685,7 @@ impl CodexSessionState {
         let entry_model = model.unwrap_or_default();
         entries.push(ParsedEntry {
             timestamp: ts,
-            model: entry_model,
+            model: entry_model.into(),
             input_tokens: uncached_input_tokens,
             output_tokens: billed_output_tokens(raw_usage),
             cache_creation_5m_tokens: 0,
@@ -841,8 +842,8 @@ mod tests {
             assert_eq!(entries[0].cache_read_tokens, 10);
             assert_eq!(entries[1].input_tokens, 40);
             for entry in entries {
-                assert_eq!(entry.model, "gpt-5.4-priority");
-                assert_eq!(entry.session_key, "codex:parent:subagent:child");
+                assert_eq!(entry.model, "gpt-5.4-priority".into());
+                assert_eq!(entry.session_key, "codex:parent:subagent:child".into());
                 assert_eq!(
                     entry.agent_scope,
                     crate::stats::subagent::AgentScope::Subagent
@@ -859,7 +860,7 @@ mod tests {
             prefix.push_line(line.as_bytes());
             if split == 2 {
                 let (entries, changes, _, _) = prefix.clone().finish(path);
-                assert_eq!(entries[0].model, "gpt-5");
+                assert_eq!(entries[0].model, "gpt-5".into());
                 assert_eq!(changes.len(), 1);
                 assert_eq!(changes[0].path, "old.rs");
             }
@@ -878,8 +879,8 @@ mod tests {
         fs::write(&path, lines.join("\n")).unwrap();
         let entries = parse_codex_session_file(&path).0;
         assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].model, "gpt-5.4-priority");
-        assert_eq!(entries[1].model, "gpt-5.4");
+        assert_eq!(entries[0].model, "gpt-5.4-priority".into());
+        assert_eq!(entries[1].model, "gpt-5.4".into());
     }
 
     #[test]

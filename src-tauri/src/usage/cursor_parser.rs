@@ -359,7 +359,7 @@ fn collect_cursor_entries_from_value(
                         .map(ToString::to_string);
                     entries.push(ParsedEntry {
                         timestamp,
-                        model,
+                        model: model.into(),
                         input_tokens: input,
                         output_tokens: output,
                         cache_creation_5m_tokens: 0,
@@ -367,8 +367,8 @@ fn collect_cursor_entries_from_value(
                         cache_read_tokens: cache_read,
                         web_search_requests: 0,
                         billed_cost: None,
-                        unique_hash,
-                        session_key: session_key.to_string(),
+                        unique_hash: unique_hash.map(Into::into),
+                        session_key: session_key.into(),
                         agent_scope: crate::stats::subagent::AgentScope::Main,
                         session_meta: None,
                     });
@@ -848,7 +848,7 @@ fn parsed_entry_from_cursor_event(
         .or(fallback_hash);
     Some(ParsedEntry {
         timestamp,
-        model,
+        model: model.into(),
         input_tokens: input,
         output_tokens: output,
         cache_creation_5m_tokens: 0,
@@ -856,8 +856,8 @@ fn parsed_entry_from_cursor_event(
         cache_read_tokens: cache_read,
         web_search_requests: 0,
         billed_cost,
-        unique_hash,
-        session_key: session_key.to_string(),
+        unique_hash: unique_hash.map(Into::into),
+        session_key: session_key.into(),
         agent_scope: crate::stats::subagent::AgentScope::Main,
         session_meta: None,
     })

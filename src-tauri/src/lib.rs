@@ -757,7 +757,7 @@ pub(crate) async fn archive_ssh_device_usage(state: &AppState) {
                 };
                 Some(usage::parser::ParsedEntry {
                     timestamp: *local,
-                    model: r.billing_model(),
+                    model: r.billing_model().into(),
                     input_tokens: r.input_tokens,
                     output_tokens: r.output_tokens,
                     cache_creation_5m_tokens: r.cache_5m,
@@ -766,7 +766,7 @@ pub(crate) async fn archive_ssh_device_usage(state: &AppState) {
                     web_search_requests: 0,
                     billed_cost: None,
                     unique_hash: None,
-                    session_key: format!("ssh:{alias}"),
+                    session_key: format!("ssh:{alias}").into(),
                     agent_scope: crate::stats::subagent::AgentScope::Main,
                     session_meta: None,
                 })

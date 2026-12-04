@@ -5,7 +5,7 @@ use crate::models::{detect_model_family, ModelFamily};
 use crate::usage::litellm::DynamicModelRates;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{OnceLock, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 #[derive(Clone, Copy)]
 struct ModelRates {
@@ -115,6 +115,93 @@ pub fn calculate_cost_for_key(
         })
         .unwrap_or(0.0);
     token_cost + web_search_requests as f64 * WEB_SEARCH_COST_PER_REQUEST
+}
+
+/// A raw model name's rates (`None` when unpriced) and endpoint multiplier,
+/// looked up once per model per thread while the price table holds: rows are
+/// priced by every aggregate, and the key and rates lookups allocate and lock.
+fn raw_model_pricing(raw_model: &str) -> (Option<ModelRates>, f64) {
+    model_pricing(raw_model, None)
+}
+
+/// [`raw_model_pricing`], told the row's shared model name when there is
+/// one: the last name is held, so a run of rows matches it by pointer.
+fn model_pricing(raw_model: &str, shared: Option<&Arc<str>>) -> (Option<ModelRates>, f64) {
+    type Pricing = (Option<ModelRates>, f64);
+    #[derive(Default)]
+    struct Memo {
+        epoch: u64,
+        /// The last model looked up: rows come in runs of one model.
+        last: Option<(Arc<str>, Pricing)>,
+        by_model: rustc_hash::FxHashMap<Box<str>, Pricing>,
+    }
+    thread_local! {
+        static MEMO: std::cell::RefCell<Memo> = Default::default();
+    }
+    // Read before the lookup: a table applied meanwhile moves the epoch on,
+    // and the next call starts a fresh memo.
+    let epoch = pricing_epoch();
+    MEMO.with(|memo| {
+        let mut memo = memo.borrow_mut();
+        if memo.epoch != epoch {
+            *memo = Memo {
+                epoch,
+                ..Memo::default()
+            };
+        }
+        if let Some((model, found)) = &memo.last {
+            if shared.is_some_and(|shared| Arc::ptr_eq(shared, model)) || **model == *raw_model {
+                return *found;
+            }
+        }
+        let found = match memo.by_model.get(raw_model) {
+            Some(found) => *found,
+            None => {
+                let key = crate::models::pricing_model_key(raw_model);
+                let found = (get_rates_for_key(&key), provider_multiplier(raw_model));
+                if memo.by_model.len() < 4096 {
+                    memo.by_model.insert(raw_model.into(), found);
+                }
+                found
+            }
+        };
+        memo.last = Some((shared.cloned().unwrap_or_else(|| raw_model.into()), found));
+        found
+    })
+}
+
+/// A row's cost ([`calculate_cost_for_key`] at its model's pricing key, times
+/// its [`provider_multiplier`]) and whether its model has rates, from one
+/// lookup of its shared model name.
+pub(crate) fn price_row(
+    model: &Arc<str>,
+    input_tokens: u64,
+    output_tokens: u64,
+    cache_creation_5m_tokens: u64,
+    cache_creation_1h_tokens: u64,
+    cache_read_tokens: u64,
+    web_search_requests: u64,
+) -> (f64, bool) {
+    let (rates, multiplier) = model_pricing(model, Some(model));
+    let token_cost = rates
+        .map(|rates| {
+            apply_rates(
+                &rates,
+                input_tokens,
+                output_tokens,
+                cache_creation_5m_tokens,
+                cache_creation_1h_tokens,
+                cache_read_tokens,
+            )
+        })
+        .unwrap_or(0.0);
+    let cost = (token_cost + web_search_requests as f64 * WEB_SEARCH_COST_PER_REQUEST) * multiplier;
+    (cost, rates.is_some())
+}
+
+/// Whether a raw model name's pricing key has rates.
+pub fn pricing_available_for_raw_model(raw_model: &str) -> bool {
+    raw_model_pricing(raw_model).0.is_some()
 }
 
 pub fn pricing_available_for_key(model_key: &str) -> bool {

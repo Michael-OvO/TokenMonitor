@@ -131,7 +131,7 @@ fn generation_entry(
     Some(ParsedEntry {
         timestamp,
         // `gemini-4-argon-trial` is the same model on a trial quota.
-        model: model.strip_suffix("-trial").unwrap_or(model).to_string(),
+        model: model.strip_suffix("-trial").unwrap_or(model).into(),
         input_tokens,
         output_tokens,
         cache_creation_5m_tokens: cache_write,
@@ -140,7 +140,7 @@ fn generation_entry(
         web_search_requests: 0,
         billed_cost: None,
         unique_hash: None,
-        session_key: session_key.to_string(),
+        session_key: session_key.into(),
         agent_scope: crate::stats::subagent::AgentScope::Main,
         // ponytail: no project attribution; the workspace URI is in
         // `trajectory_metadata_blob` (field 1.1) if per-project stats matter.
@@ -282,7 +282,7 @@ mod tests {
         assert_eq!(rows, 2);
         assert_eq!(entries.len(), 1);
         let entry = &entries[0];
-        assert_eq!(entry.model, "gemini-4-argon");
+        assert_eq!(entry.model, "gemini-4-argon".into());
         assert_eq!(
             (
                 entry.input_tokens,
@@ -341,14 +341,14 @@ mod tests {
         };
 
         write(&mut writer, 1_800_000_000, b"gemini-4-argon-trial");
-        check(1_800_000_000, "gemini-4-argon");
+        check(1_800_000_000, "gemini-4-argon".into());
         write(&mut writer, 1_800_000_001, b"gemini-4-hydrogen");
         assert_eq!(std::fs::read(&path).unwrap(), main);
-        check(1_800_000_001, "gemini-4-hydrogen");
+        check(1_800_000_001, "gemini-4-hydrogen".into());
         writer
             .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
             .unwrap();
-        check(1_800_000_001, "gemini-4-hydrogen");
+        check(1_800_000_001, "gemini-4-hydrogen".into());
     }
 
     #[test]
