@@ -36,6 +36,7 @@ function settings(overrides: Partial<Settings> = {}): Settings {
       costPrecision: "full",
     },
     glassEffect: false,
+    showCardDetails: true,
     displayScale: "auto",
     floatBall: false,
     sshHosts: [],

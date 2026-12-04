@@ -53,6 +53,8 @@ export interface Settings {
   brandTheming: boolean;
   trayConfig: TrayConfig;
   glassEffect: boolean;
+  /** Detail line under the Cost and Tokens cards, and the File edits bar. */
+  showCardDetails: boolean;
   /** Popover zoom: "auto" scales with the monitor's logical size; a number string fixes it. */
   displayScale: DisplayScaleSetting;
   floatBall: boolean;
@@ -192,6 +194,7 @@ const DEFAULTS: Settings = {
     costPrecision: 'full',
   },
   glassEffect: false,
+  showCardDetails: true,
   displayScale: DEFAULT_DISPLAY_SCALE,
   floatBall: false,
   sshHosts: [],
@@ -492,6 +495,7 @@ export function normalizeSettings(saved?: Partial<Settings> | null): Settings {
     brandTheming: normalizeBoolean(saved?.brandTheming, DEFAULTS.brandTheming),
     trayConfig: normalizeTrayConfig(saved?.trayConfig),
     glassEffect: normalizeBoolean(saved?.glassEffect, DEFAULTS.glassEffect),
+    showCardDetails: normalizeBoolean(saved?.showCardDetails, DEFAULTS.showCardDetails),
     displayScale: normalizeStringChoice(
       saved?.displayScale,
       SUPPORTED_DISPLAY_SCALES,

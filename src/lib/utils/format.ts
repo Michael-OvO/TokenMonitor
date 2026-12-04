@@ -8,6 +8,7 @@
  */
 import type { DateParts, Messages } from "../i18n/messages.js";
 import type { UsagePayload } from "../types/index.js";
+import { en } from "../i18n/en.js";
 
 const CURRENCY_SYMBOLS: Record<string, string> = {
   USD: "$",
@@ -187,34 +188,35 @@ export function formatRelativeTimestamp(
   return t.time.daysAgo(Math.floor(diff / 86_400_000));
 }
 
-export function formatResetsIn(isoString: string | null): string {
+export function formatResetsIn(isoString: string | null, t: Messages = en): string {
   if (!isoString) return "";
   const ms = new Date(isoString).getTime() - Date.now();
-  if (ms <= 0) return "Resetting...";
-  return `Resets in ${formatDuration(ms)}`;
+  if (ms <= 0) return t.time.resetting;
+  return t.time.resetsIn(formatDuration(ms, t));
 }
 
-export function formatDuration(ms: number): string {
+export function formatDuration(ms: number, t: Messages = en): string {
   if (ms <= 0) return "";
+  const u = t.time.units;
   const totalMinutes = Math.ceil(ms / 60_000);
   const units = [
-    ["w", Math.floor(totalMinutes / 10_080)],
-    ["d", Math.floor((totalMinutes % 10_080) / 1_440)],
-    ["h", Math.floor((totalMinutes % 1_440) / 60)],
-    ["m", totalMinutes % 60],
+    [u.w, Math.floor(totalMinutes / 10_080)],
+    [u.d, Math.floor((totalMinutes % 10_080) / 1_440)],
+    [u.h, Math.floor((totalMinutes % 1_440) / 60)],
+    [u.m, totalMinutes % 60],
   ] as const;
-  return units
+  const parts = units
     .filter(([, value]) => value > 0)
     .slice(0, 3)
-    .map(([unit, value]) => `${value}${unit}`)
-    .join(" ");
+    .map(([unit, value]) => `${value}${unit}`);
+  return t.time.joinUnits(parts);
 }
 
-export function formatRetryIn(isoString: string | null, now = Date.now()): string {
+export function formatRetryIn(isoString: string | null, now = Date.now(), t: Messages = en): string {
   if (!isoString) return "";
   const ms = new Date(isoString).getTime() - now;
-  if (ms <= 0) return "Retrying...";
-  return `Retry in ${formatDuration(ms)}`;
+  if (ms <= 0) return t.time.retrying;
+  return t.time.retryIn(formatDuration(ms, t));
 }
 
 function hashString(value: string): number {

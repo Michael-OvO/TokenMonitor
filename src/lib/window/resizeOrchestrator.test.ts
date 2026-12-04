@@ -3,7 +3,7 @@ import {
   createResizeOrchestrator,
   type ResizeOrchestratorDeps,
 } from "./resizeOrchestrator.js";
-import { WINDOW_WIDTH } from "./sizing.js";
+import { WINDOW_WIDTH, windowWidthForScale } from "./sizing.js";
 
 type Deferred<T> = {
   promise: Promise<T>;
@@ -80,7 +80,7 @@ function createTestOrchestrator(options?: {
   scrollPaneEl?: HTMLElement | null;
   currentMonitor?: ResizeOrchestratorDeps["currentMonitor"];
   getDisplayScaleSetting?: ResizeOrchestratorDeps["getDisplayScaleSetting"];
-  setZoom?: ResizeOrchestratorDeps["setZoom"];
+  setTextScale?: ResizeOrchestratorDeps["setTextScale"];
 }) {
   return createResizeOrchestrator({
     getPopEl: () => options?.popEl ?? null,
@@ -90,7 +90,7 @@ function createTestOrchestrator(options?: {
     onScrollLockChange: () => {},
     currentMonitor: options?.currentMonitor ?? (async () => null),
     getDisplayScaleSetting: options?.getDisplayScaleSetting,
-    setZoom: options?.setZoom,
+    setTextScale: options?.setTextScale,
     logDebug: () => {},
     formatDebugError: () => ({ message: "test" }),
   });
@@ -527,32 +527,32 @@ describe("display scale", () => {
     scaleFactor: 1,
   };
 
-  it("zooms the webview and multiplies the native size request", async () => {
+  it("applies the text scale and widens the window without scaling its height", async () => {
     installWindowStub(320);
     installRafStub();
     const popEl = createPopEl(420);
     const invoke = vi.fn<(cmd: string, args: Record<string, unknown>) => Promise<void>>()
       .mockResolvedValue(undefined);
-    const setZoom = vi.fn<(z: number) => Promise<void>>().mockResolvedValue(undefined);
+    const setTextScale = vi.fn<(z: number) => Promise<void>>().mockResolvedValue(undefined);
     const orchestrator = createTestOrchestrator({
       invoke,
       popEl: popEl.element,
       currentMonitor: async () => fourK,
-      getDisplayScaleSetting: () => "auto",
-      setZoom,
+      getDisplayScaleSetting: () => "1.3",
+      setTextScale,
     });
 
     await orchestrator.refreshWindowMetrics();
 
-    expect(setZoom).toHaveBeenCalledWith(1.5);
-    expect(orchestrator.getDisplayScale()).toBe(1.5);
+    expect(setTextScale).toHaveBeenCalledWith(1.3);
+    expect(orchestrator.getDisplayScale()).toBe(1.3);
     expect(invoke).toHaveBeenLastCalledWith("set_window_size_and_align", {
-      width: Math.round(WINDOW_WIDTH * 1.5),
-      height: 630,
+      width: windowWidthForScale(1.3),
+      height: 420,
     });
   });
 
-  it("force-applies the zoomed size even when the content height is unchanged", async () => {
+  it("force-applies the new width even when the content height is unchanged", async () => {
     installWindowStub(320);
     installRafStub();
     // Content equals innerHeight, so only the display-scale force-apply can
@@ -563,16 +563,16 @@ describe("display scale", () => {
       invoke,
       popEl: createPopEl(320).element,
       currentMonitor: async () => fourK,
-      getDisplayScaleSetting: () => "auto",
-      setZoom: vi.fn().mockResolvedValue(undefined),
+      getDisplayScaleSetting: () => "1.3",
+      setTextScale: vi.fn().mockResolvedValue(undefined),
     });
 
     await orchestrator.refreshWindowMetrics();
 
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(invoke).toHaveBeenCalledWith("set_window_size_and_align", {
-      width: 510,
-      height: 480,
+      width: windowWidthForScale(1.3),
+      height: 320,
     });
   });
 
@@ -581,80 +581,82 @@ describe("display scale", () => {
     installRafStub();
     const invoke = vi.fn<(cmd: string, args: Record<string, unknown>) => Promise<void>>()
       .mockResolvedValue(undefined);
-    const setZoom = vi.fn<(z: number) => Promise<void>>().mockResolvedValue(undefined);
+    const setTextScale = vi.fn<(z: number) => Promise<void>>().mockResolvedValue(undefined);
     const orchestrator = createTestOrchestrator({
       invoke,
       popEl: createPopEl(320).element,
       currentMonitor: async () => null,
       getDisplayScaleSetting: () => "1.3",
-      setZoom,
+      setTextScale,
     });
 
     await orchestrator.refreshWindowMetrics();
 
-    expect(setZoom).toHaveBeenCalledWith(1.3);
+    expect(setTextScale).toHaveBeenCalledWith(1.3);
     expect(orchestrator.getDisplayScale()).toBe(1.3);
     expect(invoke).toHaveBeenCalledWith("set_window_size_and_align", {
-      width: Math.round(WINDOW_WIDTH * 1.3),
-      height: Math.round(320 * 1.3),
+      width: windowWidthForScale(1.3),
+      height: 320,
     });
   });
 
-  it("keeps the previous auto zoom when the monitor is unavailable", async () => {
+  it("keeps the current scale when auto has no monitor", async () => {
     installWindowStub(320);
     installRafStub();
     let monitor: typeof fourK | null = fourK;
-    const setZoom = vi.fn<(z: number) => Promise<void>>().mockResolvedValue(undefined);
+    let setting: "1.3" | "auto" = "1.3";
+    const setTextScale = vi.fn<(z: number) => Promise<void>>().mockResolvedValue(undefined);
     const orchestrator = createTestOrchestrator({
       popEl: createPopEl(320).element,
       currentMonitor: async () => monitor,
-      getDisplayScaleSetting: () => "auto",
-      setZoom,
+      getDisplayScaleSetting: () => setting,
+      setTextScale,
     });
 
     await orchestrator.refreshWindowMetrics();
     monitor = null;
+    setting = "auto";
     await orchestrator.refreshWindowMetrics();
 
-    expect(setZoom).toHaveBeenCalledTimes(1);
-    expect(orchestrator.getDisplayScale()).toBe(1.5);
+    expect(setTextScale).toHaveBeenCalledTimes(1);
+    expect(orchestrator.getDisplayScale()).toBe(1.3);
   });
 
-  it("keeps the current zoom while the setting is not loaded yet", async () => {
+  it("keeps the current scale while the setting is not loaded yet", async () => {
     installWindowStub(320);
     installRafStub();
-    const setZoom = vi.fn<(z: number) => Promise<void>>().mockResolvedValue(undefined);
+    const setTextScale = vi.fn<(z: number) => Promise<void>>().mockResolvedValue(undefined);
     const orchestrator = createTestOrchestrator({
       popEl: createPopEl(320).element,
       currentMonitor: async () => fourK,
       getDisplayScaleSetting: () => null,
-      setZoom,
+      setTextScale,
     });
 
     await orchestrator.refreshWindowMetrics();
 
-    expect(setZoom).not.toHaveBeenCalled();
+    expect(setTextScale).not.toHaveBeenCalled();
     expect(orchestrator.getDisplayScale()).toBe(1);
   });
 
-  it("does not call setZoom again when the scale is unchanged", async () => {
+  it("does not call setTextScale again when the scale is unchanged", async () => {
     installWindowStub(320);
     installRafStub();
-    const setZoom = vi.fn<(z: number) => Promise<void>>().mockResolvedValue(undefined);
+    const setTextScale = vi.fn<(z: number) => Promise<void>>().mockResolvedValue(undefined);
     const orchestrator = createTestOrchestrator({
       popEl: createPopEl(420).element,
       currentMonitor: async () => fourK,
-      getDisplayScaleSetting: () => "auto",
-      setZoom,
+      getDisplayScaleSetting: () => "1.3",
+      setTextScale,
     });
 
     await orchestrator.refreshWindowMetrics();
     await orchestrator.refreshWindowMetrics();
 
-    expect(setZoom).toHaveBeenCalledTimes(1);
+    expect(setTextScale).toHaveBeenCalledTimes(1);
   });
 
-  it("honours a fixed override and converts monitor caps to CSS px", async () => {
+  it("honours a fixed override without shrinking the monitor caps", async () => {
     installWindowStub(320);
     installRafStub();
     const orchestrator = createTestOrchestrator({
@@ -665,19 +667,19 @@ describe("display scale", () => {
         scaleFactor: 1,
       }),
       getDisplayScaleSetting: () => "1.3",
-      setZoom: vi.fn().mockResolvedValue(undefined),
+      setTextScale: vi.fn().mockResolvedValue(undefined),
     });
 
     await orchestrator.refreshWindowMetrics();
 
     expect(orchestrator.getDisplayScale()).toBe(1.3);
-    // floor(950 * 0.75 / 1.3) = 548, under the 560 cap
-    expect(orchestrator.getScrollThresholdH()).toBe(548);
-    // floor(950 / 1.3) - 24 = 706
-    expect(orchestrator.getMaxWindowH()).toBe(706);
+    // floor(950 * 0.75) = 712, under the cap scaled with the text (560 * 1.3 = 728)
+    expect(orchestrator.getScrollThresholdH()).toBe(712);
+    // 950 - 24 = 926
+    expect(orchestrator.getMaxWindowH()).toBe(926);
   });
 
-  it("keeps the previous scale when setZoom rejects", async () => {
+  it("keeps the previous scale when setTextScale rejects", async () => {
     installWindowStub(320);
     installRafStub();
     const invoke = vi.fn<(cmd: string, args: Record<string, unknown>) => Promise<void>>()
@@ -687,7 +689,7 @@ describe("display scale", () => {
       popEl: createPopEl(420).element,
       currentMonitor: async () => fourK,
       getDisplayScaleSetting: () => "auto",
-      setZoom: vi.fn().mockRejectedValue(new Error("denied")),
+      setTextScale: vi.fn().mockRejectedValue(new Error("denied")),
     });
 
     await orchestrator.refreshWindowMetrics();
@@ -696,7 +698,7 @@ describe("display scale", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it("stays at 1 without a setZoom dep (existing behaviour)", async () => {
+  it("stays at 1 without a setTextScale dep (existing behaviour)", async () => {
     installWindowStub(320);
     installRafStub();
     const orchestrator = createTestOrchestrator({

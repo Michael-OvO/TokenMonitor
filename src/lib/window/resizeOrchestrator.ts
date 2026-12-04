@@ -1,10 +1,13 @@
 import type { AccordionToggleDetail } from "../types/index.js";
 import {
   DEFAULT_MAX_WINDOW_HEIGHT,
+  FIXED_HEIGHT_CAP,
+  SCROLL_THRESHOLD_CAP,
+  SCROLL_THRESHOLD_RATIO,
   MIN_WINDOW_HEIGHT,
   RESIZE_HYSTERESIS_PX,
   RESIZE_SETTLE_DELAY_MS,
-  WINDOW_WIDTH,
+  windowWidthForScale,
   clampWindowHeight,
   classifyResize,
   isWindowScrollLocked,
@@ -37,10 +40,11 @@ export interface ResizeOrchestratorDeps {
   } | null>;
   /** Current display-scale setting; omitted means "auto". Returning null
    * means the setting is not known yet (saved settings still loading): the
-   * current zoom is kept. */
+   * current scale is kept. */
   getDisplayScaleSetting?: () => DisplayScaleSetting | null;
-  /** Apply the native webview zoom. Omitted means the popover never zooms. */
-  setZoom?: (zoom: number) => Promise<void>;
+  /** Apply a text scale (the --text-scale CSS variable). Omitted means the
+   * popover always renders at 100%. */
+  setTextScale?: (scale: number) => void | Promise<void>;
   logDebug: (event: string, data: Record<string, unknown>) => void;
   formatDebugError: (error: unknown) => { message: string };
   /** Reported whenever a setSize request succeeds; lets callers persist the last applied height. */
@@ -126,8 +130,8 @@ export function createResizeOrchestrator(
   // to avoid a visible pop-out after content arrives.
   let initialContentReady = false;
   let fixedWindowH = 0;
-  // Native webview zoom currently applied. All heights in this closure are CSS
-  // px; only the set_window_size_and_align request is multiplied by this.
+  // Text scale currently applied. It changes the window width and the text
+  // size; heights stay in CSS px, which equal window px (no webview zoom).
   let displayScale = 1;
   // ── Internal helpers ──
 
@@ -157,14 +161,14 @@ export function createResizeOrchestrator(
   }
 
   async function applyDisplayScale(nextScale: number): Promise<boolean> {
-    if (nextScale === displayScale || !deps.setZoom) return false;
+    if (nextScale === displayScale || !deps.setTextScale) return false;
     try {
-      await deps.setZoom(nextScale);
+      await deps.setTextScale(nextScale);
       deps.logDebug("resize:display-scale", { from: displayScale, to: nextScale });
       displayScale = nextScale;
       return true;
     } catch (error) {
-      deps.logDebug("resize:set-zoom-rejected", {
+      deps.logDebug("resize:set-text-scale-failed", {
         nextScale,
         error: deps.formatDebugError(error),
       });
@@ -172,8 +176,8 @@ export function createResizeOrchestrator(
     }
   }
 
-  // The content's CSS height is unchanged by a zoom change, so hysteresis
-  // would skip it; push the new native size once.
+  // A new scale changes the window width even when the content height
+  // lands inside the hysteresis band; push the new native size once.
   function forceApplyDisplayScaleHeight(): void {
     const measurement = measureWindowHeight("display-scale");
     if (measurement) forceApplyWindowHeight(measurement.nextHeight, "display-scale");
@@ -185,7 +189,7 @@ export function createResizeOrchestrator(
       const setting = deps.getDisplayScaleSetting ? deps.getDisplayScaleSetting() : "auto";
       // A fixed override needs no monitor, so apply it even when
       // currentMonitor() comes back null (intermittent on Windows). Auto
-      // without a monitor, or a setting not loaded yet, keeps the current zoom.
+      // without a monitor, or a setting not loaded yet, keeps the current scale.
       const scaleChanged = setting === null || (setting === "auto" && !monitor)
         ? false
         : await applyDisplayScale(resolveDisplayScale(setting, monitor));
@@ -194,12 +198,22 @@ export function createResizeOrchestrator(
         return;
       }
 
-      // Monitor sizes are physical px; dividing by scaleFactor·zoom yields CSS px.
-      const cssScaleFactor = monitor.scaleFactor * displayScale;
+      // Monitor sizes are physical px; dividing by scaleFactor yields CSS px.
+      const cssScaleFactor = monitor.scaleFactor;
 
-      fixedWindowH = resolveFixedWindowHeight(monitor.size.width, cssScaleFactor);
+      // Larger text makes taller content, so the height caps grow with it.
+      fixedWindowH = resolveFixedWindowHeight(
+        monitor.size.width,
+        cssScaleFactor,
+        Math.round(FIXED_HEIGHT_CAP * displayScale),
+      );
       maxWindowH = resolveMonitorMaxWindowHeight(monitor.workArea.size.height, cssScaleFactor);
-      scrollThresholdH = resolveScrollThresholdHeight(monitor.workArea.size.height, cssScaleFactor);
+      scrollThresholdH = resolveScrollThresholdHeight(
+        monitor.workArea.size.height,
+        cssScaleFactor,
+        SCROLL_THRESHOLD_RATIO,
+        Math.round(SCROLL_THRESHOLD_CAP * displayScale),
+      );
       deps.logDebug("resize:monitor-metrics", {
         workAreaHeight: monitor.workArea.size.height,
         scaleFactor: monitor.scaleFactor,
@@ -292,8 +306,8 @@ export function createResizeOrchestrator(
 
     deps
       .invoke("set_window_size_and_align", {
-        width: Math.round(WINDOW_WIDTH * displayScale),
-        height: Math.round(request.height * displayScale),
+        width: windowWidthForScale(displayScale),
+        height: Math.round(request.height),
       })
       .then(() => {
         // When the OS clamps below the request, re-align hysteresis to the

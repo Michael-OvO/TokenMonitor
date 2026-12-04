@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../i18n/index.js";
   import { invoke } from "@tauri-apps/api/core";
   import { getVersion } from "@tauri-apps/api/app";
   import { isMacOS } from "../utils/platform.js";
@@ -225,16 +226,16 @@
 
   function appDataLabel(): string {
     if (appDataBusy) {
-      return appDataState === "denied" ? "Opening Settings…" : "Requesting…";
+      return appDataState === "denied" ? $tr.onboarding.openingSettings : $tr.onboarding.requesting;
     }
-    if (appDataState === "granted") return "Authorized";
-    if (appDataState === "denied") return "Open System Settings";
-    return "Allow Access";
+    if (appDataState === "granted") return $tr.onboarding.authorized;
+    if (appDataState === "denied") return $tr.onboarding.openSystemSettings;
+    return $tr.onboarding.allowAccess;
   }
   function statuslineLabel(): string {
-    if (statuslineBusy) return "Installing…";
-    if (statuslineState === "granted") return "Installed";
-    return "Install";
+    if (statuslineBusy) return $tr.onboarding.installing;
+    if (statuslineState === "granted") return $tr.onboarding.installed;
+    return $tr.onboarding.install;
   }
 
   /** Permissions-step progress narrative.
@@ -255,10 +256,10 @@
   );
   let ledeCopy = $derived(
     doneCount === totalCount
-      ? "Both ready. Tap Continue when you are."
+      ? $tr.onboarding.hintBoth
       : doneCount === 0
-        ? "Read-only access to your CLI usage logs, plus a small statusline script Claude Code calls on every prompt. Everything stays local."
-        : "Almost there. One more to go.",
+        ? $tr.onboarding.hintNone
+        : $tr.onboarding.hintOne,
   );
 </script>
 
@@ -276,35 +277,35 @@
         <img src={appIcon} alt="" class="po-app-icon" />
       </div>
       <h1 id="po-title" class="po-title po-title-large">TokenMonitor</h1>
-      <span class="po-version-pill po-version-pill-welcome" aria-label="Current version">
+      <span class="po-version-pill po-version-pill-welcome" aria-label={$tr.onboarding.currentVersionAria}>
         v{appVersion}
       </span>
       <p class="po-tagline">
         {returningUser
-          ? "Welcome back. Updated and ready."
-          : "Your coding agents' usage, in the menu bar."}
+          ? $tr.onboarding.taglineReturning
+          : $tr.onboarding.tagline}
       </p>
 
       <div class="po-feature-list">
         <div class="po-feature">
           <span class="po-feature-rule"></span>
           <div class="po-feature-text">
-            <span class="po-feature-title">Live cost &amp; tokens</span>
-            <span class="po-feature-sub">Updated continuously from local session logs.</span>
+            <span class="po-feature-title">{$tr.onboarding.liveCost}</span>
+            <span class="po-feature-sub">{$tr.onboarding.liveCostBody}</span>
           </div>
         </div>
         <div class="po-feature">
           <span class="po-feature-rule"></span>
           <div class="po-feature-text">
-            <span class="po-feature-title">Live rate-limit windows</span>
-            <span class="po-feature-sub">5-hour and weekly windows from a tiny local statusline.</span>
+            <span class="po-feature-title">{$tr.onboarding.liveLimits}</span>
+            <span class="po-feature-sub">{$tr.onboarding.liveLimitsBody}</span>
           </div>
         </div>
         <div class="po-feature">
           <span class="po-feature-rule"></span>
           <div class="po-feature-text">
-            <span class="po-feature-title">Stays on this device</span>
-            <span class="po-feature-sub">No account, no cloud sync, no telemetry.</span>
+            <span class="po-feature-title">{$tr.onboarding.staysLocal}</span>
+            <span class="po-feature-sub">{$tr.onboarding.staysLocalBody}</span>
           </div>
         </div>
       </div>
@@ -313,10 +314,10 @@
     <!-- ── Step 1 (returning users): What's New ────────────────── -->
     <div class="po-step po-step-whatsnew">
       <div class="po-whatsnew-header">
-        <span class="po-version-pill" aria-label="Current version">
+        <span class="po-version-pill" aria-label={$tr.onboarding.currentVersionAria}>
           v{appVersion}
         </span>
-        <h1 id="po-title" class="po-title">What's New</h1>
+        <h1 id="po-title" class="po-title">{$tr.onboarding.whatsNew}</h1>
       </div>
       <!-- Changelog layout: each version's notes are a stack of cards.
            One card per change, with a clean section title and a
@@ -335,7 +336,7 @@
               </header>
               <div class="po-changelog-title">{entry.title}</div>
 
-              <ul class="po-changelog-highlights" aria-label="Highlights">
+              <ul class="po-changelog-highlights" aria-label={$tr.onboarding.highlightsAria}>
                 {#each entry.highlights as highlight}
                   <li class="po-highlight">
                     <div class="po-highlight-title">{highlight.title}</div>
@@ -351,17 +352,17 @@
   {:else if stepName === "permissions"}
     <!-- ── Step 2: Permissions ─────────────────────────────────── -->
     <div class="po-step">
-      <h1 id="po-title" class="po-title">Grant Permissions</h1>
+      <h1 id="po-title" class="po-title">{$tr.onboarding.grantPermissions}</h1>
       <div
         class="po-progress"
         data-state={doneCount === totalCount ? "all" : "partial"}
         aria-live="polite"
         aria-label={doneCount === totalCount
-          ? "All permissions ready"
-          : `${doneCount} of ${totalCount} permissions enabled`}
+          ? $tr.onboarding.allReadyAria
+          : $tr.onboarding.partialAria(doneCount, totalCount)}
       >
         <span class="po-progress-num">{doneCount}</span>
-        <span class="po-progress-of">of</span>
+        <span class="po-progress-of">{$tr.onboarding.of}</span>
         <span class="po-progress-num">{totalCount}</span>
       </div>
       <p class="po-lede">{ledeCopy}</p>
@@ -385,11 +386,11 @@
             </div>
             <div class="po-card-meta">
               <div class="po-card-title-row">
-                <span class="po-card-title">App Data Access</span>
+                <span class="po-card-title">{$tr.onboarding.appData}</span>
                 {#if appDataState === "granted"}
                   <svg
                     class="po-card-check"
-                    aria-label="Authorized"
+                    aria-label={$tr.onboarding.authorized}
                     viewBox="0 0 16 16"
                     width="13"
                     height="13"
@@ -403,12 +404,12 @@
                   </svg>
                 {/if}
               </div>
-              <div class="po-card-text">Read your CLI session logs</div>
+              <div class="po-card-text">{$tr.onboarding.appDataBullet1}</div>
             </div>
           </div>
           <ul class="po-card-bullets">
-            <li>Track Claude Code &amp; Codex token usage</li>
-            <li>Compute cost, models, and time windows</li>
+            <li>{$tr.onboarding.appDataBullet2}</li>
+            <li>{$tr.onboarding.appDataBullet3}</li>
           </ul>
           {#if appDataState === "granted"}
             <div class="po-card-done-pill" aria-live="polite">
@@ -425,7 +426,7 @@
               >
                 <path d="M3 8.6 L6.7 12 L13 4.6"/>
               </svg>
-              <span>Authorized</span>
+              <span>{$tr.onboarding.authorized}</span>
             </div>
           {:else}
             <button
@@ -460,11 +461,11 @@
             </div>
             <div class="po-card-meta">
               <div class="po-card-title-row">
-                <span class="po-card-title">Claude Statusline</span>
+                <span class="po-card-title">{$tr.onboarding.statusline}</span>
                 {#if statuslineState === "granted"}
                   <svg
                     class="po-card-check"
-                    aria-label="Installed"
+                    aria-label={$tr.onboarding.installed}
                     viewBox="0 0 16 16"
                     width="13"
                     height="13"
@@ -478,12 +479,12 @@
                   </svg>
                 {/if}
               </div>
-              <div class="po-card-text">Live 5-hour and weekly windows</div>
+              <div class="po-card-text">{$tr.onboarding.statuslineBullet1}</div>
             </div>
           </div>
           <ul class="po-card-bullets">
-            <li>Adds a small entry to ~/.claude/settings.json</li>
-            <li>Runs a local script — no Keychain, no network call</li>
+            <li>{$tr.onboarding.statuslineBullet2}</li>
+            <li>{$tr.onboarding.statuslineBullet3}</li>
           </ul>
           {#if statuslineState === "granted"}
             <div class="po-card-done-pill" aria-live="polite">
@@ -500,7 +501,7 @@
               >
                 <path d="M3 8.6 L6.7 12 L13 4.6"/>
               </svg>
-              <span>Installed</span>
+              <span>{$tr.onboarding.installed}</span>
             </div>
           {:else}
             <button
@@ -531,11 +532,11 @@
             </div>
             <div class="po-card-meta">
               <div class="po-card-title-row">
-                <span class="po-card-title">Cursor IDE</span>
+                <span class="po-card-title">{$tr.onboarding.cursor}</span>
                 {#if cursorState === "configured"}
                   <svg
                     class="po-card-check"
-                    aria-label="Connected"
+                    aria-label={$tr.onboarding.connected}
                     viewBox="0 0 16 16"
                     width="13"
                     height="13"
@@ -549,11 +550,11 @@
                   </svg>
                 {/if}
               </div>
-              <div class="po-card-text">Track Cursor usage and rate limits</div>
+              <div class="po-card-text">{$tr.onboarding.cursorBullet1}</div>
             </div>
           </div>
           <ul class="po-card-bullets">
-            <li>Auto-detected from Cursor IDE login</li>
+            <li>{$tr.onboarding.cursorBullet2}</li>
           </ul>
           {#if cursorState === "configured"}
             <div class="po-card-done-pill" aria-live="polite">
@@ -570,11 +571,11 @@
               >
                 <path d="M3 8.6 L6.7 12 L13 4.6"/>
               </svg>
-              <span>Connected</span>
+              <span>{$tr.onboarding.connected}</span>
             </div>
           {:else}
             <div class="po-card-info-pill">
-              Not connected &mdash; set up in Settings
+              {$tr.onboarding.notConnectedSetup}
             </div>
           {/if}
         </div>
@@ -588,28 +589,28 @@
           <path d="M5 12.5 L10 17 L19 7.5"/>
         </svg>
       </div>
-      <h1 id="po-title" class="po-title">You're all set</h1>
+      <h1 id="po-title" class="po-title">{$tr.onboarding.allSet}</h1>
       <p class="po-lede">
-        TokenMonitor will start tracking your usage in the background.
-        You can revisit any of these settings from the gear icon in the footer.
+        {$tr.onboarding.allSetBody}
+        {$tr.onboarding.allSetRevisit}
       </p>
       <ul class="po-recap">
         <li>
-          <span class="po-recap-name">App Data Access</span>
+          <span class="po-recap-name">{$tr.onboarding.appData}</span>
           <span class="po-recap-status" class:po-recap-status-on={appDataState === "granted"}>
-            {appDataState === "granted" ? "Allowed" : "Off"}
+            {appDataState === "granted" ? $tr.onboarding.allowed : $tr.onboarding.off}
           </span>
         </li>
         <li>
-          <span class="po-recap-name">Claude Statusline</span>
+          <span class="po-recap-name">{$tr.onboarding.statusline}</span>
           <span class="po-recap-status" class:po-recap-status-on={statuslineState === "granted"}>
-            {statuslineState === "granted" ? "Installed" : "Off"}
+            {statuslineState === "granted" ? $tr.onboarding.installed : $tr.onboarding.off}
           </span>
         </li>
         <li>
-          <span class="po-recap-name">Cursor IDE</span>
+          <span class="po-recap-name">{$tr.onboarding.cursor}</span>
           <span class="po-recap-status" class:po-recap-status-on={cursorState === "configured"}>
-            {cursorState === "configured" ? "Connected" : "Not connected"}
+            {cursorState === "configured" ? $tr.onboarding.connected : $tr.onboarding.notConnected}
           </span>
         </li>
       </ul>
@@ -621,7 +622,7 @@
     class:po-foot-centered={stepIndex === 0 || stepIndex === STEP_COUNT - 1}
   >
     {#if stepIndex > 0 && stepIndex < STEP_COUNT - 1}
-      <button type="button" class="po-nav-back" onclick={prevStep}>Back</button>
+      <button type="button" class="po-nav-back" onclick={prevStep}>{$tr.onboarding.back}</button>
     {/if}
 
     {#if stepIndex < STEP_COUNT - 1}
@@ -631,7 +632,7 @@
         data-ready={stepName === "permissions" && doneCount === totalCount ? "true" : "false"}
         onclick={nextStep}
       >
-        {stepIndex === 0 && !showWhatsNewStep ? "Get Started" : "Continue"}
+        {stepIndex === 0 && !showWhatsNewStep ? $tr.onboarding.getStarted : $tr.onboarding.continue}
       </button>
     {:else}
       <button
@@ -640,7 +641,7 @@
         onclick={handleFinish}
         disabled={finishing}
       >
-        {finishing ? "Loading…" : "Open TokenMonitor"}
+        {finishing ? $tr.onboarding.loading : $tr.onboarding.openApp}
       </button>
     {/if}
   </div>
@@ -648,8 +649,7 @@
 
 <style>
   .po {
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro",
-      system-ui, "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-family: var(--font-ui);
     display: flex;
     flex-direction: column;
     gap: 18px;
@@ -716,7 +716,7 @@
       rgba(255,255,255,0.025) 100%);
     border: 1px solid rgba(255,255,255,0.10);
     color: var(--t2);
-    font: 600 9.5px/1 ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+    font: 600 var(--fs-label)/1 ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
     letter-spacing: 0.4px;
     text-transform: uppercase;
     box-shadow:
@@ -809,14 +809,14 @@
     margin-bottom: 5px;
   }
   .po-changelog-version {
-    font: 700 10.5px/1 ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+    font: 700 var(--fs-body)/1 ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
     color: var(--t1);
     letter-spacing: 0.2px;
   }
   /* Optional badge — for "Major rewrite", "Beta", etc. Uses an accent tint
      so the version still leads visually but the badge catches the eye. */
   .po-changelog-tag {
-    font: 600 9px/1 system-ui, sans-serif;
+    font: 600 var(--fs-small)/1 var(--font-ui);
     color: #1f8cff;
     background: rgba(31, 140, 255, 0.12);
     border: 1px solid rgba(31, 140, 255, 0.22);
@@ -833,12 +833,12 @@
     border-color: rgba(10, 114, 232, 0.30);
   }
   .po-changelog-date {
-    font: 500 9.5px/1 system-ui, sans-serif;
+    font: 500 var(--fs-label)/1 var(--font-ui);
     color: var(--t4);
     margin-left: auto;
   }
   .po-changelog-title {
-    font: 600 12px/1.3 system-ui, sans-serif;
+    font: 600 var(--fs-strong)/1.3 var(--font-ui);
     color: var(--t1);
     margin-bottom: 8px;
     letter-spacing: -0.1px;
@@ -880,12 +880,12 @@
     background: var(--t4);
   }
   .po-highlight-title {
-    font: 600 11px/1.3 system-ui, sans-serif;
+    font: 600 var(--fs-body)/1.3 var(--font-ui);
     color: var(--t1);
     letter-spacing: -0.06px;
   }
   .po-highlight-body {
-    font: 400 10.5px/1.45 system-ui, sans-serif;
+    font: 400 var(--fs-body)/1.45 var(--font-ui);
     color: var(--t3);
     letter-spacing: -0.02px;
   }
@@ -905,20 +905,20 @@
     box-shadow:
       0 14px 30px rgba(0,0,0,0.40),
       0 2px 4px rgba(0,0,0,0.22);
-    animation: poIconPop 480ms var(--ease-spring, cubic-bezier(0.34,1.4,0.64,1)) both 80ms;
+    animation: poIconPop 480ms var(--ease-out) both 80ms;
   }
   @keyframes poIconPop {
     from { transform: scale(0.88); opacity: 0; }
     to   { transform: scale(1);    opacity: 1; }
   }
   .po-title-large {
-    font-size: 22px;
+    font-size: var(--fs-hero);
     font-weight: 700;
     letter-spacing: -0.42px;
     margin-top: 4px;
   }
   .po-tagline {
-    font-size: 12px;
+    font-size: var(--fs-strong);
     line-height: 1.5;
     color: var(--t3);
     margin: -2px 16px 0;
@@ -955,19 +955,19 @@
     min-width: 0;
   }
   .po-feature-title {
-    font-size: 12px;
+    font-size: var(--fs-strong);
     font-weight: 600;
     color: var(--t1);
     letter-spacing: -0.08px;
   }
   .po-feature-sub {
-    font-size: 10.5px;
+    font-size: var(--fs-body);
     line-height: 1.45;
     color: var(--t3);
   }
 
   .po-title {
-    font-size: 22px;
+    font-size: var(--fs-hero);
     font-weight: 700;
     line-height: 1.18;
     letter-spacing: -0.42px;
@@ -976,7 +976,7 @@
     text-align: center;
   }
   .po-lede {
-    font-size: 13px;
+    font-size: var(--fs-value);
     font-weight: 400;
     line-height: 1.45;
     color: var(--t2);
@@ -1038,9 +1038,8 @@
      digit width doesn't reflow when the count ticks. */
   .po-progress-num,
   .po-progress-of {
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro",
-      system-ui, "Helvetica Neue", Helvetica, Arial, sans-serif;
-    font-size: 11px;
+    font-family: var(--font-ui);
+    font-size: var(--fs-body);
     line-height: 1;
     letter-spacing: -0.05px;
   }
@@ -1147,7 +1146,7 @@
     min-width: 0;
   }
   .po-card-title {
-    font-size: 12.5px;
+    font-size: var(--fs-value);
     font-weight: 600;
     color: var(--t1);
     letter-spacing: -0.08px;
@@ -1163,18 +1162,18 @@
   .po-card-check {
     color: #34c759;
     flex-shrink: 0;
-    animation: poCheckSpring 380ms cubic-bezier(0.34, 1.4, 0.64, 1) both;
+    animation: poCheckSpring 380ms var(--ease-out) both;
   }
   @keyframes poCheckSpring {
     0%   { opacity: 0; transform: scale(0.4) rotate(-10deg); }
     65%  { opacity: 1; transform: scale(1.12) rotate(2deg); }
     100% { opacity: 1; transform: scale(1) rotate(0); }
   }
-  .po-card-text { font-size: 10.5px; color: var(--t3); line-height: 1.35; letter-spacing: -0.02px; }
+  .po-card-text { font-size: var(--fs-body); color: var(--t3); line-height: 1.35; letter-spacing: -0.02px; }
   .po-card-bullets { margin: 0 0 2px; padding: 0 0 0 12px; list-style: none; }
   .po-card-bullets li {
     position: relative;
-    font-size: 10px;
+    font-size: var(--fs-label);
     line-height: 1.55;
     color: var(--t3);
   }
@@ -1191,7 +1190,7 @@
     border: none;
     border-radius: 8px;
     padding: 8px 14px;
-    font-size: 11.5px;
+    font-size: var(--fs-strong);
     font-weight: 600;
     line-height: 1;
     cursor: pointer;
@@ -1252,12 +1251,12 @@
     background: rgba(52, 199, 89, 0.10);
     border: 1px solid rgba(52, 199, 89, 0.20);
     color: #34c759;
-    font: 600 11px/1 system-ui, sans-serif;
+    font: 600 var(--fs-body)/1 var(--font-ui);
     letter-spacing: -0.05px;
     margin-top: 2px;
     /* Slight opacity-and-rise on appearance: the ledge between "loading"
        and "granted" should feel earned, not abrupt. */
-    animation: poPillRise 360ms cubic-bezier(0.34, 1.4, 0.64, 1) both;
+    animation: poPillRise 360ms var(--ease-out) both;
   }
   :global([data-theme="light"]) .po-card-done-pill {
     background: rgba(36, 160, 86, 0.10);
@@ -1278,7 +1277,7 @@
     background: rgba(255, 255, 255, 0.04);
     border: 1px solid rgba(255, 255, 255, 0.08);
     color: var(--t3);
-    font: 500 10.5px/1 system-ui, sans-serif;
+    font: 500 var(--fs-body)/1 var(--font-ui);
     letter-spacing: -0.05px;
     margin-top: 2px;
   }
@@ -1307,7 +1306,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    animation: poSuccessPop 420ms cubic-bezier(0.34, 1.4, 0.64, 1) both 60ms;
+    animation: poSuccessPop 420ms var(--ease-out) both 60ms;
   }
   :global([data-theme="light"]) .po-success-mark {
     background: rgba(36, 160, 86, 0.12);
@@ -1344,7 +1343,7 @@
     justify-content: space-between;
     gap: 12px;
     padding: 9px 14px;
-    font: 500 11.5px/1.3 system-ui, sans-serif;
+    font: 500 var(--fs-strong)/1.3 var(--font-ui);
     color: var(--t1);
     border-bottom: 1px solid rgba(255,255,255,0.04);
   }
@@ -1358,7 +1357,7 @@
     letter-spacing: -0.05px;
   }
   .po-recap-status {
-    font: 500 11px/1 system-ui, sans-serif;
+    font: 500 var(--fs-body)/1 var(--font-ui);
     color: var(--t3);
     letter-spacing: -0.04px;
   }
@@ -1387,7 +1386,7 @@
     color: var(--t2);
     padding: 9px 14px;
     border-radius: 7px;
-    font-size: 11.5px;
+    font-size: var(--fs-strong);
     font-weight: 500;
     cursor: pointer;
     transition: background var(--t-fast, 120ms) ease, color var(--t-fast, 120ms) ease;
@@ -1404,7 +1403,7 @@
     border: none;
     border-radius: 8px;
     padding: 10px 22px;
-    font-size: 11.5px;
+    font-size: var(--fs-strong);
     font-weight: 600;
     cursor: pointer;
     background: linear-gradient(180deg, #1f8cff 0%, #0a72e8 100%);
@@ -1437,7 +1436,7 @@
       0 0.5px 0 rgba(255,255,255,0.34) inset,
       0 1px 2px rgba(0,0,0,0.22),
       0 4px 14px rgba(31, 140, 255, 0.22);
-    animation: poReadyPulse 540ms cubic-bezier(0.34, 1.4, 0.64, 1) both;
+    animation: poReadyPulse 540ms var(--ease-out) both;
   }
   @keyframes poReadyPulse {
     0%   { transform: scale(1); }

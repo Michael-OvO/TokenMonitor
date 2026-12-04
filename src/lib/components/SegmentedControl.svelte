@@ -39,7 +39,7 @@
   }
   .seg-btn {
     padding: 3px 7px;
-    font: 500 8px/1 system-ui, sans-serif;
+    font: 500 var(--fs-fine)/1 var(--font-ui);
     color: var(--t3);
     background: transparent;
     border: none;

@@ -108,7 +108,7 @@
       style="left: {placed[i].leftPx}px; top: {chipTop(placed[i])}px"
       title={marker.title}
       bind:clientWidth={chipWidths[i]}
-    >{marker.dateLabel}<span class="rt-chip-left">· {marker.leftLabel}</span></span>
+    >{marker.dateLabel}<span class="rt-chip-left">{marker.leftLabel}</span></span>
   {/each}
 </div>
 
@@ -169,7 +169,7 @@
     height: 15px;
     box-sizing: border-box;
     padding: 0 6px;
-    font: 500 9px/1 system-ui, sans-serif;
+    font: 500 var(--fs-small)/1 var(--font-ui);
     font-variant-numeric: tabular-nums;
     color: var(--t2);
     background: var(--surface-2);
@@ -178,7 +178,7 @@
     cursor: default;
   }
   .rt-chip-left {
-    margin-left: 0.35em;
+    margin-left: 0.5em;
     color: var(--t3);
     font-weight: 400;
   }

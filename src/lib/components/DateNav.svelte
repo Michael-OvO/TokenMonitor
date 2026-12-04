@@ -51,7 +51,7 @@
   .arrow {
     background: none;
     border: none;
-    font-size: 14px;
+    font-size: var(--fs-title);
     color: var(--t2);
     cursor: pointer;
     padding: 4px 8px;
@@ -71,7 +71,7 @@
   .label {
     background: none;
     border: none;
-    font: 500 10px/1 system-ui, sans-serif;
+    font: 500 var(--fs-label)/1 var(--font-ui);
     color: var(--t1);
     letter-spacing: 0.2px;
     cursor: default;

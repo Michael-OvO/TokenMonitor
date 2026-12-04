@@ -120,7 +120,7 @@
     align-items: center;
   }
   .label {
-    font: 400 10px/1 system-ui, sans-serif;
+    font: 400 var(--fs-label)/1 var(--font-ui);
     color: var(--t1);
   }
   .collapsible-toggle {
@@ -146,7 +146,7 @@
     transform: rotate(0deg);
   }
   .count {
-    font: 400 9px/1 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1 var(--font-ui);
     color: var(--t3);
   }
   .model-grid {
@@ -156,7 +156,7 @@
   }
   .model-empty {
     padding: 10px;
-    font: 400 9px/1.4 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1.4 var(--font-ui);
     color: var(--t3);
   }
   .model-cell {
@@ -169,7 +169,7 @@
   .model-name {
     flex: 1;
     min-width: 0;
-    font: 400 10px/1.25 system-ui, sans-serif;
+    font: 400 var(--fs-label)/1.25 var(--font-ui);
     color: var(--t1);
     overflow: hidden;
     text-overflow: ellipsis;

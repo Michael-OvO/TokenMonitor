@@ -226,7 +226,7 @@
 
   /* ── App name ── */
   .name {
-    font: 500 13px/1 system-ui, -apple-system, sans-serif;
+    font: 500 var(--fs-value)/1 var(--font-ui);
     color: var(--t2);
     letter-spacing: 0.5px;
     opacity: 0;

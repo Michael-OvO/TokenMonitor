@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../i18n/index.js";
   import { tick } from "svelte";
   import { modelColor, formatCost, formatModelCost, formatTokens, deviceColor, deviceDisplayNames } from "../utils/format.js";
   import { settings } from "../stores/settings.js";
@@ -33,7 +34,7 @@
   function sessionLabel(s: SessionUsage): string {
     if (s.title) return s.title;
     const id = s.key.split(":").pop() ?? s.key;
-    return `Untitled · ${id.slice(0, 8)}`;
+    return $tr.breakdown.untitledSession(id.slice(0, 8));
   }
 
   function toggleProject(p: ProjectUsage) {
@@ -117,11 +118,11 @@
 
 <div class="bd">
   <div class="bd-head">
-    <span class="bd-title">Breakdown</span>
+    <span class="bd-title">{$tr.breakdown.title}</span>
   </div>
 
   {#if subagentStats}
-    <div class="bd-sep">Agents</div>
+    <div class="bd-sep">{$tr.breakdown.agents}</div>
 
     <!-- Main agent row -->
     <button
@@ -131,7 +132,7 @@
     >
       <span class="ind"><span class="ind-shape"></span></span>
       <span class="agent-bar" style="background:var(--scope-main)"></span>
-      <span class="agent-name">Main</span>
+      <span class="agent-name">{$tr.breakdown.main}</span>
       {#if subagentStats.main.top_models.length > 0}
         <span class="agent-dots" class:hidden={accordionStates.main}>
           {#each subagentStats.main.top_models as m}
@@ -153,7 +154,7 @@
                 <span class="sub-name">{m.display_name}</span>
                 <span class="sub-cost">{formatModelCost(m.cost, m.pricing_available, m.model_key)}</span>
               </div>
-              <div class="sub-tokens">{formatTokens(m.input_tokens)} in · {formatTokens(m.output_tokens)} out{#if m.cache_read_tokens > 0} · {formatTokens(m.cache_read_tokens)} cache{/if}</div>
+              <div class="sub-tokens"><span>{$tr.breakdown.tokensIn(formatTokens(m.input_tokens))}</span><span>{$tr.breakdown.tokensOut(formatTokens(m.output_tokens))}</span>{#if m.cache_read_tokens > 0}<span>{$tr.breakdown.tokensCache(formatTokens(m.cache_read_tokens))}</span>{/if}</div>
             </div>
           </div>
           {/each}
@@ -169,7 +170,7 @@
     >
       <span class="ind"><span class="ind-shape"></span></span>
       <span class="agent-bar" style="background:var(--scope-sub)"></span>
-      <span class="agent-name">Subagents <span class="agent-meta">· {subagentStats.subagents.session_count}</span></span>
+      <span class="agent-name">{$tr.breakdown.subagents} <span class="agent-meta">{subagentStats.subagents.session_count}</span></span>
       {#if subagentStats.subagents.top_models.length > 0}
         <span class="agent-dots" class:hidden={accordionStates.subagents}>
           {#each subagentStats.subagents.top_models as m}
@@ -191,7 +192,7 @@
                 <span class="sub-name">{m.display_name}</span>
                 <span class="sub-cost">{formatModelCost(m.cost, m.pricing_available, m.model_key)}</span>
               </div>
-              <div class="sub-tokens">{formatTokens(m.input_tokens)} in · {formatTokens(m.output_tokens)} out{#if m.cache_read_tokens > 0} · {formatTokens(m.cache_read_tokens)} cache{/if}</div>
+              <div class="sub-tokens"><span>{$tr.breakdown.tokensIn(formatTokens(m.input_tokens))}</span><span>{$tr.breakdown.tokensOut(formatTokens(m.output_tokens))}</span>{#if m.cache_read_tokens > 0}<span>{$tr.breakdown.tokensCache(formatTokens(m.cache_read_tokens))}</span>{/if}</div>
             </div>
           </div>
           {/each}
@@ -203,10 +204,10 @@
     {#if subagentStats.main.added_lines > 0 || subagentStats.main.removed_lines > 0 || subagentStats.subagents.added_lines > 0 || subagentStats.subagents.removed_lines > 0}
       <div class="ch-row">
         {#if subagentStats.main.added_lines > 0 || subagentStats.main.removed_lines > 0}
-          <div><span class="ch-scope">main</span> <span class="ch-plus">+{subagentStats.main.added_lines.toLocaleString()}</span>/<span class="ch-minus">&minus;{subagentStats.main.removed_lines.toLocaleString()}</span></div>
+          <div><span class="ch-scope">{$tr.breakdown.mainShort}</span> <span class="ch-plus">+{subagentStats.main.added_lines.toLocaleString()}</span>/<span class="ch-minus">&minus;{subagentStats.main.removed_lines.toLocaleString()}</span></div>
         {/if}
         {#if subagentStats.subagents.added_lines > 0 || subagentStats.subagents.removed_lines > 0}
-          <div><span class="ch-scope">sub</span> <span class="ch-plus">+{subagentStats.subagents.added_lines.toLocaleString()}</span>/<span class="ch-minus">&minus;{subagentStats.subagents.removed_lines.toLocaleString()}</span></div>
+          <div><span class="ch-scope">{$tr.breakdown.subShort}</span> <span class="ch-plus">+{subagentStats.subagents.added_lines.toLocaleString()}</span>/<span class="ch-minus">&minus;{subagentStats.subagents.removed_lines.toLocaleString()}</span></div>
         {/if}
       </div>
     {/if}
@@ -214,17 +215,17 @@
 
   <!-- Projects section (Claude/Codex sessions grouped by git repository) -->
   {#if visibleProjects.length > 0}
-    <div class="bd-sep">Projects</div>
+    <div class="bd-sep">{$tr.breakdown.projects}</div>
     {#each visibleProjects as project (projectKey(project))}
       {@const open = openProject === projectKey(project)}
       <button
         class="agent-row"
         class:open
         onclick={() => toggleProject(project)}
-        title={project.path ?? "Sessions with no working directory"}
+        title={project.path ?? $tr.breakdown.noWorkingDirectory}
       >
         <span class="ind"><span class="ind-shape"></span></span>
-        <span class="agent-name proj-name">{project.path ? project.name : "No project"} <span class="agent-meta">· {project.session_count}</span></span>
+        <span class="agent-name proj-name">{project.path ? project.name : $tr.breakdown.noProject} <span class="agent-meta">{project.session_count}</span></span>
         <span class="agent-cost">{formatCost(project.cost)}</span>
         <span class="agent-pct">{projectsTotalCost > 0 ? ((project.cost / projectsTotalCost) * 100).toFixed(0) : "—"}%</span>
       </button>
@@ -239,25 +240,25 @@
                   <span class="sub-name" title={sessionLabel(s)}>{sessionLabel(s)}</span>
                   <span class="sub-cost">{formatCost(s.cost)}</span>
                 </div>
-                <div class="sub-tokens">{formatTokens(s.tokens)} tokens{#if s.subagent_cost > 0 && s.cost > 0} · {((s.subagent_cost / s.cost) * 100).toFixed(0)}% subagents{/if}</div>
+                <div class="sub-tokens"><span>{$tr.breakdown.sessionTokens(formatTokens(s.tokens))}</span>{#if s.subagent_cost > 0 && s.cost > 0}<span>{$tr.breakdown.subagentShare(((s.subagent_cost / s.cost) * 100).toFixed(0))}</span>{/if}</div>
               </div>
             </div>
             {/each}
             {#if project.session_count > project.sessions.length}
-              <div class="sub-more">+{project.session_count - project.sessions.length} smaller sessions</div>
+              <div class="sub-more">{$tr.breakdown.smallerSessions(project.session_count - project.sessions.length)}</div>
             {/if}
           </div>
         </div>
       {/if}
     {/each}
     {#if projects.length > MAX_VISIBLE_PROJECTS}
-      <div class="sub-more">+{projects.length - MAX_VISIBLE_PROJECTS} more projects</div>
+      <div class="sub-more">{$tr.breakdown.moreProjects(projects.length - MAX_VISIBLE_PROJECTS)}</div>
     {/if}
   {/if}
 
   <!-- Models section -->
   {#if rows.length > 0}
-    <div class="bd-sep">Models</div>
+    <div class="bd-sep">{$tr.breakdown.models}</div>
     {#each rows as row}
       <div class="model-row">
         <span class="model-bar" style="background:{modelColor(row.model_key)}"></span>
@@ -270,7 +271,7 @@
 
   <!-- Devices section (only when SSH hosts configured) -->
   {#if sortedDevices.length > 0}
-    <div class="bd-sep">Devices</div>
+    <div class="bd-sep">{$tr.breakdown.devices}</div>
 
     <button
       class="agent-row"
@@ -278,7 +279,7 @@
       onclick={() => toggleAccordion("devices")}
     >
       <span class="ind"><span class="ind-shape"></span></span>
-      <span class="agent-name">Devices <span class="agent-meta">· {sortedDevices.length}</span></span>
+      <span class="agent-name">{$tr.breakdown.devices} <span class="agent-meta">{sortedDevices.length}</span></span>
       <span class="agent-cost">{formatCost(devicesTotalCost)}</span>
     </button>
     {#if accordionStates.devices}
@@ -291,7 +292,7 @@
               <span class="device-name-row">
                 <span class="device-name">{deviceNames.get(device.device) ?? device.device}</span>
                 {#if device.is_local}
-                  <span class="device-badge">This device</span>
+                  <span class="device-badge">{$tr.breakdown.thisDevice}</span>
                 {/if}
                 <span class="device-cost">{formatCost(device.total_cost)}</span>
               </span>
@@ -300,7 +301,7 @@
           {/each}
           {#if hasMoreDevices}
             <button class="device-more" onclick={() => onShowAllDevices?.()} type="button">
-              +{sortedDevices.length - MAX_VISIBLE_DEVICES} more →
+              {$tr.breakdown.moreDevices(sortedDevices.length - MAX_VISIBLE_DEVICES)}
             </button>
           {/if}
         </div>
@@ -315,12 +316,12 @@
     display: flex; justify-content: space-between; margin-bottom: 6px; padding: 0 2px;
   }
   .bd-title {
-    font: 500 8px/1 system-ui, sans-serif;
+    font: 500 var(--fs-fine)/1 var(--font-ui);
     color: var(--t3);
   }
   .bd-sep {
     padding: 6px 9px 2px;
-    font: 500 7px/1 system-ui, sans-serif;
+    font: 500 var(--fs-fine)/1 var(--font-ui);
     color: var(--t4);
     opacity: 0.7;
   }
@@ -336,12 +337,12 @@
   .agent-row:hover { background: var(--surface-2); }
   .agent-bar { width: 2.5px; height: 14px; border-radius: 1.5px; flex-shrink: 0; }
   .agent-name {
-    font: 400 10px/1.2 system-ui, sans-serif;
+    font: 400 var(--fs-label)/1.2 var(--font-ui);
     color: var(--t2); flex: 1; min-width: 0;
   }
-  .agent-meta { font: 400 8px/1 system-ui, sans-serif; color: var(--t4); opacity: 0.7; }
-  .agent-cost { font: 500 10px/1.2 system-ui, sans-serif; color: var(--t1); }
-  .agent-pct { font: 400 9px/1.2 system-ui, sans-serif; color: var(--t3); min-width: 28px; text-align: right; }
+  .agent-meta { margin-left: 4px; font: 400 var(--fs-fine)/1 var(--font-ui); color: var(--t4); font-variant-numeric: tabular-nums; }
+  .agent-cost { font: 500 var(--fs-label)/1.2 var(--font-ui); color: var(--t1); }
+  .agent-pct { font: 400 var(--fs-small)/1.2 var(--font-ui); color: var(--t3); min-width: 28px; text-align: right; }
 
   /* ── Dot → line indicator ── */
   .ind {
@@ -400,24 +401,24 @@
   .sub-bar { width: 2px; height: 10px; border-radius: 1px; flex-shrink: 0; margin-top: 2px; }
   .sub-info { flex: 1; min-width: 0; }
   .sub-name-row { display: flex; align-items: center; gap: 4px; }
-  .sub-name { font: 400 9px/1.2 system-ui, sans-serif; color: var(--t3); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sub-cost { font: 400 9px/1.2 system-ui, sans-serif; color: var(--t2); }
+  .sub-name { font: 400 var(--fs-small)/1.2 var(--font-ui); color: var(--t3); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sub-cost { font: 400 var(--fs-small)/1.2 var(--font-ui); color: var(--t2); }
   .sub-tokens {
-    font: 400 7.5px/1 system-ui, sans-serif; color: var(--t4);
+    display: flex; flex-wrap: wrap; gap: 2px 8px;
+    font: 400 var(--fs-fine)/1 var(--font-ui); color: var(--t4);
     margin-top: 2px; font-variant-numeric: tabular-nums;
-    opacity: 0.8;
   }
 
   .proj-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sub-more {
     padding: 4px 7px 4px 24px;
-    font: 400 8px/1.2 system-ui, sans-serif; color: var(--t4);
+    font: 400 var(--fs-fine)/1.2 var(--font-ui); color: var(--t4);
   }
 
   /* ── Change attribution ── */
   .ch-row {
     display: flex; gap: 16px; padding: 2px 9px 4px;
-    font: 400 8px/1 system-ui, sans-serif; color: var(--t4);
+    font: 400 var(--fs-fine)/1 var(--font-ui); color: var(--t4);
   }
   .ch-scope { color: var(--t4); }
   .ch-plus { color: var(--ch-plus); }
@@ -441,18 +442,18 @@
     -webkit-app-region: no-drag;
   }
   .device-name-row { display: flex; align-items: center; gap: 4px; }
-  .device-name { font: 400 9px/1.2 system-ui, sans-serif; color: var(--t2); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .device-name { font: 400 var(--fs-small)/1.2 var(--font-ui); color: var(--t2); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .device-badge {
-    font: 500 6.5px/1 system-ui, sans-serif; color: var(--t4);
+    font: 500 var(--fs-fine)/1 var(--font-ui); color: var(--t4);
     background: var(--surface-hover, rgba(128,128,128,0.1));
     padding: 1px 4px; border-radius: 3px; flex-shrink: 0;
 
   }
-  .device-cost { font: 500 9px/1.2 system-ui, sans-serif; color: var(--t1); flex-shrink: 0; }
+  .device-cost { font: 500 var(--fs-small)/1.2 var(--font-ui); color: var(--t1); flex-shrink: 0; }
   .device-more {
     display: block; width: 100%; padding: 4px 7px 4px 24px;
     border: none; background: none; cursor: pointer;
-    font: 400 8px/1.2 system-ui, sans-serif; color: var(--t3);
+    font: 400 var(--fs-fine)/1.2 var(--font-ui); color: var(--t3);
     text-align: left;
     transition: color var(--t-fast) ease;
     -webkit-app-region: no-drag;
@@ -469,13 +470,13 @@
   .model-row:hover { background: var(--surface-2); }
   .model-bar { width: 2.5px; height: 14px; border-radius: 1.5px; flex-shrink: 0; }
   .model-name {
-    font: 400 10px/1.2 system-ui, sans-serif;
+    font: 400 var(--fs-label)/1.2 var(--font-ui);
     color: var(--t2); flex: 1; min-width: 0;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  .model-cost { font: 500 10px/1.2 system-ui, sans-serif; color: var(--t1); }
+  .model-cost { font: 500 var(--fs-label)/1.2 var(--font-ui); color: var(--t1); }
   .model-tokens {
-    font: 400 9px/1.2 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1.2 var(--font-ui);
     color: var(--t3); min-width: 32px; text-align: right;
     font-variant-numeric: tabular-nums;
   }

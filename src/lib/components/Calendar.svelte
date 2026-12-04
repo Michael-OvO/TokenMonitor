@@ -7,6 +7,7 @@
 </script>
 
 <script lang="ts">
+  import { tr } from "../i18n/index.js";
   import { invoke } from "@tauri-apps/api/core";
   import { loadThroughViewCache } from "../utils/viewCache.js";
   import { settings } from "../stores/settings.js";
@@ -76,7 +77,7 @@
               ? e
               : e instanceof Error
                 ? e.message
-                : "Failed to load monthly usage.",
+                : $tr.calendar.loadFailed,
           };
         },
       },
@@ -106,12 +107,7 @@
   }
 
   // Calendar grid helpers
-  const MONTH_NAMES = [
-    "January", "February", "March", "April", "May", "June",
-    "July", "August", "September", "October", "November", "December",
-  ];
-
-  let monthLabel = $derived(`${MONTH_NAMES[viewMonth - 1]} ${viewYear}`);
+  let monthLabel = $derived($tr.calendar.monthTitle(viewYear, viewMonth));
 
   let isCurrentMonth = $derived.by(() => {
     const now = new Date();
@@ -126,8 +122,11 @@
     const monBased = (jsDay + 6) % 7; // Monday = 0 … Sunday = 6
     return (monBased - weekStartIndex + 7) % 7;
   });
-  const DAY_LETTERS = ["M", "T", "W", "T", "F", "S", "S"];
-  let dayHeaders = $derived([...DAY_LETTERS.slice(weekStartIndex), ...DAY_LETTERS.slice(0, weekStartIndex)]);
+  let dayLetters = $derived.by(() => {
+    const w = $tr.calendar.weekdays;
+    return [w.mon, w.tue, w.wed, w.thu, w.fri, w.sat, w.sun];
+  });
+  let dayHeaders = $derived([...dayLetters.slice(weekStartIndex), ...dayLetters.slice(0, weekStartIndex)]);
 
   // Build cost lookup from data
   let costByDay = $derived.by(() => {
@@ -176,7 +175,7 @@
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <polyline points="15 18 9 12 15 6"></polyline>
       </svg>
-      <span>Calendar</span>
+      <span>{$tr.calendar.title}</span>
     </button>
   </div>
 
@@ -197,15 +196,15 @@
         <div class="usage-warning-header">
           <div class="usage-warning-title">
             {#if data.usage_source === "mixed"}
-              Mixed usage sources
+              {$tr.calendar.mixedSources}
             {:else}
-              Using legacy usage calculation
+              {$tr.calendar.legacyCalculation}
             {/if}
           </div>
           <button
             class="usage-warning-dismiss"
             onclick={() => { dismissedWarningText = data?.usage_warning ?? null; }}
-            aria-label="Dismiss warning"
+            aria-label={$tr.calendar.dismissWarningAria}
           >&times;</button>
         </div>
         <div class="usage-warning-text">{data.usage_warning}</div>
@@ -244,7 +243,7 @@
     <!-- Summary -->
     <div class="summary">
       <div class="summary-label">
-        MONTHLY USAGE
+        {$tr.calendar.monthlyUsage}
         {#if detectedPlanTier}
           <span class="plan-badge">{detectedPlanTier}</span>
         {/if}
@@ -256,7 +255,7 @@
           {#if earned >= 0}
             <span class="summary-earned positive">+{formatCost(earned)}</span>
           {:else}
-            <span class="summary-earned negative">{formatCost(Math.abs(earned))} remaining</span>
+            <span class="summary-earned negative">{$tr.calendar.remaining(formatCost(Math.abs(earned)))}</span>
           {/if}
         {/if}
       </div>
@@ -292,7 +291,7 @@
     border: none;
     cursor: pointer;
     color: var(--t1);
-    font: 600 12px/1 system-ui, sans-serif;
+    font: 600 var(--fs-strong)/1 var(--font-ui);
     padding: 0;
   }
   .back:hover { color: var(--t2); }
@@ -328,7 +327,7 @@
     margin-bottom: 0;
   }
   .usage-warning-title {
-    font: 600 10px/1.2 system-ui, sans-serif;
+    font: 600 var(--fs-label)/1.2 var(--font-ui);
     color: var(--t1);
   }
   .usage-warning-dismiss {
@@ -342,7 +341,7 @@
     justify-content: center;
     color: var(--t3);
     cursor: pointer;
-    font-size: 14px;
+    font-size: var(--fs-title);
     line-height: 1;
     border-radius: 3px;
     flex-shrink: 0;
@@ -352,7 +351,7 @@
     background: var(--surface-hover);
   }
   .usage-warning-text {
-    font: 400 9px/1.35 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1.35 var(--font-ui);
     color: var(--t2);
     white-space: pre-wrap;
   }
@@ -362,7 +361,7 @@
     border: none;
     cursor: pointer;
     color: var(--t3);
-    font-size: 14px;
+    font-size: var(--fs-title);
     padding: 2px 6px;
     transition: color 0.15s ease;
   }
@@ -373,7 +372,7 @@
   }
 
   .month-label {
-    font: 600 13px/1 system-ui, sans-serif;
+    font: 600 var(--fs-value)/1 var(--font-ui);
     color: var(--t1);
   }
 
@@ -386,7 +385,7 @@
   }
 
   .day-header {
-    font: 400 9px/1 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1 var(--font-ui);
     color: var(--t4);
   }
 
@@ -415,7 +414,7 @@
   }
 
   .day-num {
-    font: 400 9px/1 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1 var(--font-ui);
     color: var(--t2);
     font-variant-numeric: tabular-nums;
   }
@@ -435,7 +434,7 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    font: 500 10px/1 system-ui, sans-serif;
+    font: 500 var(--fs-label)/1 var(--font-ui);
 
     letter-spacing: 0.8px;
     color: var(--t4);
@@ -443,7 +442,7 @@
   }
 
   .plan-badge {
-    font: 500 9px/1 system-ui, sans-serif;
+    font: 500 var(--fs-small)/1 var(--font-ui);
     letter-spacing: 0.4px;
     text-transform: none;
     color: var(--accent);
@@ -461,18 +460,18 @@
   }
 
   .summary-total {
-    font: 600 18px/1 system-ui, sans-serif;
+    font: 600 var(--fs-display)/1 var(--font-ui);
     color: var(--t1);
     font-variant-numeric: tabular-nums;
   }
 
   .summary-dot {
-    font: 400 11px/1 system-ui, sans-serif;
+    font: 400 var(--fs-body)/1 var(--font-ui);
     color: var(--t3);
   }
 
   .summary-earned {
-    font: 600 14px/1 system-ui, sans-serif;
+    font: 600 var(--fs-title)/1 var(--font-ui);
     font-variant-numeric: tabular-nums;
   }
   .summary-earned.positive { color: #4daf4a; }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../i18n/index.js";
   import {
     updaterStore,
     installUpdate,
@@ -54,26 +55,26 @@
     <span class="dot" aria-hidden="true"></span>
 
     {#if installError}
-      <span class="label">Update failed</span>
+      <span class="label">{$tr.update.failed}</span>
       <span class="error-msg" title={installError}>{installError}</span>
       <span class="spacer"></span>
-      <button class="action primary" onclick={onUpdate}>Retry</button>
-      <button class="icon" onclick={onDismiss} aria-label="Dismiss">×</button>
+      <button class="action primary" onclick={onUpdate}>{$tr.common.retry}</button>
+      <button class="icon" onclick={onDismiss} aria-label={$tr.update.dismissAria}>×</button>
     {:else if installing}
-      <span class="label">Installing v{available.version}</span>
+      <span class="label">{$tr.update.installing(available.version)}</span>
       {#if progress?.percent != null}
         <span class="percent">{progress.percent.toFixed(0)}%</span>
       {:else}
         <span class="percent">…</span>
       {/if}
     {:else}
-      <span class="label">Update v{available.version} available</span>
+      <span class="label">{$tr.update.available(available.version)}</span>
       <span class="spacer"></span>
       <button class="action primary" onclick={onUpdate}>
-        {manualInstall ? "Download" : "Install"}
+        {manualInstall ? $tr.update.download : $tr.update.install}
       </button>
-      <button class="action" onclick={onSkip}>Skip</button>
-      <button class="icon" onclick={onDismiss} aria-label="Dismiss">×</button>
+      <button class="action" onclick={onSkip}>{$tr.update.skip}</button>
+      <button class="icon" onclick={onDismiss} aria-label={$tr.update.dismissAria}>×</button>
     {/if}
 
     {#if installing && progress?.percent != null}
@@ -89,7 +90,7 @@
     align-items: center;
     gap: 8px;
     padding: 8px 12px;
-    font: 500 11px/1 system-ui, sans-serif;
+    font: 500 var(--fs-body)/1 var(--font-ui);
     background: var(--surface-2);
     border-bottom: 1px solid var(--border-subtle);
     color: var(--t1);
@@ -138,7 +139,7 @@
     background: none;
     border: none;
     padding: 2px 6px;
-    font: 500 11px/1 system-ui, sans-serif;
+    font: 500 var(--fs-body)/1 var(--font-ui);
     color: var(--t2);
     cursor: pointer;
     border-radius: 3px;
@@ -166,7 +167,7 @@
     justify-content: center;
     color: var(--t3);
     cursor: pointer;
-    font-size: 14px;
+    font-size: var(--fs-title);
     line-height: 1;
     border-radius: 3px;
     transition: color var(--t-fast) var(--ease-out),

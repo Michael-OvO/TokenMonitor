@@ -52,6 +52,15 @@ export interface Messages {
     yearLabel: (year: number) => string;
     /** Rolling window; both ends in full. */
     rangeLabel: (start: DateParts, end: DateParts) => string;
+    /** Duration unit suffixes, joined by `joinUnits`: "3d 4h" / "3天4小时". */
+    units: { w: string; d: string; h: string; m: string };
+    joinUnits: (parts: string[]) => string;
+    resetsIn: (duration: string) => string;
+    resetting: string;
+    retryIn: (duration: string) => string;
+    retrying: string;
+    /** BCP 47 tag for Intl date formatting (reset chips). */
+    intlLocale: string;
   };
 
   /** Float ball window. It reads no settings; Rust tells it the language. */
@@ -163,6 +172,7 @@ export interface Messages {
     displaySize: string;
     brandTheming: string;
     glassEffect: string;
+    cardDetails: string;
 
     // Display
     display: string;
@@ -319,5 +329,258 @@ export interface Messages {
     otelTurnOn: string;
     otelTurnOff: string;
     otelConflictMessage: (key: string, value: string) => string;
+  };
+
+  /** Cost and Tokens cards, and the File edits row under them. */
+  metrics: {
+    cost: string;
+    overBudget: string;
+    tokens: string;
+    /** Word after a file count: "23 files". */
+    files: (n: number) => string;
+    /** Word after a model count: "3 models". */
+    models: (n: number) => string;
+    perMillion: string;
+    projected: string;
+    perHour: string;
+    cache: string;
+    burnRateTitle: string;
+    projectedTitle: string;
+    modelsTitle: string;
+    perMillionTitle: string;
+    linesAddedTitle: (n: string) => string;
+    linesRemovedTitle: (n: string) => string;
+    filesTouchedTitle: (n: string) => string;
+    inputTokensTitle: (n: string) => string;
+    outputTokensTitle: (n: string) => string;
+    cacheTokensTitle: (n: string) => string;
+    fileEdits: string;
+    fileEditsNote: string;
+    fileEditsTitle: string;
+    per100Lines: string;
+    code: string;
+    docs: string;
+    config: string;
+    other: string;
+    /** Composition covers only sessions that edited files. */
+    scopeLabel: (editSessions: number, totalSessions: number, share: string) => string;
+    scopeTitle: string;
+    compositionAria: (shares: string, scope: string | null) => string;
+    noEditsAria: string;
+  };
+
+  /** Breakdown section: agents, projects, models, devices. */
+  breakdown: {
+    title: string;
+    agents: string;
+    main: string;
+    subagents: string;
+    /** Short scope tags on the change-attribution row. */
+    mainShort: string;
+    subShort: string;
+    tokensIn: (n: string) => string;
+    tokensOut: (n: string) => string;
+    tokensCache: (n: string) => string;
+    projects: string;
+    noProject: string;
+    noWorkingDirectory: string;
+    untitledSession: (id: string) => string;
+    sessionTokens: (n: string) => string;
+    subagentShare: (pct: string) => string;
+    smallerSessions: (n: number) => string;
+    moreProjects: (n: number) => string;
+    models: string;
+    devices: string;
+    thisDevice: string;
+    moreDevices: (n: number) => string;
+  };
+
+  /** Cost / tokens chart. */
+  chart: {
+    aria: string;
+    /** Header: "Cost by model". */
+    title: (byTokens: boolean, noun: string) => string;
+    nounModel: string;
+    nounDevice: string;
+    nounProject: string;
+    showCost: string;
+    showTokens: string;
+    byModel: string;
+    byDevice: string;
+    byProject: string;
+    showBar: string;
+    showLine: string;
+    showPie: string;
+    total: string;
+    showTotalLine: string;
+    hideTotalLine: string;
+    noData: string;
+    costShareAria: (noun: string) => string;
+  };
+
+  /** Calendar heatmap screen. */
+  calendar: {
+    title: string;
+    monthTitle: (year: number, month: number) => string;
+    /** One-letter weekday column heads. */
+    weekdays: { mon: string; tue: string; wed: string; thu: string; fri: string; sat: string; sun: string };
+    mixedSources: string;
+    legacyCalculation: string;
+    dismissWarningAria: string;
+    monthlyUsage: string;
+    remaining: (amount: string) => string;
+    loadFailed: string;
+  };
+
+  /** Devices screen and the single-device view. */
+  devices: {
+    title: string;
+    loadingAria: string;
+    loadFailed: string;
+    dataLoadFailed: string;
+    synced: (ago: string) => string;
+    noData: string;
+    noDataHint: string;
+    settings: string;
+    syncing: string;
+    syncAll: string;
+  };
+
+  /** Update banner. */
+  update: {
+    failed: string;
+    installing: (version: string) => string;
+    available: (version: string) => string;
+    download: string;
+    install: string;
+    skip: string;
+    dismissAria: string;
+  };
+
+  /** Shown when no provider has logged any usage yet. */
+  setup: {
+    title: string;
+    text: string;
+  };
+
+  /** Rate-limit bars, their empty states and the reset strip. */
+  rateLimits: {
+    /** Window names come from Rust in English ("Session (5hr)"); this words them. */
+    windowLabel: (label: string) => string;
+    /** Budget unit after "$X / ": "5h", "wk", "day", "mo", or "3d". */
+    budgetUnit: (unit: string) => string;
+    statuslineAttention: string;
+    statuslineBody: string;
+    reinstalling: string;
+    reinstallStatusline: string;
+    offTitle: string;
+    offBody: string;
+    offBodyLocal: string;
+    enable: string;
+    unavailable: string;
+    unableToLoadData: string;
+    unableToLoad: string;
+    rateLimited: string;
+    noCurrentUsage: string;
+    noData: string;
+    idleIntegration: string;
+    idleDefault: string;
+    /** Per provider, when usage is logged but no limits came back. */
+    idle: Partial<Record<string, string>>;
+    estimateTitle: string;
+    estimatedFromSpend: string;
+    estimateSignedOut: string;
+    estimateNoReading: string;
+    signIn: string;
+    signInToClaude: string;
+    waitingForBrowser: string;
+    signInTitle: string;
+    resetForecast: (p24: number, p48: number, confidence: string) => string;
+    resetForecastSource: string;
+    resetForecastTitle: (p24: number, p48: number, observed: string, confidence: string) => string;
+    today: string;
+    /** After today's used share: " of 17%". */
+    ofTarget: (target: string) => string;
+    planTitle: (target: string, used: string) => string;
+    onPace: string;
+    under: (n: number) => string;
+    over: (n: number) => string;
+    limitIn: (duration: string) => string;
+    stale: (label: string) => string;
+    awaitingRefresh: string;
+    includedInPlan: string;
+    roughBudget: string;
+    unlimitedCredits: string;
+    credits: (amount: string) => string;
+    creditsAvailable: string;
+    noCredits: string;
+    untrackedLabel: (pct: number) => string;
+    untrackedTitle: (points: number, headlessHint: boolean) => string;
+    onDemand: string;
+    extraUsage: string;
+    onDemandNote: string;
+    extraUsageNote: string;
+    resetChipTitle: string;
+    /** Usage-limit reset strip header: "Resets  2 available  next in 11d". */
+    resets: string;
+    resetsAvailable: (n: number) => string;
+    nextIn: (left: string) => string;
+    expires: (when: string) => string;
+    granted: (when: string) => string;
+  };
+
+  /** First-run and What's New wizard. */
+  onboarding: {
+    tagline: string;
+    taglineReturning: string;
+    currentVersionAria: string;
+    highlightsAria: string;
+    liveCost: string;
+    liveCostBody: string;
+    liveLimits: string;
+    liveLimitsBody: string;
+    staysLocal: string;
+    staysLocalBody: string;
+    whatsNew: string;
+    grantPermissions: string;
+    allReadyAria: string;
+    partialAria: (done: number, total: number) => string;
+    /** Between the counts in "1 of 2". */
+    of: string;
+    hintBoth: string;
+    hintNone: string;
+    hintOne: string;
+    appData: string;
+    appDataBullet1: string;
+    appDataBullet2: string;
+    appDataBullet3: string;
+    statusline: string;
+    statuslineBullet1: string;
+    statuslineBullet2: string;
+    statuslineBullet3: string;
+    cursor: string;
+    cursorBullet1: string;
+    cursorBullet2: string;
+    authorized: string;
+    installed: string;
+    connected: string;
+    notConnected: string;
+    notConnectedSetup: string;
+    allowed: string;
+    off: string;
+    allowAccess: string;
+    openSystemSettings: string;
+    openingSettings: string;
+    requesting: string;
+    install: string;
+    installing: string;
+    allSet: string;
+    allSetBody: string;
+    allSetRevisit: string;
+    getStarted: string;
+    continue: string;
+    back: string;
+    loading: string;
+    openApp: string;
   };
 }

@@ -57,7 +57,7 @@
     position: absolute;
     top: 2px;
     left: 2px;
-    transition: transform var(--t-normal) var(--ease-spring),
+    transition: transform var(--t-normal) var(--ease-out),
                 background var(--t-normal) ease,
                 box-shadow var(--t-normal) ease;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);

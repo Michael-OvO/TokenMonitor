@@ -192,11 +192,11 @@
     transform: rotate(0deg);
   }
   .label {
-    font: 400 10px/1 system-ui, sans-serif;
+    font: 400 var(--fs-label)/1 var(--font-ui);
     color: var(--t1);
   }
   .count {
-    font: 400 9px/1 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1 var(--font-ui);
     color: var(--t3);
   }
 
@@ -223,11 +223,11 @@
     animation: none;
   }
   .header-preview :global(.provider-logo span) {
-    font-size: 10.5px;
+    font-size: var(--fs-body);
   }
   .header-preview :global(.tog button) {
     padding: 6px 3px;
-    font-size: 9px;
+    font-size: var(--fs-small);
     color: var(--t2);
   }
   .header-preview :global(.tog button.on) {
@@ -236,7 +236,7 @@
   .header-preview-empty {
     padding: 12px 12px;
     text-align: center;
-    font: 400 9.5px/1.4 system-ui, sans-serif;
+    font: 400 var(--fs-label)/1.4 var(--font-ui);
     color: var(--t4);
   }
 
@@ -258,7 +258,7 @@
     border: 1px solid var(--border-subtle);
     background: transparent;
     color: var(--t2);
-    font: 500 10px/1.3 system-ui, sans-serif;
+    font: 500 var(--fs-label)/1.3 var(--font-ui);
     text-align: left;
     letter-spacing: -0.02px;
     cursor: pointer;

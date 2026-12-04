@@ -32,7 +32,7 @@
 
 <div class="ft2">
   <span class="ft-ts">
-    {#if data.from_cache}{$tr.popover.cached} · {/if}{timeAgo}
+    {#if data.from_cache}<span class="ft-cached">{$tr.popover.cached}</span>{/if}{timeAgo}
   </span>
   <div class="ft-actions">
     {#if onDevices}
@@ -69,7 +69,8 @@
     align-items: center;
     animation: fadeUp var(--t-slow) var(--ease-out) both .16s;
   }
-  .ft-ts { font: 400 9px/1 system-ui, sans-serif; color: var(--t4); }
+  .ft-ts { font: 400 var(--fs-small)/1 var(--font-ui); color: var(--t4); }
+  .ft-cached { margin-right: 8px; }
   .gear {
     background: none;
     border: none;
