@@ -120,6 +120,7 @@ pub fn record(payload: &RateLimitsPayload) {
         &payload.codex,
         &payload.cursor,
         &payload.kimi,
+        &payload.gemini,
     ];
     for limits in providers.into_iter().flatten() {
         // Errored/stale payloads carry cached windows, not a new reading.
@@ -405,7 +406,7 @@ pub async fn get_plan_budget(
     since: String,
     state: State<'_, AppState>,
 ) -> Result<Option<PlanBudget>, String> {
-    if !["claude", "codex", "cursor", "kimi"].contains(&provider.as_str()) {
+    if !["claude", "codex", "cursor", "kimi", "gemini"].contains(&provider.as_str()) {
         return Err(format!("unknown provider {provider}"));
     }
     let since = parse_utc(&since).ok_or("invalid since")?;
@@ -638,7 +639,7 @@ pub async fn get_meter_reading_at(
     at: String,
     state: State<'_, AppState>,
 ) -> Result<Option<f64>, String> {
-    if !["claude", "codex", "cursor", "kimi"].contains(&provider.as_str()) {
+    if !["claude", "codex", "cursor", "kimi", "gemini"].contains(&provider.as_str()) {
         return Err(format!("unknown provider {provider}"));
     }
     if !state.usage_access_enabled.load(Ordering::SeqCst) {

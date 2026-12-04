@@ -215,7 +215,7 @@ export interface RateLimitWindow {
   label: string;
   utilization: number;
   resetsAt: string | null;
-  /** Window length when the vendor reports it (Codex, Kimi). */
+  /** Window length when the vendor reports it (Codex, Kimi, Antigravity). */
   windowMinutes?: number;
   /** Dollar size of the pool when the vendor states it (Cursor API pool). */
   budgetUsd?: number;

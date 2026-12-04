@@ -1045,17 +1045,18 @@ pub async fn fetch_selected_rate_limits_until(
 }
 
 /// Gemini CLI and Antigravity draw on one Google account, so their quota
-/// readings become one "gemini" entry: every window either lists (the busier
-/// reading where both name it), busiest first. With neither, the CLI's error
-/// wins unless it only says the CLI is signed out.
+/// readings become one "gemini" entry. Antigravity's grouped 5h/weekly windows
+/// keep their group order (busiest group first, 5h before weekly), followed by
+/// any Gemini CLI per-model windows (busiest first). With neither, the CLI's
+/// error wins unless it only says the CLI is signed out.
 fn merge_gemini_sources(
     cli: Result<ProviderRateLimits, RateLimitFetchError>,
     app: Result<ProviderRateLimits, RateLimitFetchError>,
 ) -> Result<ProviderRateLimits, RateLimitFetchError> {
     let mut merged = match (cli, app) {
-        (Ok(mut cli), Ok(app)) => {
-            for window in app.windows {
-                match cli
+        (Ok(cli), Ok(mut app)) => {
+            for window in cli.windows {
+                match app
                     .windows
                     .iter_mut()
                     .find(|w| w.window_id == window.window_id || w.label == window.label)
@@ -1064,13 +1065,11 @@ fn merge_gemini_sources(
                         *existing = window
                     }
                     Some(_) => {}
-                    None => cli.windows.push(window),
+                    None => app.windows.push(window),
                 }
             }
-            cli.windows
-                .sort_by(|a, b| b.utilization.total_cmp(&a.utilization));
-            cli.plan_tier = cli.plan_tier.or(app.plan_tier);
-            cli
+            app.plan_tier = app.plan_tier.or(cli.plan_tier);
+            app
         }
         (Ok(one), Err(_)) | (Err(_), Ok(one)) => one,
         (Err(cli), Err(app)) => {
