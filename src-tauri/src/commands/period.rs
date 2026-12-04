@@ -123,16 +123,23 @@ pub(crate) fn official_five_hour_reset(
     payload: Option<&RateLimitsPayload>,
 ) -> Option<DateTime<Local>> {
     let payload = payload?;
-    let (limits, window_id) = match provider {
-        "codex" => (payload.codex.as_ref()?, "primary"),
-        _ => (payload.claude.as_ref()?, "five_hour"),
-    };
-    let resets = limits
-        .windows
-        .iter()
-        .find(|w| w.window_id == window_id)?
-        .resets_at
-        .as_deref()?;
+    let window = match provider {
+        // Codex's primary limit can be weekly. Only a five-hour meter
+        // anchors this view; without one it must keep tracking rolling spend.
+        "codex" => payload
+            .codex
+            .as_ref()?
+            .windows
+            .iter()
+            .find(|w| w.window_minutes == Some(300)),
+        _ => payload
+            .claude
+            .as_ref()?
+            .windows
+            .iter()
+            .find(|w| w.window_id == "five_hour"),
+    }?;
+    let resets = window.resets_at.as_deref()?;
     DateTime::parse_from_rfc3339(resets)
         .ok()
         .map(|dt| dt.with_timezone(&Local))
@@ -718,7 +725,7 @@ mod tests {
     }
 
     #[test]
-    fn official_reset_reads_claude_five_hour_and_codex_primary() {
+    fn official_reset_reads_claude_five_hour() {
         let reset = local(2026, 8, 14, 18, 0);
         let payload = claude_payload(&reset.to_rfc3339());
         assert_eq!(
@@ -731,5 +738,38 @@ mod tests {
             Some(reset)
         );
         assert!(official_five_hour_reset("codex", Some(&payload)).is_none());
+    }
+
+    #[test]
+    fn codex_five_hour_view_uses_duration_not_primary_id() {
+        let now = local(2026, 12, 3, 17, 0);
+        let weekly_reset = now + Duration::days(6);
+        let session_reset = now + Duration::hours(2);
+        let mut payload = claude_payload(&session_reset.to_rfc3339());
+        let mut codex = payload.claude.take().unwrap();
+        codex.provider = "codex".into();
+        let window = |id: &str, minutes, reset: DateTime<Local>| {
+            RateLimitWindow::new(id.into(), String::new(), 25.0, Some(reset.to_rfc3339()))
+                .with_minutes(Some(minutes))
+        };
+        codex.windows = vec![window("primary", 10_080, weekly_reset)];
+        payload.codex = Some(codex);
+
+        let reset = official_five_hour_reset("codex", Some(&payload));
+        assert_eq!(
+            five_hour_range(0, now, reset),
+            (now - Duration::hours(5), now)
+        );
+
+        for (five_hour_id, weekly_id) in [("primary", "secondary"), ("secondary", "primary")] {
+            payload.codex.as_mut().unwrap().windows = vec![
+                window(weekly_id, 10_080, weekly_reset),
+                window(five_hour_id, 300, session_reset),
+            ];
+            assert_eq!(
+                official_five_hour_reset("codex", Some(&payload)),
+                Some(session_reset)
+            );
+        }
     }
 }
