@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../i18n/index.js";
   import {
     formatRateLimitUtilizationLabel,
     getRateLimitIdleSummary,
@@ -54,7 +55,7 @@
   });
 
   // Claude Code signed out: its own browser sign-in, run from here.
-  let notice = $derived(estimateNotice(rateLimits));
+  let notice = $derived(estimateNotice(rateLimits, $tr));
   let signedOut = $derived(isClaudeSignedOut(rateLimits));
   let signingIn = $state(false);
   let signInError = $state<string | null>(null);
@@ -72,7 +73,7 @@
       signingIn = false;
     }
   }
-  const signInTitle = "Opens Claude Code's sign-in in your browser. Same as running `claude auth login`; works when you use Claude Code only from the desktop app.";
+  let signInTitle = $derived($tr.rateLimits.signInTitle);
 
   let resetWatch = $state<ResetWatch | null>(null);
   let currentResetWatch = $derived.by(() => {
@@ -97,8 +98,8 @@
   });
 
   function resetWatchTitle(w: ResetWatch): string {
-    const observed = new Date(w.observedAt).toLocaleString();
-    return `Community reset forecast: ${w.resetChance24hPercent}% within 24h, ${w.resetChance48hPercent}% within 48h of ${observed}. Confidence: ${w.confidence}. An estimate, not an announcement. Daily recommendations account for this forecast; unavailable or expired forecasts use the normal plan.`;
+    const observed = new Date(w.observedAt).toLocaleString($tr.time.intlLocale);
+    return $tr.rateLimits.resetForecastTitle(w.resetChance24hPercent, w.resetChance48hPercent, observed, w.confidence);
   }
 
   function budgetFor(w: RateLimitWindow): PlanBudget | undefined {
@@ -108,31 +109,31 @@
   function budgetLabel(w: RateLimitWindow): string {
     const span = windowSpan(rateLimits.provider, w);
     const range = span && budgetRange(rateLimits.provider, w, budgetFor(w), rateLimits.windows);
-    return range ? `${formatCostRange(...range)} / ${span.unit}` : "";
+    return range ? `${formatCostRange(...range)} / ${$tr.rateLimits.budgetUnit(span.unit)}` : "";
   }
 
   // "Opus 4.1 $900, Sonnet 4.5 $2,500" when per-model budgets are known.
   function budgetTitle(w: RateLimitWindow): string {
-    if (w.budgetUsd) return "Included in the plan";
+    if (w.budgetUsd) return $tr.rateLimits.includedInPlan;
     const models = budgetFor(w)?.models ?? [];
-    if (models.length === 0) return "Plan budget at API prices (rough until more usage is recorded)";
+    if (models.length === 0) return $tr.rateLimits.roughBudget;
     return models.map((m) => `${m.model} ${formatCostRange(m.usd, m.usd)}`).join(", ");
   }
 
   /** Credits sit in the header as a pill, like the plan, so they do not cost a row. */
   function creditsLabel(credits: CreditsInfo): string {
-    if (credits.unlimited) return "Unlimited credits";
+    if (credits.unlimited) return $tr.rateLimits.unlimitedCredits;
     // Claude's usage credits are a USD balance; Codex counts credits.
-    if (credits.balance != null && rateLimits.provider === "claude") return `${formatCost(credits.balance)} credits`;
-    if (credits.balance != null) return `${Math.round(credits.balance).toLocaleString()} credits`;
-    return credits.hasCredits ? "Credits available" : "No credits";
+    if (credits.balance != null && rateLimits.provider === "claude") return $tr.rateLimits.credits(formatCost(credits.balance));
+    if (credits.balance != null) return $tr.rateLimits.credits(Math.round(credits.balance).toLocaleString());
+    return credits.hasCredits ? $tr.rateLimits.creditsAvailable : $tr.rateLimits.noCredits;
   }
 
   // Refresh "Resets in", pace and the reset timeline every 30s while shown, and at once on show.
   let refreshTick = $state(0);
   let resetTimeline = $derived.by(() => {
     void refreshTick;
-    return resetTimelineLayout(rateLimits.credits?.usageLimitResets);
+    return resetTimelineLayout(rateLimits.credits?.usageLimitResets, Date.now(), $tr);
   });
   $effect(() => {
     if (!$popoverVisible) return;
@@ -170,7 +171,7 @@
 
   function resetsIn(isoString: string | null): string {
     void refreshTick;
-    return rateLimitWindowResetLabel(rateLimits, isoString);
+    return rateLimitWindowResetLabel(rateLimits, isoString, Date.now(), $tr);
   }
 
   // Multi-day bars (weekly, Cursor's monthly) pace against today's plan instead
@@ -219,9 +220,14 @@
     });
   }
 
+  /** A plan share for the header badge: whole percents from 10 up, one decimal below. */
+  function planPct(v: number): string {
+    return v >= 10 ? String(Math.round(v)) : String(Math.round(v * 10) / 10);
+  }
+
   function planTitle(plan: DailyPlan): string {
     const pct = (v: number) => `${Math.round(v * 10) / 10}%`;
-    return `Recommended today: ${pct(plan.targetPercent)} of this limit. Used today: ${pct(plan.usedTodayPercent)}.`;
+    return $tr.rateLimits.planTitle(pct(plan.targetPercent), pct(plan.usedTodayPercent));
   }
 
   function paceDelta(w: RateLimitWindow, windowHours: number): number | null {
@@ -241,9 +247,9 @@
     const delta = paceDelta(w, windowHours);
     if (delta === null) return "";
     const abs = Math.abs(Math.round(delta));
-    if (abs < 2) return "on pace";
-    if (delta > 0) return `${abs}% under`;
-    return `${abs}% over`;
+    if (abs < 2) return $tr.rateLimits.onPace;
+    if (delta > 0) return $tr.rateLimits.under(abs);
+    return $tr.rateLimits.over(abs);
   }
 
   function etaToLimit(w: RateLimitWindow, windowHours: number): string {
@@ -260,7 +266,7 @@
     const etaMs = ((100 - w.utilization) * elapsedMs) / w.utilization;
     // Only warn if you'll exhaust before the window resets
     if (etaMs >= remainingMs || etaMs < 300_000) return "";
-    return `limit in ~${formatDuration(etaMs)}`;
+    return $tr.rateLimits.limitIn(formatDuration(etaMs, $tr));
   }
 
   function paceColor(w: RateLimitWindow, windowHours: number): string {
@@ -285,18 +291,18 @@
 
   function emptySummary(): string {
     void refreshTick;
-    const retryLabel = formatRetryIn(rateLimits.cooldownUntil);
+    const retryLabel = formatRetryIn(rateLimits.cooldownUntil, Date.now(), $tr);
     if (viewState === "error") {
-      const base = rateLimits.error ?? "Unable to load rate limits right now.";
+      const base = rateLimits.error ?? $tr.rateLimits.unableToLoad;
       return retryLabel ? `${base} ${retryLabel}.` : base;
     }
     if (viewState === "idle") {
       if (isRateLimitProvider(rateLimits.provider)) {
-        return getRateLimitIdleSummary(rateLimits.provider);
+        return $tr.rateLimits.idle[rateLimits.provider] ?? getRateLimitIdleSummary(rateLimits.provider);
       }
-      return "Usage is being recorded, but this integration has not emitted rate-limit metadata yet.";
+      return $tr.rateLimits.idleIntegration;
     }
-    return "No active rate limit windows were returned for this provider.";
+    return $tr.rateLimits.idleDefault;
   }
 </script>
 
@@ -315,17 +321,17 @@
 
   {#if currentResetWatch}
     <div class="ub-watch" title={resetWatchTitle(currentResetWatch)}>
-      <span>Reset: 24h {currentResetWatch.resetChance24hPercent}%, 48h {currentResetWatch.resetChance48hPercent}%, {currentResetWatch.confidence}</span>
-      <a href="https://codex-reset.com/" onclick={(event) => { event.preventDefault(); void openUrl("https://codex-reset.com/").catch(() => {}); }}>Data: codex-reset.com</a>
+      <span>{$tr.rateLimits.resetForecast(currentResetWatch.resetChance24hPercent, currentResetWatch.resetChance48hPercent, currentResetWatch.confidence)}</span>
+      <a href="https://codex-reset.com/" onclick={(event) => { event.preventDefault(); void openUrl("https://codex-reset.com/").catch(() => {}); }}>{$tr.rateLimits.resetForecastSource}</a>
     </div>
   {/if}
 
   {#if notice && viewState === "ready"}
-    <div class="ub-estimate" title="No live limit reading. Each bar is the last real reading plus the spend since, priced at the budget TokenMonitor learned for each model.">
+    <div class="ub-estimate" title={$tr.rateLimits.estimateTitle}>
       <span class="ub-estimate-text">{notice}</span>
       {#if signedOut}
         <button type="button" class="ub-signin" disabled={signingIn} title={signInTitle} onclick={signIn}>
-          {signingIn ? "Waiting for browser…" : "Sign in"}
+          {signingIn ? $tr.rateLimits.waitingForBrowser : $tr.rateLimits.signIn}
         </button>
       {/if}
     </div>
@@ -340,12 +346,16 @@
       {@const pace = plan ? "" : paceLabel(w, hours)}
       {@const tickAt = plan ? Math.min(w.utilization - plan.usedTodayPercent + plan.targetPercent, 100) : 0}
       {@const eta = etaToLimit(w, hours)}
-      {@const details = [w.estimated ? "Estimated from tracked spend" : "", budget, budget ? budgetTitle(w) : "", plan ? planTitle(plan) : "", eta, resetsIn(w.resetsAt)].filter(Boolean).join("\n")}
+      {@const details = [w.estimated ? $tr.rateLimits.estimatedFromSpend : "", budget, budget ? budgetTitle(w) : "", plan ? planTitle(plan) : "", eta, resetsIn(w.resetsAt)].filter(Boolean).join("\n")}
       <div class="ub-row" title={details}>
         <div class="ub-head">
-          <span class="ub-label">{w.label}</span>
+          <span class="ub-label">{$tr.rateLimits.windowLabel(w.label)}</span>
           <div class="ub-head-right">
-            {#if pace}
+            {#if plan}
+              <!-- Today's plan takes the pace badge's place, so the line under the bar
+                   keeps the same facts as every other window and nothing floats over it. -->
+              <span class="ub-pace-badge ub-today" class:over={plan.usedTodayPercent > plan.targetPercent}>{$tr.rateLimits.today} <b>{planPct(plan.usedTodayPercent)}</b>{$tr.rateLimits.ofTarget(planPct(plan.targetPercent))}</span>
+            {:else if pace}
               <span
                 class="ub-pace-badge"
                 style="color: {paceColor(w, hours)}"
@@ -364,21 +374,6 @@
             <div class="ub-plan-tick" style="left: {tickAt}%"></div>
           {/if}
         </div>
-        {#if plan}
-          <!-- One line: the label sits under the tick, and one short item takes the
-               other half (under ~35%, so they never meet); the rest moves to the tooltip. -->
-          <div
-            class="ub-sub"
-            class:ub-sub-end={tickAt < 50}
-          >
-            <span class="ub-plan-label" style="left: {Math.min(Math.max(tickAt, 10), 90)}%">Recommended</span>
-            {#if eta}
-              <span class="ub-eta" style="color: {utilizationColor(w.utilization)}">{eta}</span>
-            {:else}
-              {resetsIn(w.resetsAt)}
-            {/if}
-          </div>
-        {:else}
         <div class="ub-sub ub-facts">
           {#if eta}
             <span class="ub-eta" style="color: {utilizationColor(w.utilization)}">{eta}</span>
@@ -390,10 +385,9 @@
             <span>{budget}</span>
           {/if}
         </div>
-        {/if}
-        {#if untrackedLabel(budgetFor(w))}
-          <div class="ub-untracked" title={untrackedTitle(rateLimits.provider, budgetFor(w), $settings.claudeOtelEnabled)}>
-            {untrackedLabel(budgetFor(w))}
+        {#if untrackedLabel(budgetFor(w), $tr)}
+          <div class="ub-untracked" title={untrackedTitle(rateLimits.provider, budgetFor(w), $settings.claudeOtelEnabled, $tr)}>
+            {untrackedLabel(budgetFor(w), $tr)}
           </div>
         {/if}
       </div>
@@ -402,20 +396,20 @@
     <div class="ub-empty" class:error={viewState === "error"}>
       <div class="ub-empty-title">
         {#if viewState === "error" && hasActiveCooldown}
-          Rate-limited
+          {$tr.rateLimits.rateLimited}
         {:else if viewState === "error"}
-          Rate limits unavailable
+          {$tr.rateLimits.unavailable}
         {:else if viewState === "idle"}
-          No current usage
+          {$tr.rateLimits.noCurrentUsage}
         {:else}
-          No rate limit data
+          {$tr.rateLimits.noData}
         {/if}
       </div>
       <div class="ub-empty-text">{emptySummary()}</div>
       {#if signedOut}
         <div class="ub-empty-actions">
           <button type="button" class="ub-signin" disabled={signingIn} title={signInTitle} onclick={signIn}>
-            {signingIn ? "Waiting for browser…" : "Sign in to Claude Code"}
+            {signingIn ? $tr.rateLimits.waitingForBrowser : $tr.rateLimits.signInToClaude}
           </button>
         </div>
         {#if signInError}<div class="ub-signin-error">{signInError}</div>{/if}
@@ -426,7 +420,7 @@
   {#if rateLimits.extraUsage?.isEnabled}
     <div class="ub-row">
       <div class="ub-head">
-        <span class="ub-label">{rateLimits.provider === "cursor" ? "On-demand" : "Extra Usage"}</span>
+        <span class="ub-label">{rateLimits.provider === "cursor" ? $tr.rateLimits.onDemand : $tr.rateLimits.extraUsage}</span>
         <span class="ub-val">{formatCreditAmount(rateLimits.extraUsage.usedCredits)} / {formatCreditAmount(rateLimits.extraUsage.monthlyLimit)}</span>
       </div>
       <div class="ub-track">
@@ -435,16 +429,16 @@
           style="width: {Math.min((rateLimits.extraUsage.utilization ?? 0), 100)}%; background: {utilizationColor(rateLimits.extraUsage.utilization ?? 0)}; opacity: {utilizationFillOpacity(rateLimits.extraUsage.utilization ?? 0)}; --bar-delay: {rateLimits.windows.length * 0.09 + 0.04}s;"
         ></div>
       </div>
-      <div class="ub-sub">{rateLimits.provider === "cursor" ? "On-demand spend limit" : "Monthly overuse budget"}</div>
+      <div class="ub-sub">{rateLimits.provider === "cursor" ? $tr.rateLimits.onDemandNote : $tr.rateLimits.extraUsageNote}</div>
     </div>
   {/if}
 
   {#if resetTimeline}
     <div class="ub-row">
       <div class="ub-head">
-        <span class="ub-label">Resets</span>
+        <span class="ub-label">{$tr.rateLimits.resets}</span>
         <span class="ub-val">
-          {resetTimeline.available} available{#if resetTimeline.nextLeftLabel}<span class="ub-val-dim">next in {resetTimeline.nextLeftLabel}</span>{/if}
+          {$tr.rateLimits.resetsAvailable(resetTimeline.available)}{#if resetTimeline.nextLeftLabel}<span class="ub-val-dim">{$tr.rateLimits.nextIn(resetTimeline.nextLeftLabel)}</span>{/if}
         </span>
       </div>
       {#if resetTimeline.markers.length > 0}
@@ -468,12 +462,12 @@
     gap: 6px;
   }
   .ub-provider-name {
-    font: 600 10px/1 system-ui, sans-serif;
+    font: 600 var(--fs-label)/1 var(--font-ui);
     color: var(--t2);
 
       }
   .ub-plan {
-    font: 400 9px/1 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1 var(--font-ui);
     color: var(--t3);
     background: var(--surface-2);
     padding: 2px 5px;
@@ -487,7 +481,7 @@
     max-width: 100%;
     white-space: nowrap;
     margin-bottom: 4px;
-    font: 500 8.5px/1.4 system-ui, sans-serif;
+    font: 500 var(--fs-small)/1.4 var(--font-ui);
     color: var(--t2);
     background: var(--surface-2);
     padding: 3px 6px;
@@ -514,15 +508,15 @@
     gap: 5px;
   }
   .ub-pace-badge {
-    font: 500 9px/1 system-ui, sans-serif;
+    font: 500 var(--fs-small)/1 var(--font-ui);
     font-variant-numeric: tabular-nums;
   }
   .ub-label {
-    font: 500 11px/1 system-ui, sans-serif;
+    font: 500 var(--fs-body)/1 var(--font-ui);
     color: var(--t1);
   }
   .ub-val {
-    font: 500 11px/1 system-ui, sans-serif;
+    font: 500 var(--fs-body)/1 var(--font-ui);
     color: var(--t1);
     font-variant-numeric: tabular-nums;
   }
@@ -538,7 +532,7 @@
     justify-content: space-between;
     gap: 6px;
     margin-bottom: 4px;
-    font: 500 8.5px/1.4 system-ui, sans-serif;
+    font: 500 var(--fs-small)/1.4 var(--font-ui);
     color: var(--t2);
     background: var(--surface-2);
     padding: 3px 6px;
@@ -553,7 +547,7 @@
   }
   .ub-signin {
     flex-shrink: 0;
-    font: 500 9px/1.4 system-ui, sans-serif;
+    font: 500 var(--fs-small)/1.4 var(--font-ui);
     color: var(--t1);
     background: var(--surface-hover, var(--surface-2));
     border: 1px solid var(--border, rgba(127, 127, 127, 0.3));
@@ -570,7 +564,7 @@
   }
   .ub-signin-error {
     margin-top: 3px;
-    font: 400 9px/1.4 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1.4 var(--font-ui);
     color: var(--t3);
   }
   .ub-val-dim {
@@ -603,14 +597,17 @@
     background: var(--t2);
     border-radius: 1px;
   }
-  .ub-plan-label {
-    position: absolute;
-    top: 0;
-    transform: translateX(-50%);
-    white-space: nowrap;
+  .ub-today {
+    color: var(--t3);
+    font-weight: 400;
   }
-  .ub-sub-end {
-    text-align: right;
+  .ub-today b {
+    font-weight: 500;
+    color: var(--t2);
+  }
+  /* Past today's recommended share: the used number turns amber, like the untracked note. */
+  .ub-today.over b {
+    color: #E8A060;
   }
   @keyframes hBarGrow {
     from { transform: scaleX(0); }
@@ -619,7 +616,7 @@
   /* Shimmer overlay removed — read calmer without the white sheen flash. */
   .ub-sub {
     position: relative;
-    font: 400 9px/1 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1 var(--font-ui);
     color: var(--t3);
   }
   /* Facts spread over the row, so spacing alone separates them. */
@@ -632,7 +629,7 @@
   }
   .ub-untracked {
     margin-top: 2px;
-    font: 400 9px/1.3 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1.3 var(--font-ui);
     color: #E8A060;
   }
   .ub-eta {
@@ -645,11 +642,11 @@
     padding: 8px 0 2px;
   }
   .ub-empty-title {
-    font: 500 11px/1 system-ui, sans-serif;
+    font: 500 var(--fs-body)/1 var(--font-ui);
     color: var(--t1);
   }
   .ub-empty-text {
-    font: 400 9px/1.35 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1.35 var(--font-ui);
     color: var(--t3);
   }
   .ub-empty.error .ub-empty-title {

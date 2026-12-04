@@ -1,5 +1,47 @@
 import type { Messages } from "./messages.js";
 
+/** "3d 4h", "5h", "7 day", "5hr" inside a window name, worded in Chinese. */
+function zhDurations(text: string): string {
+  return text
+    .replace(/(\d+)\s*(?:hr|hour|h)\b/g, "$1小时")
+    .replace(/(\d+)\s*(?:day|d)\b/g, "$1天")
+    .replace(/(\d+)\s*(?:min|m)\b/g, "$1分钟")
+    .replace(/(\d+)\s*(?:wk|week|w)\b/g, "$1周")
+    .replace(/(小时|天|分钟|周)\s+(?=\d)/g, "$1");
+}
+
+/** Rust names limit windows in English; keep model names, word the rest. */
+function zhWindowLabel(label: string): string {
+  if (/^Session \(5\s*hr\)$/i.test(label)) return "5小时会话";
+  // The weekly window is the plan's overall allowance: "总额度", not "每周".
+  if (/^Weekly(?: limit)?(?: \(7\s*day\))?$/i.test(label)) return "总额度";
+  // A model's own weekly window ("Weekly Fable", "Weekly · Opus"): "Fable 额度".
+  const model = /^Weekly\s*(?:·\s*)?(.+)$/.exec(label);
+  if (model && !model[1].startsWith("(")) return `${model[1]} 额度`;
+  return zhDurations(
+    label
+      .replace(/\bFive Hour Limit\b/gi, "5小时限额")
+      .replace(/\bWeekly limit\b/gi, "总额度")
+      .replace(/\bWeekly\b/g, "总额度")
+      .replace(/\bSession\b/g, "会话")
+      .replace(/\bBonus Pool\b/g, "奖励额度")
+      .replace(/\bBonus\b/g, "奖励")
+      .replace(/\bFirst-party models\b/g, "自家模型")
+      .replace(/\bPrimary\b/g, "主额度")
+      .replace(/\bSecondary\b/g, "次额度")
+      .replace(/\s*limit\b/gi, "限额"),
+  )
+    .replace(/\s*\(([^)]*)\)/g, "（$1）");
+}
+
+/** Budget unit after "$X / ". */
+function zhUnit(unit: string): string {
+  if (unit === "wk") return "周";
+  if (unit === "mo") return "月";
+  if (unit === "day") return "天";
+  return zhDurations(unit);
+}
+
 export const zhHans = {
   common: {
     allTab: "全部",
@@ -27,6 +69,14 @@ export const zhHans = {
     yearLabel: (year) => `${year}年`,
     rangeLabel: (start, end) =>
       `${start.year}年${start.month}月${start.day}日 \u2013 ${end.year}年${end.month}月${end.day}日`,
+
+    units: { w: "周", d: "天", h: "小时", m: "分钟" },
+    joinUnits: (parts) => parts.join(""),
+    resetsIn: (d) => `${d}后重置`,
+    resetting: "正在重置…",
+    retryIn: (d) => `${d}后重试`,
+    retrying: "正在重试…",
+    intlLocale: "zh-CN",
   },
 
   floatBall: {
@@ -91,7 +141,7 @@ export const zhHans = {
     },
     claudeStatusline: {
       title: "Claude 状态行",
-      why: "让 TokenMonitor 知道当前活跃的是哪个 Claude Code 会话，从而显示 5 小时和每周限额的实时用量。脚本是普通 shell 脚本，以你的身份运行，每次提示只写入一行 JSON。",
+      why: "让 TokenMonitor 知道当前活跃的是哪个 Claude Code 会话，从而显示 5 小时限额和总额度的实时用量。脚本是普通 shell 脚本，以你的身份运行，每次提示只写入一行 JSON。",
       requestCopy: "安装时会在 TokenMonitor 的数据目录下写入一个小脚本，并在 ~/.claude/settings.json 中添加 `statusLine` 项。不会弹出钥匙串提示，也不会发起网络请求。",
     },
     claudeOtel: {
@@ -156,6 +206,7 @@ export const zhHans = {
     displaySize: "显示大小",
     brandTheming: "品牌配色",
     glassEffect: "玻璃效果",
+    cardDetails: "卡片详情",
 
     // Display
     display: "显示",
@@ -170,9 +221,9 @@ export const zhHans = {
     periodModeRolling: "滚动窗口",
     projectsTooltip: "按项目展示明细以及图表中的按项目分组（P）",
     dailyPlan: "每日计划",
-    dailyPlanTooltip: "每周限额按今天的计划份额计速，而不是按已过去的时间",
+    dailyPlanTooltip: "总额度按今天的计划份额计速，而不是按已过去的时间",
     dailyCap: "每日上限",
-    dailyCapTooltip: "一天的计划最多占每周限额的比例（周末 ×0.75）",
+    dailyCapTooltip: "一天的计划最多占总额度的比例（周末 ×0.75）",
     currency: "显示货币",
     costAlert: "花费提醒",
 
@@ -315,5 +366,245 @@ export const zhHans = {
     otelTurnOff: "关闭记录",
     otelConflictMessage: (key, value) =>
       `Claude 的 settings.json 中已将 ${key} 设为 "${value}"，TokenMonitor 未覆盖它。如需记录无头调用请先移除该项。`,
+  },
+
+  metrics: {
+    cost: "费用",
+    overBudget: "超出预算",
+    tokens: "Token",
+    files: (_n) => "个文件",
+    models: (_n) => "个模型",
+    perMillion: "每百万",
+    projected: "预计",
+    perHour: "/小时",
+    cache: "缓存",
+    burnRateTitle: "当前消耗速度",
+    projectedTitle: "按当前速度，这个 5 小时窗口的预计费用",
+    modelsTitle: "本时段用过的模型",
+    perMillionTitle: "每百万 Token 的平均费用",
+    linesAddedTitle: (n) => `新增行数：${n}`,
+    linesRemovedTitle: (n) => `删除行数：${n}`,
+    filesTouchedTitle: (n) => `改动文件数：${n}`,
+    inputTokensTitle: (n) => `输入 Token：${n}`,
+    outputTokensTitle: (n) => `输出 Token：${n}`,
+    cacheTokensTitle: (n) => `缓存读写：${n}`,
+    fileEdits: "文件编辑",
+    fileEditsNote: "新增 + 删除行数占比",
+    fileEditsTitle: "按文件类型分组的文件编辑。其他包括数据文件和无法识别的文件。不会从编辑推断会话目的或 Token 用途。",
+    per100Lines: "/100行",
+    code: "代码",
+    docs: "文档",
+    config: "配置",
+    other: "其他",
+    scopeLabel: (edit, total, share) => `来自 ${total} 个会话中的 ${edit} 个，占费用 ${share}`,
+    scopeTitle: "有文件编辑的会话。其费用包含这些会话中的全部工作。",
+    compositionAria: (shares, scope) => `文件编辑，新增和删除行数占比：${shares}${scope ? `，${scope}` : ""}`,
+    noEditsAria: "没有观察到文件编辑",
+  },
+
+  breakdown: {
+    title: "明细",
+    agents: "代理",
+    main: "主代理",
+    subagents: "子代理",
+    mainShort: "主",
+    subShort: "子",
+    tokensIn: (n) => `输入 ${n}`,
+    tokensOut: (n) => `输出 ${n}`,
+    tokensCache: (n) => `缓存 ${n}`,
+    projects: "项目",
+    noProject: "无项目",
+    noWorkingDirectory: "没有工作目录的会话",
+    untitledSession: (id) => `未命名 · ${id}`,
+    sessionTokens: (n) => `${n} Token`,
+    subagentShare: (pct) => `子代理占 ${pct}%`,
+    smallerSessions: (n) => `另有 ${n} 个较小的会话`,
+    moreProjects: (n) => `另有 ${n} 个项目`,
+    models: "模型",
+    devices: "设备",
+    thisDevice: "本机",
+    moreDevices: (n) => `另有 ${n} 台 →`,
+  },
+
+  chart: {
+    aria: "用量图表",
+    title: (byTokens, noun) => `${byTokens ? "Token" : "费用"} · 按${noun}`,
+    nounModel: "模型",
+    nounDevice: "设备",
+    nounProject: "项目",
+    showCost: "显示费用",
+    showTokens: "显示 Token",
+    byModel: "按模型",
+    byDevice: "按设备",
+    byProject: "按项目",
+    showBar: "显示柱状图",
+    showLine: "显示折线图",
+    showPie: "显示饼图",
+    total: "合计",
+    showTotalLine: "显示合计线",
+    hideTotalLine: "隐藏合计线",
+    noData: "暂无数据",
+    costShareAria: (noun) => `按${noun}的费用占比`,
+  },
+
+  calendar: {
+    title: "日历",
+    monthTitle: (year, m) => `${year}年${m}月`,
+    weekdays: { mon: "一", tue: "二", wed: "三", thu: "四", fri: "五", sat: "六", sun: "日" },
+    mixedSources: "用量来源混合",
+    legacyCalculation: "正在使用旧版用量计算",
+    dismissWarningAria: "关闭提示",
+    monthlyUsage: "本月用量",
+    remaining: (amount) => `剩余 ${amount}`,
+    loadFailed: "无法载入本月用量。",
+  },
+
+  devices: {
+    title: "设备",
+    loadingAria: "正在载入设备",
+    loadFailed: "无法载入设备",
+    dataLoadFailed: "无法载入数据",
+    synced: (ago) => `${ago}同步`,
+    noData: "暂无设备数据",
+    noDataHint: "在设置中配置 SSH 主机后，可查看远程设备的费用。",
+    settings: "设置",
+    syncing: "正在同步…",
+    syncAll: "全部同步",
+  },
+
+  update: {
+    failed: "更新失败",
+    installing: (v) => `正在安装 v${v}`,
+    available: (v) => `v${v} 可更新`,
+    download: "下载",
+    install: "安装",
+    skip: "跳过",
+    dismissAria: "关闭",
+  },
+
+  setup: {
+    title: "没有找到用量数据",
+    text: "使用 Claude Code 或 Codex CLI 后即可开始记录 Token 用量。",
+  },
+
+  rateLimits: {
+    windowLabel: (label) => zhWindowLabel(label),
+    budgetUnit: (unit) => zhUnit(unit),
+    statuslineAttention: "状态栏需要处理",
+    statuslineBody: "重新安装状态栏以恢复实时更新。",
+    reinstalling: "正在重新安装…",
+    reinstallStatusline: "重新安装状态栏",
+    offTitle: "实时限额已关闭",
+    offBody: "开启后可查看实时限额百分比。",
+    offBodyLocal: "TokenMonitor 在本机向 Claude Code 读取，不弹窗，也不额外调用 API。",
+    enable: "开启限额",
+    unavailable: "限额暂不可用",
+    unableToLoadData: "暂时无法载入限额数据。",
+    unableToLoad: "暂时无法载入限额。",
+    rateLimited: "请求过于频繁",
+    noCurrentUsage: "当前没有用量",
+    noData: "没有限额数据",
+    idleIntegration: "正在记录用量，但这个来源还没有返回限额信息。",
+    idleDefault: "这个提供方没有返回进行中的限额窗口。",
+    idle: {
+      claude: "这个提供方没有返回进行中的限额窗口。",
+      codex: "正在记录用量，但这个 Codex 会话还没有返回限额信息。",
+      cursor: "没有 Cursor 用量数据。请确认本机的 Cursor IDE 已登录。",
+      kimi: "没有 Kimi 限额数据。请确认本机的 Kimi Code CLI 已登录。",
+      gemini: "没有 Gemini 配额数据。请用 Google 账号登录 Gemini CLI，或保持 Antigravity 运行。",
+    },
+    estimateTitle: "没有实时读数。每条限额按上一次真实读数加上此后的花费估算，花费按 TokenMonitor 为每个模型学到的预算折算。",
+    estimatedFromSpend: "按已记录的花费估算",
+    estimateSignedOut: "估算值：Claude Code 已退出登录",
+    estimateNoReading: "估算值：没有实时读数",
+    signIn: "登录",
+    signInToClaude: "登录 Claude Code",
+    waitingForBrowser: "等待浏览器…",
+    signInTitle: "在浏览器中打开 Claude Code 的登录页，与运行 `claude auth login` 相同；只在桌面应用中使用 Claude Code 时也可用。",
+    resetForecast: (p24, p48, confidence) => `重置预测：24 小时 ${p24}%，48 小时 ${p48}%，${confidence}`,
+    resetForecastSource: "数据：codex-reset.com",
+    resetForecastTitle: (p24, p48, observed, confidence) =>
+      `社区重置预测：自 ${observed} 起 24 小时内 ${p24}%，48 小时内 ${p48}%。可信度：${confidence}。这是估计，不是官方公告。每日建议会参考这项预测；预测不可用或已过期时按常规计划。`,
+    today: "今日",
+    ofTarget: (target) => ` / ${target}%`,
+    planTitle: (target, used) => `今日建议用量：此限额的 ${target}。今日已用：${used}。`,
+    onPace: "节奏正常",
+    under: (n) => `低于节奏 ${n}%`,
+    over: (n) => `超出节奏 ${n}%`,
+    limitIn: (d) => `约${d}后用尽`,
+    stale: (label) => `${label}（可能已过期）`,
+    awaitingRefresh: "等待刷新",
+    includedInPlan: "已包含在套餐中",
+    roughBudget: "按 API 价格折算的套餐预算（记录更多用量后会更准确）",
+    unlimitedCredits: "无限额度",
+    credits: (amount) => `${amount} 额度`,
+    creditsAvailable: "有可用额度",
+    noCredits: "没有额度",
+    untrackedLabel: (pct) => `此窗口约 ${pct}% 的用量不在本地日志中`,
+    untrackedTitle: (points, hint) =>
+      `读数比已记录的花费多上涨了约 ${points} 个百分点。可能原因：不写会话日志的调用、其他电脑或云端会话。${hint ? "如需记录 claude -p 调用，请在 设置 → Integrations → Headless Claude Code 中开启。" : ""}`,
+    onDemand: "按需用量",
+    extraUsage: "额外用量",
+    onDemandNote: "按需消费上限",
+    extraUsageNote: "每月超额预算",
+    resetChipTitle: "重置",
+    resets: "重置次数",
+    resetsAvailable: (n) => `可用 ${n} 次`,
+    nextIn: (left) => `${left}后到期`,
+    expires: (when) => `${when} 到期`,
+    granted: (when) => `${when} 发放`,
+  },
+
+  onboarding: {
+    tagline: "你的编程代理用量，就在菜单栏。",
+    taglineReturning: "欢迎回来，已更新完毕。",
+    currentVersionAria: "当前版本",
+    highlightsAria: "亮点",
+    liveCost: "实时费用与 Token",
+    liveCostBody: "从本地会话日志持续更新。",
+    liveLimits: "实时限额窗口",
+    liveLimitsBody: "通过一个很小的本地状态栏脚本读取 5 小时限额与总额度。",
+    staysLocal: "数据只留在本机",
+    staysLocalBody: "无需账号，不同步云端，不收集遥测。",
+    whatsNew: "新功能",
+    grantPermissions: "授予权限",
+    allReadyAria: "所有权限已就绪",
+    partialAria: (done, total) => `已开启 ${done}/${total} 项权限`,
+    of: "/",
+    hintBoth: "都已就绪，准备好后点继续。",
+    hintNone: "只读访问你的 CLI 用量日志，外加一个 Claude Code 每次提示时调用的小状态栏脚本。所有数据都留在本机。",
+    hintOne: "快好了，还差一项。",
+    appData: "应用数据访问",
+    appDataBullet1: "读取 CLI 会话日志",
+    appDataBullet2: "记录 Claude Code 与 Codex 的 Token 用量",
+    appDataBullet3: "计算费用、模型与时间窗口",
+    statusline: "Claude 状态栏",
+    statuslineBullet1: "实时 5 小时限额与总额度",
+    statuslineBullet2: "在 ~/.claude/settings.json 中添加一个小条目",
+    statuslineBullet3: "运行本地脚本，不读钥匙串，不联网",
+    cursor: "Cursor IDE",
+    cursorBullet1: "记录 Cursor 用量与限额",
+    cursorBullet2: "从 Cursor IDE 的登录状态自动识别",
+    authorized: "已授权",
+    installed: "已安装",
+    connected: "已连接",
+    notConnected: "未连接",
+    notConnectedSetup: "未连接，可在设置中配置",
+    allowed: "已允许",
+    off: "关闭",
+    allowAccess: "允许访问",
+    openSystemSettings: "打开系统设置",
+    openingSettings: "正在打开设置…",
+    requesting: "正在请求…",
+    install: "安装",
+    installing: "正在安装…",
+    allSet: "一切就绪",
+    allSetBody: "TokenMonitor 会在后台开始记录你的用量。",
+    allSetRevisit: "之后可随时从页脚的齿轮图标回到这些设置。",
+    getStarted: "开始",
+    continue: "继续",
+    back: "返回",
+    loading: "载入中…",
+    openApp: "打开 TokenMonitor",
   },
 } satisfies Messages;

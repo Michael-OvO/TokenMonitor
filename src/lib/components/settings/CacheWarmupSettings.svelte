@@ -118,7 +118,7 @@
   }
 
   .progress-text {
-    font-size: 10px;
+    font-size: var(--fs-label);
     color: var(--text-secondary);
     display: flex;
     gap: 4px;
@@ -134,7 +134,7 @@
     border: 1px solid var(--border);
     border-radius: 4px;
     padding: 2px 8px;
-    font: 400 8px/1.2 system-ui, sans-serif;
+    font: 400 var(--fs-fine)/1.2 var(--font-ui);
     color: var(--t2);
     cursor: pointer;
     white-space: nowrap;

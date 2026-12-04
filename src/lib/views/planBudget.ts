@@ -3,6 +3,8 @@
 // it has enough readings: spend in the window ÷ how much of it that used.
 // Only local logs are priced, so usage elsewhere makes the fallback read low.
 import type { PlanBudget, ProviderRateLimits, RateLimitWindow } from "../types/index.js";
+import type { Messages } from "../i18n/messages.js";
+import { en } from "../i18n/en.js";
 
 const WEEK = 10_080;
 const MONTH = 43_200; // Cursor billing cycle; start is found by calendar month.
@@ -106,18 +108,20 @@ export function budgetRange(
   ];
 }
 
-export function untrackedLabel(b?: PlanBudget): string {
+export function untrackedLabel(b?: PlanBudget, t: Messages = en): string {
   const u = b?.untracked;
-  return u ? `~${Math.round(u.share * 100)}% of this window isn't in local logs` : "";
+  return u ? t.rateLimits.untrackedLabel(Math.round(u.share * 100)) : "";
 }
 
 /** `headlessCaptureOn`: the Headless Claude Code setting is already on, so
  * the hint pointing at it is dropped. */
-export function untrackedTitle(provider: string, b?: PlanBudget, headlessCaptureOn = false): string {
+export function untrackedTitle(
+  provider: string,
+  b?: PlanBudget,
+  headlessCaptureOn = false,
+  t: Messages = en,
+): string {
   const u = b?.untracked;
   if (!u) return "";
-  const fix = provider === "claude" && !headlessCaptureOn
-    ? " To record claude -p runs, use Settings → Integrations → Headless Claude Code."
-    : "";
-  return `The meter rose about ${Math.round(u.points)} points more than recorded spend explains. Likely causes: runs that write no session log, other computers, or cloud sessions.${fix}`;
+  return t.rateLimits.untrackedTitle(Math.round(u.points), provider === "claude" && !headlessCaptureOn);
 }

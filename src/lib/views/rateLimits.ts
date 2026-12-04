@@ -11,6 +11,8 @@ import type {
   UsageLimitReset,
   UsageLimitResets,
 } from "../types/index.js";
+import type { Messages } from "../i18n/messages.js";
+import { en } from "../i18n/en.js";
 
 export type ProviderRateLimitViewState = "ready" | "error" | "empty" | "idle";
 
@@ -73,19 +75,24 @@ const MIN_DOT_GAP_PCT = 4;
 const STRIP_PAD_PCT = 4;
 
 /** One coarse unit, rounded up so a reset never reads as already gone: "11d", "18h", "40m". */
-export function formatCompactTimeLeft(ms: number): string {
-  if (ms >= DAY_MS) return `${Math.ceil(ms / DAY_MS)}d`;
-  if (ms >= HOUR_MS) return `${Math.ceil(ms / HOUR_MS)}h`;
-  return `${Math.max(1, Math.ceil(ms / MINUTE_MS))}m`;
+export function formatCompactTimeLeft(ms: number, t: Messages = en): string {
+  const u = t.time.units;
+  if (ms >= DAY_MS) return `${Math.ceil(ms / DAY_MS)}${u.d}`;
+  if (ms >= HOUR_MS) return `${Math.ceil(ms / HOUR_MS)}${u.h}`;
+  return `${Math.max(1, Math.ceil(ms / MINUTE_MS))}${u.m}`;
 }
 
-const shortDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
-const fullDateTime = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-});
+function dateFormats(t: Messages) {
+  return {
+    shortDate: new Intl.DateTimeFormat(t.time.intlLocale, { month: "short", day: "numeric" }),
+    fullDateTime: new Intl.DateTimeFormat(t.time.intlLocale, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }),
+  };
+}
 
 /**
  * Lay the still-valid usage-limit resets on a strip from today to the last
@@ -97,8 +104,10 @@ const fullDateTime = new Intl.DateTimeFormat("en-US", {
 export function resetTimelineLayout(
   resets: UsageLimitResets | null | undefined,
   now = Date.now(),
+  t: Messages = en,
 ): ResetTimelineLayout | null {
   if (!resets) return null;
+  const { shortDate, fullDateTime } = dateFormats(t);
   const live = resets.resets
     .map((reset) => ({ reset, expiresMs: resetAtMs(reset.expiresAt) }))
     .filter(
@@ -122,9 +131,9 @@ export function resetTimelineLayout(
     previousDotPct = dotPct;
     const grantedMs = resetAtMs(reset.grantedAt);
     const title = [
-      reset.title ?? "Reset",
-      `expires ${fullDateTime.format(expiresMs)}`,
-      grantedMs !== null ? `granted ${shortDate.format(grantedMs)}` : null,
+      reset.title ?? t.rateLimits.resetChipTitle,
+      t.rateLimits.expires(fullDateTime.format(expiresMs)),
+      grantedMs !== null ? t.rateLimits.granted(shortDate.format(grantedMs)) : null,
     ]
       .filter(Boolean)
       .join(" · ");
@@ -132,7 +141,7 @@ export function resetTimelineLayout(
       leftPct,
       dotPct,
       dateLabel: shortDate.format(expiresMs),
-      leftLabel: formatCompactTimeLeft(expiresMs - now),
+      leftLabel: formatCompactTimeLeft(expiresMs - now, t),
       urgent: daysLeft <= URGENT_DAYS,
       title,
     };
@@ -297,6 +306,7 @@ export function rateLimitWindowResetLabel(
   rateLimits: ProviderRateLimits | null | undefined,
   resetsAt: string | null,
   now = Date.now(),
+  t: Messages = en,
 ): string {
   if (!resetsAt) return "";
 
@@ -308,16 +318,16 @@ export function rateLimitWindowResetLabel(
 
   if (shouldAwaitRefresh) {
     if (providerHasActiveCooldown(rateLimits, now)) {
-      return formatRetryIn(rateLimits!.cooldownUntil, now);
+      return formatRetryIn(rateLimits!.cooldownUntil, now, t);
     }
-    return "Awaiting refresh";
+    return t.rateLimits.awaitingRefresh;
   }
 
   if (rateLimits?.stale && resetMs > now) {
-    return `${formatResetsIn(resetsAt)} (stale)`;
+    return t.rateLimits.stale(formatResetsIn(resetsAt, t));
   }
 
-  return formatResetsIn(resetsAt);
+  return formatResetsIn(resetsAt, t);
 }
 
 /** The error a Claude payload carries when Claude Code itself is signed out
@@ -329,9 +339,12 @@ export function isClaudeSignedOut(rateLimits: ProviderRateLimits | null | undefi
 }
 
 /** What a Claude payload with estimated bars says about where they come from. */
-export function estimateNotice(rateLimits: ProviderRateLimits | null | undefined): string | null {
+export function estimateNotice(
+  rateLimits: ProviderRateLimits | null | undefined,
+  t: Messages = en,
+): string | null {
   if (!rateLimits?.windows.some((w) => w.estimated)) return null;
   return isClaudeSignedOut(rateLimits)
-    ? "Estimated: Claude Code is signed out"
-    : "Estimated: no live reading";
+    ? t.rateLimits.estimateSignedOut
+    : t.rateLimits.estimateNoReading;
 }

@@ -22,6 +22,17 @@ const LOCALIZED_SVELTE_FILES = [
   "src/lib/components/Footer.svelte",
   "src/lib/components/TimeTabs.svelte",
   "src/lib/components/Toggle.svelte",
+  "src/App.svelte",
+  "src/lib/components/Breakdown.svelte",
+  "src/lib/components/Calendar.svelte",
+  "src/lib/components/Chart.svelte",
+  "src/lib/components/DevicesView.svelte",
+  "src/lib/components/MetricsRow.svelte",
+  "src/lib/components/PermissionsOnboarding.svelte",
+  "src/lib/components/SetupScreen.svelte",
+  "src/lib/components/SingleDeviceView.svelte",
+  "src/lib/components/UpdateBanner.svelte",
+  "src/lib/components/UsageBars.svelte",
 ];
 
 /** Brand names and non-translatable literal tokens allowed in template text. */

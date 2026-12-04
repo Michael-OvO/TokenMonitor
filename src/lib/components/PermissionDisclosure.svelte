@@ -78,14 +78,14 @@
   }
 
   .permission-title {
-    font: 500 10.5px/1.25 system-ui, sans-serif;
+    font: 500 var(--fs-body)/1.25 var(--font-ui);
     color: var(--t1);
     min-width: 0;
   }
 
   .permission-status {
     flex-shrink: 0;
-    font: 500 9px/1 system-ui, sans-serif;
+    font: 500 var(--fs-small)/1 var(--font-ui);
   }
 
   .status-ok { color: var(--ch-plus); }
@@ -95,7 +95,7 @@
   .permission-copy,
   .permission-policy {
     margin: 0;
-    font: 400 9.5px/1.35 system-ui, sans-serif;
+    font: 400 var(--fs-label)/1.35 var(--font-ui);
     color: var(--t3);
   }
 
@@ -114,13 +114,13 @@
     border: none;
     cursor: pointer;
     color: var(--accent, #6366f1);
-    font: 500 9.5px/1 system-ui, sans-serif;
+    font: 500 var(--fs-label)/1 var(--font-ui);
   }
   .permission-manage:hover {
     text-decoration: underline;
   }
   .permission-manage-arrow {
-    font-size: 11px;
+    font-size: var(--fs-body);
     line-height: 1;
   }
 
@@ -140,6 +140,6 @@
     padding: 2px 4px;
     background: var(--surface-hover);
     color: var(--t3);
-    font: 400 8.5px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+    font: 400 var(--fs-small)/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
   }
 </style>

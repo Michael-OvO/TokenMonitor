@@ -150,8 +150,8 @@ describe("resolveFixedWindowHeight", () => {
   });
 
   it("handles scale factor of 1 (non-retina)", () => {
-    // 1440 / 1 = 1440 * 0.392 = 564.48 → capped at 560
-    expect(resolveFixedWindowHeight(1440, 1)).toBe(FIXED_HEIGHT_CAP);
+    // 2000 / 1 = 2000 * 0.392 = 784 → capped at 560
+    expect(resolveFixedWindowHeight(2000, 1)).toBe(FIXED_HEIGHT_CAP);
     // 1000 / 1 = 1000 * 0.392 = 392 → below cap
     expect(resolveFixedWindowHeight(1000, 1)).toBe(392);
   });
@@ -166,11 +166,11 @@ describe("resolveAutoDisplayScale", () => {
     [3456, 2234, 2, 1],
     [4112, 2658, 2, 1.05],
     [1920, 1080, 1, 1],
-    [2560, 1440, 1, 1.35],
-    [3840, 2160, 1, 1.5],
+    [2560, 1440, 1, 1.15],
+    [3840, 2160, 1, 1.3],
     [3840, 2160, 2, 1],
-    [5120, 2880, 2, 1.35],
-    [5120, 1440, 1, 1.35],
+    [5120, 2880, 2, 1.15],
+    [5120, 1440, 1, 1.15],
   ])("%ix%i @%ix → %f", (w, h, sf, expected) => {
     expect(resolveAutoDisplayScale(w, h, sf)).toBe(expected);
   });
@@ -194,7 +194,7 @@ describe("resolveDisplayScale", () => {
   const big = { size: { width: 3840, height: 2160 }, scaleFactor: 1 };
 
   it("uses the monitor for auto", () => {
-    expect(resolveDisplayScale("auto", big)).toBe(1.5);
+    expect(resolveDisplayScale("auto", big)).toBe(1.3);
   });
 
   it("returns 1 for auto without a monitor", () => {

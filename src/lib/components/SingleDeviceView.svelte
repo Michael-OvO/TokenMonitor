@@ -7,6 +7,7 @@
 </script>
 
 <script lang="ts">
+  import { tr } from "../i18n/index.js";
   import { invoke } from "@tauri-apps/api/core";
   import { loadThroughViewCache } from "../utils/viewCache.js";
   import { formatCost, formatModelCost, formatTokens, modelColor, formatDeviceName } from "../utils/format.js";
@@ -100,9 +101,9 @@
         <line x1="15" y1="9" x2="9" y2="15"></line>
         <line x1="9" y1="9" x2="15" y2="15"></line>
       </svg>
-      <div class="error-title">Failed to load data</div>
+      <div class="error-title">{$tr.devices.dataLoadFailed}</div>
       <div class="error-text">{error}</div>
-      <button class="retry-btn" type="button" onclick={fetchDeviceUsage}>Retry</button>
+      <button class="retry-btn" type="button" onclick={fetchDeviceUsage}>{$tr.common.retry}</button>
     </div>
   {:else if data}
     <div class="scroll">
@@ -114,7 +115,7 @@
       <!-- Model breakdown -->
       {#if sortedModels.length > 0}
         <div class="models-section">
-          <span class="models-title">Models</span>
+          <span class="models-title">{$tr.breakdown.models}</span>
           <div class="model-list">
             {#each sortedModels as model (model.model_key)}
               <div class="model-row">
@@ -153,13 +154,13 @@
     border: none;
     cursor: pointer;
     color: var(--t1);
-    font: 600 12px/1 system-ui, sans-serif;
+    font: 600 var(--fs-strong)/1 var(--font-ui);
     padding: 0;
   }
   .back:hover { color: var(--t2); }
 
   .total {
-    font: 600 12px/1 system-ui, sans-serif;
+    font: 600 var(--fs-strong)/1 var(--font-ui);
     color: var(--t1);
     font-variant-numeric: tabular-nums;
   }
@@ -189,11 +190,11 @@
   }
   .empty-icon { display: block; margin-bottom: 4px; opacity: 0.6; }
   .error-title {
-    font: 500 11px/1 system-ui, sans-serif;
+    font: 500 var(--fs-body)/1 var(--font-ui);
     color: var(--t1);
   }
   .error-text {
-    font: 400 9px/1.4 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1.4 var(--font-ui);
     color: #ef4444;
     max-width: 220px;
   }
@@ -204,7 +205,7 @@
     border-radius: 5px;
     background: transparent;
     color: var(--t2);
-    font: 500 9px/1 system-ui, sans-serif;
+    font: 500 var(--fs-small)/1 var(--font-ui);
     cursor: pointer;
     transition: background var(--t-fast) ease, color var(--t-fast) ease;
   }
@@ -220,7 +221,7 @@
 
   .models-title {
     display: block;
-    font: 500 8px/1 system-ui, sans-serif;
+    font: 500 var(--fs-fine)/1 var(--font-ui);
     color: var(--t3);
 
         margin-bottom: 8px;
@@ -247,7 +248,7 @@
 
   .model-name {
     flex: 1;
-    font: 400 10px/1.25 system-ui, sans-serif;
+    font: 400 var(--fs-label)/1.25 var(--font-ui);
     color: var(--t2);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -255,14 +256,14 @@
   }
 
   .model-cost {
-    font: 500 10px/1 system-ui, sans-serif;
+    font: 500 var(--fs-label)/1 var(--font-ui);
     color: var(--t1);
     font-variant-numeric: tabular-nums;
     flex-shrink: 0;
   }
 
   .model-tokens {
-    font: 400 9px/1 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1 var(--font-ui);
     color: var(--t3);
     font-variant-numeric: tabular-nums;
     flex-shrink: 0;

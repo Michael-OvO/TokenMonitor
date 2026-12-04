@@ -64,6 +64,10 @@
     ]);
   }
 
+  function handleCardDetails(checked: boolean) {
+    updateSetting("showCardDetails", checked);
+  }
+
   async function handleGlassEffect(checked: boolean) {
     logger.info("settings", `Glass effect: ${checked}`);
     updateSetting("glassEffect", checked);
@@ -124,6 +128,13 @@
         onChange={handleBrandTheming}
       />
     </div>
+    <div class="row border">
+      <span class="label">{$tr.settings.cardDetails}</span>
+      <ToggleSwitch
+        checked={current.showCardDetails}
+        onChange={handleCardDetails}
+      />
+    </div>
     {#if isMacOS() || isWindows()}
     <div class="row">
       <span class="label">{$tr.settings.glassEffect}</span>
@@ -161,7 +172,7 @@
   .label {
     flex: 1 1 110px;
     min-width: 0;
-    font: 400 10px/1 system-ui, sans-serif;
+    font: 400 var(--fs-label)/1 var(--font-ui);
     color: var(--t1);
   }
 </style>

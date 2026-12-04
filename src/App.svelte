@@ -5,7 +5,6 @@
   import { invoke } from "@tauri-apps/api/core";
   import { logger } from "./lib/utils/logger.js";
   import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
-  import { getCurrentWebview } from "@tauri-apps/api/webview";
   import {
     activeProvider,
     activePeriod,
@@ -67,7 +66,7 @@
   } from "./lib/stores/settings.js";
   import { initializeRuntimeFromSettings } from "./lib/bootstrap.js";
   import { syncTrayConfig } from "./lib/tray/sync.js";
-  import { DEFAULT_MAX_WINDOW_HEIGHT, WINDOW_WIDTH } from "./lib/window/sizing.js";
+  import { DEFAULT_MAX_WINDOW_HEIGHT, WINDOW_WIDTH, windowWidthForScale } from "./lib/window/sizing.js";
   import { createResizeOrchestrator, type ResizeOrchestrator } from "./lib/window/resizeOrchestrator.js";
   import { syncNativeWindowSurface } from "./lib/window/appearance.js";
   import {
@@ -614,10 +613,12 @@
       logDebug: logResizeDebug,
       formatDebugError,
       onHeightApplied: persistWindowHeight,
-      // Null until saved settings load, so the first zoom uses the saved
-      // Display Size instead of flashing the auto zoom.
+      // Null until saved settings load, so the first scale uses the saved
+      // Display Size instead of flashing the auto scale.
       getDisplayScaleSetting: () => (settingsLoaded ? get(settings).displayScale : null),
-      setZoom: (zoom) => getCurrentWebview().setZoom(zoom),
+      setTextScale: (scale) => {
+        document.documentElement.style.setProperty("--text-scale", String(scale));
+      },
     });
 
     const applyMonitorMetricsToView = () => {
@@ -627,7 +628,7 @@
     };
 
     // Re-resolve the display scale (monitor or setting may have changed). A
-    // changed scale re-zooms the webview and resizes the window inside
+    // changed scale resets the text scale and resizes the window inside
     // refreshWindowMetrics.
     async function refreshDisplayScale(source: string) {
       if (!resizeOrch) return;
@@ -801,10 +802,9 @@
         const restoredHeight = await getLastWindowHeight();
         if (!cancelled && restoredHeight) {
           try {
-            const zoom = resizeOrch!.getDisplayScale();
             await invoke("set_window_size_and_align", {
-              width: Math.round(WINDOW_WIDTH * zoom),
-              height: Math.round(restoredHeight * zoom),
+              width: windowWidthForScale(resizeOrch!.getDisplayScale()),
+              height: Math.round(restoredHeight),
             });
             persistedWindowHeight = restoredHeight;
             logResizeDebug("app:window-height-restored", { height: restoredHeight });
@@ -1061,10 +1061,10 @@
                 <div class="rate-limit-stale-banner" data-state="warn">
                   <div class="rl-stale-row">
                     <span class="rl-stale-dot" aria-hidden="true"></span>
-                    <span class="rl-stale-headline">Statusline needs attention</span>
+                    <span class="rl-stale-headline">{$tr.rateLimits.statuslineAttention}</span>
                   </div>
                   <div class="rl-stale-body">
-                    Reinstall the statusline to restore live updates.
+                    {$tr.rateLimits.statuslineBody}
                   </div>
                   <button
                     type="button"
@@ -1072,7 +1072,7 @@
                     onclick={handleInstallStatusline}
                     disabled={statuslineBusy}
                   >
-                    {statuslineBusy ? "Reinstalling…" : "Reinstall statusline"}
+                    {statuslineBusy ? $tr.rateLimits.reinstalling : $tr.rateLimits.reinstallStatusline}
                   </button>
                 </div>
               {/if}
@@ -1082,10 +1082,10 @@
                   <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
                   <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
                 </svg>
-                <div class="rate-limit-empty-title">Live rate limits are off</div>
+                <div class="rate-limit-empty-title">{$tr.rateLimits.offTitle}</div>
                 <div class="rate-limit-empty-text">
-                  Turn this on to see live rate-limit percentages.
-                  TokenMonitor asks Claude Code for them locally — no prompt, no extra API call.
+                  {$tr.rateLimits.offBody}
+                  {$tr.rateLimits.offBodyLocal}
                 </div>
                 <button
                   type="button"
@@ -1093,7 +1093,7 @@
                   onclick={handleEnableRateLimits}
                   disabled={rateLimitsEnableBusy}
                 >
-                  Enable rate limits
+                  {$tr.rateLimits.enable}
                 </button>
               </div>
             {:else if rateLimitsRequest.loading}
@@ -1112,12 +1112,12 @@
                   <line x1="12" y1="8" x2="12" y2="12"></line>
                   <line x1="12" y1="16" x2="12.01" y2="16"></line>
                 </svg>
-                <div class="rate-limit-empty-title">Rate limits unavailable</div>
+                <div class="rate-limit-empty-title">{$tr.rateLimits.unavailable}</div>
                 <div class="rate-limit-empty-text">
                   {#if isRateLimitProvider(provider) && (data.total_tokens > 0 || data.total_cost > 0)}
-                    {getRateLimitIdleSummary(provider)}
+                    {$tr.rateLimits.idle[provider] ?? getRateLimitIdleSummary(provider)}
                   {:else}
-                    {rateLimitsRequest.error ?? "Unable to load rate limit data right now."}
+                    {rateLimitsRequest.error ?? $tr.rateLimits.unableToLoadData}
                   {/if}
                 </div>
               </div>
@@ -1176,7 +1176,7 @@
 
 <style>
   .pop {
-    width: 340px;
+    width: 100%;
     box-shadow: none;
     animation: popIn var(--t-slow) var(--ease-out) both;
   }
@@ -1320,7 +1320,7 @@
     margin-bottom: 10px;
   }
   .loading-text {
-    font: 400 10px/1 system-ui, sans-serif;
+    font: 400 var(--fs-label)/1 var(--font-ui);
     color: var(--t3);
   }
   .loading-bars {
@@ -1354,20 +1354,20 @@
     background: #d88d31;
   }
   .rl-stale-headline {
-    font: 500 10px/1 system-ui, sans-serif;
+    font: 500 var(--fs-label)/1 var(--font-ui);
     color: var(--t2);
   }
   .rl-stale-body {
-    font: 400 9px/1.4 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1.4 var(--font-ui);
     color: var(--t3);
     padding-left: 12px;
   }
   .rate-limit-empty-title {
-    font: 500 11px/1 system-ui, sans-serif;
+    font: 500 var(--fs-body)/1 var(--font-ui);
     color: var(--t1);
   }
   .rate-limit-empty-text {
-    font: 400 9px/1.4 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1.4 var(--font-ui);
     color: var(--t3);
   }
   .usage-warning {
@@ -1387,7 +1387,7 @@
     margin-bottom: 0;
   }
   .usage-warning-title {
-    font: 600 9px/1.2 system-ui, sans-serif;
+    font: 600 var(--fs-small)/1.2 var(--font-ui);
     color: var(--t1);
   }
   .usage-warning-dismiss {
@@ -1401,7 +1401,7 @@
     justify-content: center;
     color: var(--t3);
     cursor: pointer;
-    font-size: 14px;
+    font-size: var(--fs-title);
     line-height: 1;
     border-radius: 3px;
     flex-shrink: 0;
@@ -1411,7 +1411,7 @@
     background: var(--surface-hover);
   }
   .usage-warning-text {
-    font: 400 8.5px/1.35 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1.35 var(--font-ui);
     color: var(--t2);
   }
   .usage-warning-retry {
@@ -1421,7 +1421,7 @@
     border-radius: 5px;
     background: transparent;
     color: var(--t1);
-    font: 500 9px/1 system-ui, sans-serif;
+    font: 500 var(--fs-small)/1 var(--font-ui);
     cursor: pointer;
   }
   .usage-warning-retry:hover {
@@ -1435,7 +1435,7 @@
     border-radius: 6px;
     background: var(--accent, #6366f1);
     color: white;
-    font: 500 10px/1 system-ui, sans-serif;
+    font: 500 var(--fs-label)/1 var(--font-ui);
     cursor: pointer;
     transition: filter var(--t-fast) ease;
   }
@@ -1458,7 +1458,7 @@
     border-radius: 999px;
     background: var(--accent-soft, rgba(255,255,255,0.06));
     color: var(--accent, var(--t1));
-    font: 500 10px/1 system-ui, sans-serif;
+    font: 500 var(--fs-label)/1 var(--font-ui);
     letter-spacing: .15px;
     cursor: pointer;
     transition: background var(--t-fast) ease, transform var(--t-fast) ease,
@@ -1509,7 +1509,7 @@
     gap: 6px;
     text-align: center;
     color: var(--t3);
-    font: 400 10px/1 system-ui, sans-serif;
+    font: 400 var(--fs-label)/1 var(--font-ui);
     padding: 32px 0;
   }
 
@@ -1541,11 +1541,11 @@
     margin-bottom: 6px;
   }
   .empty-title {
-    font: 600 11px/1 system-ui, sans-serif;
+    font: 600 var(--fs-body)/1 var(--font-ui);
     color: var(--t2);
   }
   .empty-subtitle {
-    font: 400 10px/1.4 system-ui, sans-serif;
+    font: 400 var(--fs-label)/1.4 var(--font-ui);
     color: var(--t3);
     max-width: 220px;
   }

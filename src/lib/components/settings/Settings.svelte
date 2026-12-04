@@ -1161,13 +1161,13 @@
     border: none;
     cursor: pointer;
     color: var(--t1);
-    font: 600 12px/1 system-ui, sans-serif;
+    font: 600 var(--fs-strong)/1 var(--font-ui);
     padding: 0;
   }
   .back:hover { color: var(--t2); }
 
   .ver {
-    font: 400 8.5px/1 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1 var(--font-ui);
     color: var(--t4);
   }
 
@@ -1227,7 +1227,7 @@
     padding-top: 0;
   }
   .autostart-error {
-    font: 400 9px/1.35 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1.35 var(--font-ui);
     color: var(--ch-minus);
   }
 
@@ -1265,7 +1265,7 @@
     border: 1px solid var(--border);
     border-radius: 5px;
     padding: 6px 7px;
-    font: 400 10px/1 system-ui, sans-serif;
+    font: 400 var(--fs-label)/1 var(--font-ui);
     color: var(--t1);
     outline: none;
   }
@@ -1274,7 +1274,7 @@
   }
   .hint {
     margin-top: 5px;
-    font: 400 8.5px/1.35 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1.35 var(--font-ui);
     color: var(--t4);
   }
   .reset-watch-hint { margin-top: 0; padding: 0 12px 8px; }
@@ -1289,7 +1289,7 @@
     background: var(--surface-hover);
     border: 1px solid var(--border);
     border-radius: 5px;
-    font: 400 9px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+    font: 400 var(--fs-small)/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
     color: var(--t2);
     white-space: pre-wrap;
     word-break: break-all;
@@ -1297,7 +1297,7 @@
   }
   .cursor-message {
     margin-top: 6px;
-    font: 400 8.5px/1.35 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1.35 var(--font-ui);
     color: #E8A060;
   }
 
@@ -1310,7 +1310,7 @@
   .label {
     flex: 1 1 110px;
     min-width: 0;
-    font: 400 10px/1 system-ui, sans-serif;
+    font: 400 var(--fs-label)/1 var(--font-ui);
     color: var(--t1);
   }
 
@@ -1326,7 +1326,7 @@
   }
 
   .value {
-    font: 400 12px/1 system-ui, sans-serif;
+    font: 400 var(--fs-strong)/1 var(--font-ui);
     color: var(--t3);
   }
   .value-group {
@@ -1344,7 +1344,7 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    font: 500 11px/1 system-ui, sans-serif;
+    font: 500 var(--fs-body)/1 var(--font-ui);
     padding-left: 2px;
     transition: color 180ms ease;
     min-width: 0;
@@ -1403,7 +1403,7 @@
     border: 1px solid var(--border);
     border-radius: 5px;
     padding: 2px 5px;
-    font: 400 9px/1 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1 var(--font-ui);
     color: var(--t1);
     cursor: pointer;
     outline: none;
@@ -1426,7 +1426,7 @@
     gap: 3px;
   }
   .dollar {
-    font: 400 9px/1 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1 var(--font-ui);
     color: var(--t3);
   }
   .cost-field {
@@ -1436,7 +1436,7 @@
     padding: 3px 6px;
     width: 54px;
     text-align: right;
-    font: 400 9px/1 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1 var(--font-ui);
     color: var(--t1);
     outline: none;
   }
@@ -1480,7 +1480,7 @@
     border-radius: 4px;
     background: var(--surface-2);
     color: var(--t1);
-    font: 400 9px/1.4 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1.4 var(--font-ui);
     outline: none;
     cursor: pointer;
   }
@@ -1488,7 +1488,7 @@
     border-color: var(--t3);
   }
   .channel-loading {
-    font: 400 8px/1 system-ui, sans-serif;
+    font: 400 var(--fs-fine)/1 var(--font-ui);
     color: var(--t4);
   }
   .cache-btn {
@@ -1496,7 +1496,7 @@
     border: 1px solid var(--border);
     border-radius: 4px;
     padding: 2px 8px;
-    font: 400 8px/1.2 system-ui, sans-serif;
+    font: 400 var(--fs-fine)/1.2 var(--font-ui);
     color: var(--t2);
     cursor: pointer;
     white-space: nowrap;
@@ -1515,7 +1515,7 @@
     padding-top: 0;
   }
   .data-io-msg {
-    font: 400 8px/1.4 system-ui, sans-serif;
+    font: 400 var(--fs-fine)/1.4 var(--font-ui);
     color: var(--t3);
     word-break: break-word;
   }
@@ -1533,7 +1533,7 @@
     border: 1px solid var(--border);
     border-radius: 4px;
     padding: 2px 8px;
-    font: 400 8px/1.2 system-ui, sans-serif;
+    font: 400 var(--fs-fine)/1.2 var(--font-ui);
     color: var(--t2);
     cursor: pointer;
     white-space: nowrap;
@@ -1554,7 +1554,7 @@
     background: none;
     border: 1px solid var(--border-subtle);
     border-radius: 5px;
-    font: 400 9px/1 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1 var(--font-ui);
     color: var(--t3);
     cursor: pointer;
     padding: 5px 7px;
@@ -1581,7 +1581,7 @@
     background: none;
     border: 1px solid var(--border-subtle);
     border-radius: 6px;
-    font: 500 11px/1 system-ui, sans-serif;
+    font: 500 var(--fs-body)/1 var(--font-ui);
     color: var(--t2);
     cursor: pointer;
     padding: 7px 14px;

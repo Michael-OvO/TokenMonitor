@@ -12,10 +12,9 @@
   import { resolveUsageScope } from "../providerMetadata.js";
   import { settings } from "../stores/settings.js";
   import { formatCost, formatModelCost, formatTimeAgo, deviceColor, deviceDisplayNames } from "../utils/format.js";
-  import { getMessages } from "../i18n/index.js";
+  import { tr } from "../i18n/index.js";
 
   // The devices view is not localized yet (follow-up PR); keep its English until then.
-  const devicesMessages = getMessages("en");
   import { activePeriod, activeOffset, activeProvider } from "../stores/usage.js";
   import type { DeviceUsagePayload, DeviceSummary } from "../types/index.js";
 
@@ -135,7 +134,7 @@
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <polyline points="15 18 9 12 15 6"></polyline>
       </svg>
-      <span>Devices</span>
+      <span>{$tr.devices.title}</span>
     </button>
     {#if data}
       <span class="total">{formatCost(data.total_cost)}</span>
@@ -144,7 +143,7 @@
 
   <div class="scroll">
     {#if loading}
-      <div class="skeleton-cards" aria-busy="true" aria-label="Loading devices">
+      <div class="skeleton-cards" aria-busy="true" aria-label={$tr.devices.loadingAria}>
         {#each [1, 2, 3] as _}
           <div class="skeleton-card">
             <div class="skeleton-row">
@@ -167,9 +166,9 @@
           <line x1="15" y1="9" x2="9" y2="15"></line>
           <line x1="9" y1="9" x2="15" y2="15"></line>
         </svg>
-        <div class="error-title">Failed to load devices</div>
+        <div class="error-title">{$tr.devices.loadFailed}</div>
         <div class="error-text">{error}</div>
-        <button class="retry-btn" type="button" onclick={fetchDeviceData}>Retry</button>
+        <button class="retry-btn" type="button" onclick={fetchDeviceData}>{$tr.common.retry}</button>
       </div>
     {:else if sortedDevices.length > 0}
       {#each sortedDevices as device (device.device)}
@@ -187,7 +186,7 @@
               ></span>
               <span class="device-name">{deviceNames.get(device.device) ?? device.device}</span>
               {#if device.is_local}
-                <span class="local-badge">This device</span>
+                <span class="local-badge">{$tr.breakdown.thisDevice}</span>
               {/if}
             </div>
             <div class="device-cost-row">
@@ -205,7 +204,7 @@
           </div>
 
           {#if !device.is_local && device.last_synced}
-            <div class="last-synced">Synced {formatTimeAgo(device.last_synced, devicesMessages)}{#if device.remote_tz} · {formatTzOffset(device.remote_tz)}{/if}</div>
+            <div class="last-synced"><span>{$tr.devices.synced(formatTimeAgo(device.last_synced, $tr))}</span>{#if device.remote_tz}<span>{formatTzOffset(device.remote_tz)}</span>{/if}</div>
           {/if}
 
           {#if device.error_message}
@@ -230,8 +229,8 @@
           <line x1="8" y1="21" x2="16" y2="21"></line>
           <line x1="12" y1="17" x2="12" y2="21"></line>
         </svg>
-        <div class="empty-title">No device data</div>
-        <div class="empty-text">Configure SSH hosts in Settings to see remote device costs.</div>
+        <div class="empty-title">{$tr.devices.noData}</div>
+        <div class="empty-text">{$tr.devices.noDataHint}</div>
       </div>
     {/if}
   </div>
@@ -251,12 +250,12 @@
             <polyline points="1 20 1 14 7 14"></polyline>
             <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
           </svg>
-          {syncing ? "Syncing..." : "Sync All"}
+          {syncing ? $tr.devices.syncing : $tr.devices.syncAll}
         </button>
       {/if}
       {#if onSettings}
         <button class="settings-link" type="button" onclick={onSettings}>
-          Settings
+          {$tr.devices.settings}
         </button>
       {/if}
     </div>
@@ -285,13 +284,13 @@
     border: none;
     cursor: pointer;
     color: var(--t1);
-    font: 600 12px/1 system-ui, sans-serif;
+    font: 600 var(--fs-strong)/1 var(--font-ui);
     padding: 0;
   }
   .back:hover { color: var(--t2); }
 
   .total {
-    font: 600 12px/1 system-ui, sans-serif;
+    font: 600 var(--fs-strong)/1 var(--font-ui);
     color: var(--t1);
     font-variant-numeric: tabular-nums;
   }
@@ -333,16 +332,16 @@
   }
   .empty-icon { display: block; margin-bottom: 4px; opacity: 0.6; }
   .empty-title, .error-title {
-    font: 500 11px/1 system-ui, sans-serif;
+    font: 500 var(--fs-body)/1 var(--font-ui);
     color: var(--t1);
   }
   .empty-text {
-    font: 400 9px/1.4 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1.4 var(--font-ui);
     color: var(--t3);
     max-width: 220px;
   }
   .error-text {
-    font: 400 9px/1.4 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1.4 var(--font-ui);
     color: #ef4444;
     max-width: 220px;
   }
@@ -353,7 +352,7 @@
     border-radius: 5px;
     background: transparent;
     color: var(--t2);
-    font: 500 9px/1 system-ui, sans-serif;
+    font: 500 var(--fs-small)/1 var(--font-ui);
     cursor: pointer;
     transition: background var(--t-fast) ease, color var(--t-fast) ease;
   }
@@ -401,7 +400,7 @@
   }
 
   .device-name {
-    font: 600 10px/1.2 system-ui, sans-serif;
+    font: 600 var(--fs-label)/1.2 var(--font-ui);
     color: var(--t1);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -409,7 +408,7 @@
   }
 
   .local-badge {
-    font: 500 7.5px/1 system-ui, sans-serif;
+    font: 500 var(--fs-fine)/1 var(--font-ui);
     color: var(--t3);
     background: var(--surface-hover, rgba(128, 128, 128, 0.12));
     border-radius: 4px;
@@ -426,13 +425,13 @@
   }
 
   .device-pct {
-    font: 400 8px/1 system-ui, sans-serif;
+    font: 400 var(--fs-fine)/1 var(--font-ui);
     color: var(--t3);
     font-variant-numeric: tabular-nums;
   }
 
   .device-cost {
-    font: 600 10px/1 system-ui, sans-serif;
+    font: 600 var(--fs-label)/1 var(--font-ui);
     color: var(--t1);
     font-variant-numeric: tabular-nums;
   }
@@ -452,13 +451,14 @@
   }
 
   .last-synced {
-    font: 400 7.5px/1 system-ui, sans-serif;
+    display: flex; gap: 6px;
+    font: 400 var(--fs-fine)/1 var(--font-ui);
     color: var(--t4);
     margin-bottom: 4px;
   }
 
   .device-error {
-    font: 400 7.5px/1.3 system-ui, sans-serif;
+    font: 400 var(--fs-fine)/1.3 var(--font-ui);
     color: #f97316;
     margin-bottom: 4px;
   }
@@ -484,7 +484,7 @@
 
   .model-name {
     flex: 1;
-    font: 400 9px/1.25 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1.25 var(--font-ui);
     color: var(--t2);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -492,7 +492,7 @@
   }
 
   .model-cost {
-    font: 400 9px/1 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1 var(--font-ui);
     color: var(--t2);
     font-variant-numeric: tabular-nums;
     flex-shrink: 0;
@@ -512,7 +512,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font: 500 9px/1 system-ui, sans-serif;
+    font: 500 var(--fs-small)/1 var(--font-ui);
     color: var(--t1);
     background: var(--surface-2);
     border: 1px solid var(--t4);
@@ -538,7 +538,7 @@
   }
 
   .settings-link {
-    font: 400 9px/1 system-ui, sans-serif;
+    font: 400 var(--fs-small)/1 var(--font-ui);
     color: var(--t3);
     background: none;
     border: none;

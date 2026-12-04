@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../i18n/index.js";
   import { tick, untrack } from "svelte";
   import { Tween } from "svelte/motion";
   import { cubicOut } from "svelte/easing";
@@ -77,10 +78,10 @@
 
   let segmentNoun = $derived(
     $chartSegmentMode === "device" && deviceBuckets
-      ? "device"
+      ? $tr.chart.nounDevice
       : $chartSegmentMode === "project" && projectBuckets
-        ? "project"
-        : "model"
+        ? $tr.chart.nounProject
+        : $tr.chart.nounModel
   );
 
   // Select active buckets based on segment mode.
@@ -547,11 +548,11 @@
   bind:this={chartContainerEl}
   onmouseleave={onLeave}
   role="region"
-  aria-label="Usage chart"
+  aria-label={$tr.chart.aria}
 >
   <div class="ch-top">
     <div class="ch-left">
-      <span class="ch-t">{byTokens ? "Tokens" : "Cost"} by {segmentNoun}</span>
+      <span class="ch-t">{$tr.chart.title(byTokens, segmentNoun)}</span>
       {#if $chartMode === "line" && hasTotalLine}
         <!-- Legend chip for the total line: labels it and toggles it -->
         <button
@@ -559,7 +560,7 @@
           class="total-chip"
           class:on={showTotal}
           aria-pressed={showTotal}
-          title={showTotal ? "Hide the total line" : "Show the total line"}
+          title={showTotal ? $tr.chart.hideTotalLine : $tr.chart.showTotalLine}
           onclick={toggleTotal}
           transition:fade={{ duration: prefersReducedMotion() ? 0 : 120 }}
         >
@@ -572,23 +573,23 @@
             <circle class="swatch-ring" cx="7" cy="3" r="1.75"/>
             <circle class="swatch-fill" cx="7" cy="3" r="2.25"/>
           </svg>
-          Total
+          {$tr.chart.total}
         </button>
       {/if}
     </div>
     <div class="ch-right">
       <div class="mode-toggle seg-toggle">
-        <button type="button" class:on={!byTokens} aria-pressed={!byTokens} title="Show cost" onclick={() => chartMetric.set("cost")}>{currencySymbol()}</button>
-        <button type="button" class:on={byTokens} aria-pressed={byTokens} title="Show tokens" onclick={() => chartMetric.set("tokens")}>T</button>
+        <button type="button" class:on={!byTokens} aria-pressed={!byTokens} title={$tr.chart.showCost} onclick={() => chartMetric.set("cost")}>{currencySymbol()}</button>
+        <button type="button" class:on={byTokens} aria-pressed={byTokens} title={$tr.chart.showTokens} onclick={() => chartMetric.set("tokens")}>T</button>
       </div>
       {#if deviceBuckets || projectBuckets}
         <div class="mode-toggle seg-toggle">
-          <button type="button" class:on={$chartSegmentMode === "model"} title="By model" onclick={() => { logger.info("chart", "Segment: model"); chartSegmentMode.set("model"); }}>M</button>
+          <button type="button" class:on={$chartSegmentMode === "model"} title={$tr.chart.byModel} onclick={() => { logger.info("chart", "Segment: model"); chartSegmentMode.set("model"); }}>M</button>
           {#if deviceBuckets}
-            <button type="button" class:on={$chartSegmentMode === "device"} title="By device" onclick={() => { logger.info("chart", "Segment: device"); chartSegmentMode.set("device"); }}>D</button>
+            <button type="button" class:on={$chartSegmentMode === "device"} title={$tr.chart.byDevice} onclick={() => { logger.info("chart", "Segment: device"); chartSegmentMode.set("device"); }}>D</button>
           {/if}
           {#if projectBuckets}
-            <button type="button" class:on={$chartSegmentMode === "project"} title="By project" onclick={() => { logger.info("chart", "Segment: project"); chartSegmentMode.set("project"); }}>P</button>
+            <button type="button" class:on={$chartSegmentMode === "project"} title={$tr.chart.byProject} onclick={() => { logger.info("chart", "Segment: project"); chartSegmentMode.set("project"); }}>P</button>
           {/if}
         </div>
       {/if}
@@ -596,9 +597,9 @@
         <button
           type="button"
           class:on={$chartMode === "bar"}
-          aria-label="Show bar chart"
+          aria-label={$tr.chart.showBar}
           aria-pressed={$chartMode === "bar"}
-          title="Show bar chart"
+          title={$tr.chart.showBar}
           onclick={() => { logger.info("chart", "Mode: bar"); chartMode.set("bar"); }}
         >
           <svg width="10" height="10" viewBox="0 0 10 10">
@@ -610,9 +611,9 @@
         <button
           type="button"
           class:on={$chartMode === "line"}
-          aria-label="Show line chart"
+          aria-label={$tr.chart.showLine}
           aria-pressed={$chartMode === "line"}
-          title="Show line chart"
+          title={$tr.chart.showLine}
           onclick={() => { logger.info("chart", "Mode: line"); chartMode.set("line"); }}
         >
           <svg width="10" height="10" viewBox="0 0 10 10">
@@ -622,9 +623,9 @@
         <button
           type="button"
           class:on={$chartMode === "pie"}
-          aria-label="Show pie chart"
+          aria-label={$tr.chart.showPie}
           aria-pressed={$chartMode === "pie"}
-          title="Show pie chart"
+          title={$tr.chart.showPie}
           onclick={() => { logger.info("chart", "Mode: pie"); chartMode.set("pie"); }}
         >
           <svg width="10" height="10" viewBox="0 0 10 10">
@@ -690,11 +691,11 @@
           <div
             class="pie-wrap"
             role="group"
-            aria-label="Cost share by {segmentNoun}"
+            aria-label={$tr.chart.costShareAria(segmentNoun)}
             onmouseleave={() => sliceHover.clear()}
           >
             {#if arcs.length === 0}
-              <div class="pie-empty-state">No data</div>
+              <div class="pie-empty-state">{$tr.chart.noData}</div>
             {:else}
               {@const focus = hoveredSlice >= 0 ? arcs[hoveredSlice] : null}
               <svg viewBox="0 0 {PIE_VB} {PIE_VB}" preserveAspectRatio="xMidYMid meet" class="pie-donut">
@@ -713,7 +714,7 @@
                   {/each}
                 </g>
                 <text x={PIE_CX} y={PIE_CY - 5} text-anchor="middle" dominant-baseline="central" class="pie-center-label">
-                  {focus ? focus.name : "Total"}
+                  {focus ? focus.name : $tr.chart.total}
                 </text>
                 <text x={PIE_CX} y={PIE_CY + 7} text-anchor="middle" dominant-baseline="central" class="pie-center-value">
                   {focus ? `${(focus.pct * 100).toFixed(1)}%` : fmtVal(total)}
@@ -925,7 +926,7 @@
 
   .ch-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; }
   .ch-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .ch-t { font: 500 8px/1 system-ui, sans-serif; color: var(--t3); flex-shrink: 0; }
+  .ch-t { font: 500 var(--fs-fine)/1 var(--font-ui); color: var(--t3); flex-shrink: 0; }
 
   /* Total-line legend chip. Its swatch is the line in miniature and draws in
      step by step, the way the chart's own lines draw in: the left stroke runs
@@ -942,7 +943,7 @@
     border-radius: 4px;
     background: transparent;
     color: var(--t4);
-    font: 500 8px/1 system-ui, sans-serif;
+    font: 500 var(--fs-fine)/1 var(--font-ui);
     cursor: pointer;
     transition:
       color var(--t-fast) ease,
@@ -990,7 +991,7 @@
   .total-chip.on .swatch-ring { opacity: 0; transition: opacity 150ms ease 100ms; }
   .total-chip.on .swatch-fill {
     transform: scale(1);
-    transition: transform 150ms var(--ease-spring) 100ms;
+    transition: transform 150ms var(--ease-out) 100ms;
   }
   @media (prefers-reduced-motion: reduce) {
     .total-chip,
@@ -1029,7 +1030,7 @@
     margin-right: 2px;
   }
   .seg-toggle button {
-    font: 600 7px/1 system-ui, sans-serif;
+    font: 600 var(--fs-fine)/1 var(--font-ui);
     width: 16px;
   }
 
@@ -1055,7 +1056,7 @@
   .y-label {
     position: absolute;
     right: 0;
-    font: 500 8px/1 system-ui, sans-serif;
+    font: 500 var(--fs-fine)/1 var(--font-ui);
     color: var(--t2);
     font-variant-numeric: tabular-nums;
     white-space: nowrap; /* a label wider than the column must not wrap off its tick */
@@ -1070,6 +1071,9 @@
   }
   .chart-fade {
     animation: chartFadeIn .2s ease both;
+    /* The bar and line SVGs fill this box; without a definite height they
+       fall back to their viewBox aspect and overflow the axis when wider. */
+    height: 100%;
     min-height: 108px;
   }
   @keyframes chartFadeIn {
@@ -1132,12 +1136,12 @@
     filter: brightness(1.08);
   }
   .pie-center-label {
-    font: 500 9px/1 system-ui, sans-serif;
+    font: 500 var(--fs-small)/1 var(--font-ui);
     fill: var(--t3);
     pointer-events: none;
   }
   .pie-center-value {
-    font: 600 11px/1 system-ui, sans-serif;
+    font: 600 var(--fs-body)/1 var(--font-ui);
     fill: var(--t1);
     font-variant-numeric: tabular-nums;
     pointer-events: none;
@@ -1196,21 +1200,21 @@
   }
   .pie-row-dot { width: 6px; height: 6px; border-radius: 2px; }
   .pie-row-name {
-    font: 500 11px/1.2 system-ui, sans-serif;
+    font: 500 var(--fs-body)/1.2 var(--font-ui);
     color: var(--t1);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .pie-row-pct {
-    font: 600 10px/1 system-ui, sans-serif;
+    font: 600 var(--fs-label)/1 var(--font-ui);
     color: var(--t2);
     font-variant-numeric: tabular-nums;
     text-align: right;
     min-width: 28px;
   }
   .pie-row-cost {
-    font: 500 10px/1 system-ui, sans-serif;
+    font: 500 var(--fs-label)/1 var(--font-ui);
     color: var(--t3);
     font-variant-numeric: tabular-nums;
     text-align: right;
@@ -1222,7 +1226,7 @@
     justify-content: center;
     width: 100%;
     height: 108px;
-    font: 500 10px/1 system-ui, sans-serif;
+    font: 500 var(--fs-label)/1 var(--font-ui);
     color: var(--t3);
   }
 
@@ -1259,7 +1263,7 @@
   }
 
   .xa { display: flex; justify-content: space-between; margin-top: 8px; padding: 0 29px 0 32px; }
-  .xa span { font: 400 8px/1 system-ui, sans-serif; color: var(--t4); font-variant-numeric: tabular-nums; }
+  .xa span { font: 400 var(--fs-fine)/1 var(--font-ui); color: var(--t4); font-variant-numeric: tabular-nums; }
 
   .detail-inner {
     padding: 8px 10px;
@@ -1283,8 +1287,8 @@
     display: flex; justify-content: space-between; align-items: baseline;
     margin-bottom: 5px;
   }
-  .detail-label { font: 600 10px/1 system-ui, sans-serif; color: var(--t1); }
-  .detail-total { font: 600 10px/1 system-ui, sans-serif; color: var(--t1); font-variant-numeric: tabular-nums; }
+  .detail-label { font: 600 var(--fs-label)/1 var(--font-ui); color: var(--t1); }
+  .detail-total { font: 600 var(--fs-label)/1 var(--font-ui); color: var(--t1); font-variant-numeric: tabular-nums; }
   .detail-rows {
     display: flex;
     flex-direction: column;
@@ -1292,7 +1296,7 @@
   }
   .detail-row { display: flex; align-items: center; gap: 5px; }
   .detail-dot { width: 5px; height: 5px; border-radius: 1.5px; flex-shrink: 0; }
-  .detail-name { font: 400 10px/1 system-ui, sans-serif; color: var(--t2); flex: 1; }
-  .detail-cost { font: 500 10px/1 system-ui, sans-serif; color: var(--t1); font-variant-numeric: tabular-nums; }
+  .detail-name { font: 400 var(--fs-label)/1 var(--font-ui); color: var(--t2); flex: 1; }
+  .detail-cost { font: 500 var(--fs-label)/1 var(--font-ui); color: var(--t1); font-variant-numeric: tabular-nums; }
 
 </style>
