@@ -13,16 +13,24 @@ function zhDurations(text: string): string {
 /** Rust names limit windows in English; keep model names, word the rest. */
 function zhWindowLabel(label: string): string {
   if (/^Session \(5\s*hr\)$/i.test(label)) return "5小时会话";
+  if (label === "Usage") return "用量";
+  if (label === "Weekly OAuth Apps") return "OAuth 应用额度";
+  const api = /^API \((.+) included\)$/.exec(label);
+  if (api) return `API（含 ${api[1]}）`;
   // The weekly window is the plan's overall allowance: "总额度", not "每周".
   if (/^Weekly(?: limit)?(?: \(7\s*day\))?$/i.test(label)) return "总额度";
   // A model's own weekly window ("Weekly Fable", "Weekly · Opus"): "Fable 额度".
   const model = /^Weekly\s*(?:·\s*)?(.+)$/.exec(label);
   if (model && !model[1].startsWith("(")) return `${model[1]} 额度`;
+  // `claude -p /usage` windows without a known name: "Seven Day Sonnet 4 5".
+  const sevenDay = /^Seven Day (?!Overage Included$)(.+)$/.exec(label);
+  if (sevenDay) return `${sevenDay[1]} 额度`;
   return zhDurations(
     label
       .replace(/\bFive Hour Limit\b/gi, "5小时限额")
       .replace(/\bWeekly limit\b/gi, "总额度")
       .replace(/\bWeekly\b/g, "总额度")
+      .replace(/\bDaily\b/g, "每日")
       .replace(/\bSession\b/g, "会话")
       .replace(/\bBonus Pool\b/g, "奖励额度")
       .replace(/\bBonus\b/g, "奖励")
@@ -39,7 +47,24 @@ function zhUnit(unit: string): string {
   if (unit === "wk") return "周";
   if (unit === "mo") return "月";
   if (unit === "day") return "天";
+  if (unit === "hr") return "小时";
   return zhDurations(unit);
+}
+
+/** Chart bucket times: "15时", "12月1日", "12月". */
+function zhBucketLabel(label: string, sortKey: string | undefined): string {
+  // Device buckets carry the device name in both fields.
+  if (!sortKey || sortKey === label) return label;
+  const hour = /^(?:\d{4}-\d{2}-\d{2}T)?(\d{2})(?::|$)/.exec(sortKey);
+  if (hour) return `${Number(hour[1])}时`;
+  const date = /^\d{4}-(\d{2})(?:-(\d{2}))?$/.exec(sortKey);
+  if (!date) return label;
+  return `${Number(date[1])}月${date[2] ? `${Number(date[2])}日` : ""}`;
+}
+
+/** Forecast confidence as codex-reset.com words it. */
+function zhConfidence(value: string): string {
+  return { low: "低", medium: "中", high: "高" }[value.toLowerCase()] ?? value;
 }
 
 export const zhHans = {
@@ -49,6 +74,7 @@ export const zhHans = {
     cancel: "取消",
     copy: "复制",
     copied: "已复制",
+    free: "免费",
   },
 
   time: {
@@ -120,6 +146,7 @@ export const zhHans = {
     usageWarningTitle: "用量警告",
     dismissWarningAria: "关闭警告",
     refreshFailedTitle: "刷新失败",
+    refreshFailedText: "无法刷新用量，正在显示上次的数据。",
     dismissRefreshErrorAria: "关闭刷新失败提示",
   },
 
@@ -444,6 +471,8 @@ export const zhHans = {
     showTotalLine: "显示合计线",
     hideTotalLine: "隐藏合计线",
     noData: "暂无数据",
+    otherProjects: "其他项目",
+    bucketLabel: (label, sortKey) => zhBucketLabel(label, sortKey),
     costShareAria: (noun) => `按${noun}的费用占比`,
   },
 
@@ -470,6 +499,7 @@ export const zhHans = {
     settings: "设置",
     syncing: "正在同步…",
     syncAll: "全部同步",
+    status: { online: "在线", offline: "离线", syncing: "正在同步", error: "出错", unknown: "未知" },
   },
 
   update: {
@@ -489,6 +519,7 @@ export const zhHans = {
 
   rateLimits: {
     windowLabel: (label) => zhWindowLabel(label),
+    percentUsed: (pct) => `已用 ${pct}%`,
     budgetUnit: (unit) => zhUnit(unit),
     statuslineAttention: "状态栏需要处理",
     statuslineBody: "重新安装状态栏以恢复实时更新。",
@@ -521,10 +552,10 @@ export const zhHans = {
     signInToClaude: "登录 Claude Code",
     waitingForBrowser: "等待浏览器…",
     signInTitle: "在浏览器中打开 Claude Code 的登录页，与运行 `claude auth login` 相同；只在桌面应用中使用 Claude Code 时也可用。",
-    resetForecast: (p24, p48, confidence) => `重置预测：24小时 ${p24}%，48小时 ${p48}%，${confidence}`,
+    resetForecast: (p24, p48, confidence) => `重置预测：24小时 ${p24}%，48小时 ${p48}%，可信度${zhConfidence(confidence)}`,
     resetForecastSource: "数据：codex-reset.com",
     resetForecastTitle: (p24, p48, observed, confidence) =>
-      `社区重置预测：自 ${observed} 起24小时内 ${p24}%，48小时内 ${p48}%。可信度：${confidence}。这是估计，不是官方公告。每日建议会参考这项预测；预测不可用或已过期时按常规计划。`,
+      `社区重置预测：自 ${observed} 起24小时内 ${p24}%，48小时内 ${p48}%。可信度：${zhConfidence(confidence)}。这是估计，不是官方公告。每日建议会参考这项预测；预测不可用或已过期时按常规计划。`,
     today: "今日",
     ofTarget: (target) => ` / ${target}%`,
     planTitle: (target, used) => `今日建议用量：此限额的 ${target}。今日已用：${used}。`,

@@ -1,3 +1,4 @@
+import type { Messages } from "./i18n/messages.js";
 import {
   ALL_USAGE_PROVIDER_ID,
   type HeaderTabs,
@@ -336,6 +337,7 @@ export function isRateLimitMissingMetadataError(
 export function formatRateLimitUtilizationLabel(
   provider: RateLimitProviderId,
   utilization: number,
+  t: Messages,
 ): string {
   // CC's statusline payload occasionally ships float `used_percentage`
   // values (e.g. `21.4632984` for the seven-day window). Rendering the raw
@@ -346,7 +348,7 @@ export function formatRateLimitUtilizationLabel(
   const rounded = Math.round(utilization * 10) / 10;
   const text = Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
   if (rateLimitProviderDefinition(provider).utilizationLabelFormat === "percent_used") {
-    return `${text}% used`;
+    return t.rateLimits.percentUsed(text);
   }
   return `${text}%`;
 }

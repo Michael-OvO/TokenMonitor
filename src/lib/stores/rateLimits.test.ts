@@ -536,6 +536,27 @@ describe("fetchRateLimits", () => {
     expect(get(rateLimitsRequestState).error).toBeNull();
   });
 
+  it("stores no error text when the failure has none of its own", async () => {
+    installStoreMap({
+      "rate-limits.json": makeStore(),
+      "rate-limits-claude.json": makeStore(),
+      "rate-limits-codex.json": makeStore(),
+      "rate-limits-cursor.json": makeStore(),
+      "rate-limits-kimi.json": makeStore(),
+      "rate-limits-gemini.json": makeStore(),
+    });
+    mockInvoke.mockRejectedValueOnce("backend unavailable").mockRejectedValueOnce({ code: 1 });
+
+    const { fetchRateLimits, rateLimitsMonitorState } = await loadRateLimitStore();
+
+    await fetchRateLimits("claude");
+    expect(get(rateLimitsMonitorState).claude.error).toBe("backend unavailable");
+
+    await fetchRateLimits("claude", { force: true });
+    expect(get(rateLimitsMonitorState).claude.error).toBeNull();
+    expect(get(rateLimitsMonitorState).claude.failureStreak).toBe(2);
+  });
+
   it("asks the backend to probe only when the fetch is forced", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-03-17T12:00:30.000Z"));

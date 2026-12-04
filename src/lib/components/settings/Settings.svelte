@@ -685,6 +685,7 @@
         <div class="row border" title={$tr.settings.projectsTooltip}>
           <span class="label">{$tr.settings.projects}</span>
           <ToggleSwitch
+            label={$tr.settings.projects}
             checked={current.showProjects}
             onChange={(checked) => updateSetting("showProjects", checked)}
           />
@@ -692,6 +693,7 @@
         <div class="row border" title={$tr.settings.dailyPlanTooltip}>
           <span class="label">{$tr.settings.dailyPlan}</span>
           <ToggleSwitch
+            label={$tr.settings.dailyPlan}
             checked={current.showDailyPlan}
             onChange={(checked) => updateSetting("showDailyPlan", checked)}
           />
@@ -740,6 +742,7 @@
               </div>
             {/if}
             <ToggleSwitch
+              label={$tr.settings.costAlert}
               checked={costEnabled}
               onChange={(checked) => {
                 costEnabled = checked;
@@ -899,6 +902,7 @@
         <div class="row border">
           <span class="label">{$tr.settings.codexResetWatch}</span>
           <ToggleSwitch
+            label={$tr.settings.codexResetWatch}
             checked={current.codexResetWatch}
             onChange={(checked) => updateSetting("codexResetWatch", checked)}
           />
@@ -922,6 +926,7 @@
         <div class="row border">
           <span class="label">{$tr.settings.launchAtLogin}</span>
           <ToggleSwitch
+            label={$tr.settings.launchAtLogin}
             checked={current.launchAtLogin}
             onChange={handleAutostart}
           />
@@ -935,6 +940,7 @@
         <div class="row border">
           <span class="label">{$tr.settings.showDockIcon}</span>
           <ToggleSwitch
+            label={$tr.settings.showDockIcon}
             checked={current.showDockIcon}
             onChange={handleDockIcon}
           />
@@ -956,6 +962,7 @@
         <div class="row border">
           <span class="label">{$tr.settings.debugLogging}</span>
           <ToggleSwitch
+            label={$tr.settings.debugLogging}
             checked={current.debugLogging}
             onChange={handleDebugLogging}
           />
@@ -995,6 +1002,7 @@
               onclick={changeAutoExportFolder}
             >{autoExportFolderLabel(current.autoExportFolder)}</button>
             <ToggleSwitch
+              label={$tr.settings.autoSync}
               checked={current.autoExportEnabled}
               onChange={handleAutoExportToggle}
             />
@@ -1017,6 +1025,7 @@
         <div class="row border">
           <span class="label">{$tr.settings.automaticUpdates}</span>
           <ToggleSwitch
+            label={$tr.settings.automaticUpdates}
             checked={$updaterStore.autoCheckEnabled}
             onChange={(v) => setAutoCheck(v)}
           />

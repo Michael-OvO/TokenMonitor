@@ -231,5 +231,53 @@ describe("rate-limit words", () => {
     expect(zh("Gemini 4 Hydrogen (High)")).toBe("Gemini 4 Hydrogen（High）");
     expect(ZH.rateLimits.budgetUnit("wk")).toBe("周");
     expect(ZH.rateLimits.budgetUnit("5h")).toBe("5小时");
+    expect(ZH.rateLimits.budgetUnit("hr")).toBe("小时");
+  });
+
+  it("words the remaining window names", () => {
+    const zh = ZH.rateLimits.windowLabel;
+    expect(zh("API")).toBe("API");
+    expect(zh("API ($20 included)")).toBe("API（含 $20）");
+    expect(zh("API (€64.40 included)")).toBe("API（含 €64.40）");
+    expect(zh("Usage")).toBe("用量");
+    expect(zh("Weekly OAuth Apps")).toBe("OAuth 应用额度");
+    expect(zh("Seven Day Sonnet 4 5")).toBe("Sonnet 4 5 额度");
+    expect(zh("Seven Day Overage Included")).toBe("Seven Day Overage Included");
+    expect(zh("Gemini (Daily)")).toBe("Gemini（每日）");
+  });
+
+  it("words the forecast confidence and keeps unknown values", () => {
+    expect(EN.rateLimits.resetForecast(10, 20, "low")).toBe("Reset: 24h 10%, 48h 20%, low");
+    expect(ZH.rateLimits.resetForecast(10, 20, "low")).toBe("重置预测：24小时 10%，48小时 20%，可信度低");
+    expect(ZH.rateLimits.resetForecast(10, 20, "High")).toContain("可信度高");
+    expect(ZH.rateLimits.resetForecast(10, 20, "0.4")).toContain("可信度0.4");
+  });
+});
+
+describe("chart bucket labels", () => {
+  const EN = getMessages("en").chart.bucketLabel;
+  const ZH = getMessages("zh-Hans").chart.bucketLabel;
+
+  it("keeps the English label from Rust", () => {
+    expect(EN("3PM", "15")).toBe("3PM");
+    expect(EN("Dec 1", "2026-12-01")).toBe("Dec 1");
+  });
+
+  it("words every sort_key format in Chinese", () => {
+    expect(ZH("12AM", "00")).toBe("0时");
+    expect(ZH("9AM", "09")).toBe("9时");
+    // The hour as written, not converted to this machine's time zone.
+    expect(ZH("3PM", "2026-12-04T15:00:00+0800")).toBe("15时");
+    expect(ZH("3pm", "2026-12-04T15:07:21.123-05:00")).toBe("15时");
+    expect(ZH("Dec 1", "2026-12-01")).toBe("12月1日");
+    expect(ZH("Dec", "2026-12")).toBe("12月");
+  });
+
+  it("leaves device names and unknown keys alone", () => {
+    expect(ZH("01", "01")).toBe("01");
+    expect(ZH("2026-12", "2026-12")).toBe("2026-12");
+    expect(ZH("my-mac", "my-mac")).toBe("my-mac");
+    expect(ZH("Dec 1", undefined)).toBe("Dec 1");
+    expect(ZH("Dec 1", "other")).toBe("Dec 1");
   });
 });
