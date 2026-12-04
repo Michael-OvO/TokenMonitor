@@ -1,41 +1,19 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const repoRoot = process.cwd();
 
-/**
- * Svelte components that have been migrated to `src/lib/i18n`.
- * Add each newly localized component here as follow-up i18n PRs land so
- * accidental hard-coded English UI copy is caught automatically by Vitest.
- */
-const LOCALIZED_SVELTE_FILES = [
-  "src/lib/components/settings/AppearanceSettings.svelte",
-  "src/lib/components/settings/CacheWarmupSettings.svelte",
-  "src/lib/components/settings/HeaderTabsSettings.svelte",
-  "src/lib/components/settings/HiddenModelsSettings.svelte",
-  "src/lib/components/settings/Settings.svelte",
-  "src/lib/components/settings/SshHostsSettings.svelte",
-  "src/lib/components/settings/TrayConfigSettings.svelte",
-  "src/lib/components/PermissionDisclosure.svelte",
-  "src/lib/components/DateNav.svelte",
-  "src/lib/components/Footer.svelte",
-  "src/lib/components/TimeTabs.svelte",
-  "src/lib/components/Toggle.svelte",
-  "src/App.svelte",
-  "src/lib/components/Breakdown.svelte",
-  "src/lib/components/Calendar.svelte",
-  "src/lib/components/Chart.svelte",
-  "src/lib/components/DevicesView.svelte",
-  "src/lib/components/MetricsRow.svelte",
-  "src/lib/components/PermissionsOnboarding.svelte",
-  "src/lib/components/SetupScreen.svelte",
-  "src/lib/components/SingleDeviceView.svelte",
-  "src/lib/components/UpdateBanner.svelte",
-  "src/lib/components/UsageBars.svelte",
-];
+/** Every component under `src/`, so a new one is checked without being listed here. */
+const SVELTE_FILES = readdirSync(join(repoRoot, "src"), { recursive: true })
+  .map((file) => `src/${String(file).replaceAll("\\", "/")}`)
+  .filter((file) => file.endsWith(".svelte"))
+  .sort();
 
-/** Brand names and non-translatable literal tokens allowed in template text. */
+/**
+ * Brand names and non-translatable literal tokens allowed in template text.
+ * Add a token here when it reads the same in every language ("SSH", "JSON").
+ */
 const ALLOWED_LITERALS = new Set([
   "Cursor",
   "Claude",
@@ -116,7 +94,12 @@ function findHardcodedEnglishInMarkup(source) {
 }
 
 describe("i18n hard-coded English text guard", () => {
-  for (const relPath of LOCALIZED_SVELTE_FILES) {
+  it("finds the components", () => {
+    expect(SVELTE_FILES).toContain("src/App.svelte");
+    expect(SVELTE_FILES).toContain("src/lib/components/settings/Settings.svelte");
+  });
+
+  for (const relPath of SVELTE_FILES) {
     it(`${relPath} has no untracked hard-coded English template copy`, () => {
       const source = readFileSync(join(repoRoot, relPath), "utf8");
       expect(findHardcodedEnglishInMarkup(source)).toEqual([]);

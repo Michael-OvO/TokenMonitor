@@ -110,7 +110,7 @@
   let data = $state($usageData);
   let loading = $state(false);
   let placeholderLoading = $state(false);
-  let refreshError = $state<string | null>(null);
+  let refreshError = $state(false);
   let showRefresh = $state(false);
   let rateLimits = $state<RateLimitsPayload | null>(null);
   let rateLimitsRequest = $state({
@@ -1033,11 +1033,11 @@
                 <div class="usage-warning-title">{$tr.popover.refreshFailedTitle}</div>
                 <button
                   class="usage-warning-dismiss"
-                  onclick={() => usageRefreshError.set(null)}
+                  onclick={() => usageRefreshError.set(false)}
                   aria-label={$tr.popover.dismissRefreshErrorAria}
                 >&times;</button>
               </div>
-              <div class="usage-warning-text">{refreshError}</div>
+              <div class="usage-warning-text">{$tr.popover.refreshFailedText}</div>
               <button
                 class="usage-warning-retry"
                 onclick={() => fetchData(provider, period, offset, { silent: true })}

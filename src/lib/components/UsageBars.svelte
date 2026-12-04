@@ -284,7 +284,7 @@
 
   function utilizationLabel(pct: number): string {
     if (isRateLimitProvider(rateLimits.provider)) {
-      return formatRateLimitUtilizationLabel(rateLimits.provider, pct);
+      return formatRateLimitUtilizationLabel(rateLimits.provider, pct, $tr);
     }
     return `${pct}%`;
   }

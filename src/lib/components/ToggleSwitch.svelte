@@ -2,11 +2,12 @@
   interface Props {
     checked: boolean;
     color?: string;
-    label?: string;
+    /** Accessible name: the setting this switch controls. */
+    label: string;
     onChange: (checked: boolean) => void;
   }
 
-  let { checked, color = "#34C759", label = "Toggle", onChange }: Props = $props();
+  let { checked, color = "#34C759", label, onChange }: Props = $props();
 </script>
 
 <button
