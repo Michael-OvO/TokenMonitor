@@ -2,10 +2,12 @@ use crate::stats::change::{classify_file, ChangeEventKind, ParsedChangeEvent};
 use crate::stats::subagent::AgentScope;
 use chrono::{DateTime, Local};
 use serde::Deserialize;
+use serde_json::value::RawValue;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
+use std::sync::Arc;
 
 use super::parser::{
     glob_jsonl_files, modified_since, path_to_string, push_sample_path, ParsedEntry,
@@ -61,26 +63,60 @@ struct ClaudeJsonlMessage {
     content: Vec<ClaudeContentBlock>,
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "type")]
+/// The content blocks the parser reads; text and thinking blocks are `Other`.
+/// A tool's input and a result's content stay raw text until one is needed.
 enum ClaudeContentBlock {
-    #[serde(rename = "tool_use")]
     ToolUse {
         id: Option<String>,
         name: String,
-        input: serde_json::Value,
+        input: Option<Box<RawValue>>,
     },
-    #[serde(rename = "tool_result")]
     ToolResult {
-        #[serde(rename = "tool_use_id")]
         tool_use_id: String,
-        #[serde(default)]
         is_error: Option<bool>,
-        #[serde(default)]
-        content: serde_json::Value,
+        content: Option<Box<RawValue>>,
     },
-    #[serde(other)]
     Other,
+}
+
+/// Every field a block of any kind may carry that the parser reads, so one
+/// pass skips the rest in place. A `#[serde(tag)]` enum first copies each
+/// block, its text and thinking included, into a buffer.
+#[derive(Deserialize)]
+struct RawContentBlock<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Option<std::borrow::Cow<'a, str>>,
+    id: Option<String>,
+    name: Option<String>,
+    input: Option<Box<RawValue>>,
+    tool_use_id: Option<String>,
+    is_error: Option<bool>,
+    content: Option<Box<RawValue>>,
+}
+
+impl<'de> Deserialize<'de> for ClaudeContentBlock {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let raw = RawContentBlock::deserialize(deserializer)?;
+        // A block without its tag, or a tool block without the fields that
+        // name it, fails the line as the tagged enum this replaced did.
+        Ok(match raw.kind.as_deref() {
+            None => return Err(D::Error::missing_field("type")),
+            Some("tool_use") => ClaudeContentBlock::ToolUse {
+                id: raw.id,
+                name: raw.name.ok_or_else(|| D::Error::missing_field("name"))?,
+                input: raw.input,
+            },
+            Some("tool_result") => ClaudeContentBlock::ToolResult {
+                tool_use_id: raw
+                    .tool_use_id
+                    .ok_or_else(|| D::Error::missing_field("tool_use_id"))?,
+                is_error: raw.is_error,
+                content: raw.content,
+            },
+            Some(_) => ClaudeContentBlock::Other,
+        })
+    }
 }
 
 /// Input fields for the Edit tool_use.
@@ -291,6 +327,11 @@ fn count_replacement_lines(old: &str, new: &str) -> (u64, u64) {
     )
 }
 
+/// A tool's input as `T`, when it has one of that shape.
+fn parse_input<'a, T: Deserialize<'a>>(input: &'a Option<Box<RawValue>>) -> Option<T> {
+    serde_json::from_str(input.as_ref()?.get()).ok()
+}
+
 fn confirms_text_tool_result(content: &serde_json::Value, pending: &PendingClaudeTool) -> bool {
     let expected = match pending.kind {
         ChangeEventKind::FullWrite => format!("File created successfully at: {}", pending.path),
@@ -427,6 +468,7 @@ pub(crate) struct ClaudeSessionState {
     // custom-title, agent-name, ai-title: the first set one names the session.
     titles: [Option<String>; 3],
     fallback_session_key: String,
+    interned: super::parser::Interner,
 }
 
 impl ClaudeSessionState {
@@ -442,6 +484,7 @@ impl ClaudeSessionState {
             cwd: None,
             titles: Default::default(),
             fallback_session_key: format!("claude:file:{}", path_to_string(path)),
+            interned: Default::default(),
         }
     }
 
@@ -463,6 +506,7 @@ impl ClaudeSessionState {
             cwd,
             titles,
             fallback_session_key,
+            interned,
         } = self;
         *lines_read += 1;
 
@@ -528,7 +572,7 @@ impl ClaudeSessionState {
                 for (block_index, block) in msg.content.iter().enumerate() {
                     let pending = match block {
                         ClaudeContentBlock::ToolUse { id, name, input } if name == "Edit" => {
-                            EditToolInput::deserialize(input).ok().and_then(|edit| {
+                            parse_input::<EditToolInput>(input).and_then(|edit| {
                                 if is_provider_internal_path(&edit.file_path) {
                                     return None;
                                 }
@@ -556,7 +600,7 @@ impl ClaudeSessionState {
                             })
                         }
                         ClaudeContentBlock::ToolUse { id, name, input } if name == "Write" => {
-                            WriteToolInput::deserialize(input).ok().and_then(|write| {
+                            parse_input::<WriteToolInput>(input).and_then(|write| {
                                 if is_provider_internal_path(&write.file_path) {
                                     return None;
                                 }
@@ -632,7 +676,7 @@ impl ClaudeSessionState {
 
                     entries.push(ParsedEntry {
                         timestamp: ts,
-                        model: effective_model,
+                        model: interned.get(&effective_model),
                         input_tokens: usage.input_tokens.unwrap_or(0),
                         output_tokens: usage.output_tokens.unwrap_or(0),
                         cache_creation_5m_tokens: cw_5m,
@@ -640,8 +684,8 @@ impl ClaudeSessionState {
                         cache_read_tokens: usage.cache_read_input_tokens.unwrap_or(0),
                         web_search_requests,
                         billed_cost: None,
-                        unique_hash,
-                        session_key: session_key.clone(),
+                        unique_hash: unique_hash.map(Arc::from),
+                        session_key: interned.get(&session_key),
                         agent_scope,
                         session_meta: None,
                     });
@@ -686,7 +730,13 @@ impl ClaudeSessionState {
                         .unwrap_or_else(|| pending.path.clone());
                     let (added_lines, removed_lines) = if let Some(result) = tool_result.as_ref() {
                         extract_claude_tool_result_counts(result, &pending)
-                    } else if confirms_text_tool_result(content, &pending) {
+                    } else if confirms_text_tool_result(
+                        &content
+                            .as_ref()
+                            .and_then(|raw| serde_json::from_str(raw.get()).ok())
+                            .unwrap_or_default(),
+                        &pending,
+                    ) {
                         pending.confirmed_text_counts.unwrap_or((0, 0))
                     } else {
                         (pending.fallback_added_lines, pending.fallback_removed_lines)
@@ -789,27 +839,79 @@ fn is_otel_entry(entry: &ParsedEntry) -> bool {
         .is_some_and(|(_, otel)| otel)
 }
 
+/// A key of the Claude dedupe index: a row's unique hash, or (`request`) the
+/// request id it ends with. It shares the row's hash, so keeping the index
+/// between loads copies no text.
+#[derive(Clone)]
+pub(crate) struct ClaudeDedupeKey {
+    hash: Arc<str>,
+    start: u32,
+    request: bool,
+}
+
+/// A lookup into the Claude dedupe index, borrowed from the row looked up.
+#[derive(Hash, PartialEq, Eq)]
+pub(crate) struct ClaudeKeyRef<'a>(&'a str, bool);
+
+impl ClaudeDedupeKey {
+    fn key_ref(&self) -> ClaudeKeyRef<'_> {
+        ClaudeKeyRef(&self.hash[self.start as usize..], self.request)
+    }
+}
+
+impl std::hash::Hash for ClaudeDedupeKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.key_ref().hash(state);
+    }
+}
+
+impl PartialEq for ClaudeDedupeKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.key_ref() == other.key_ref()
+    }
+}
+
+impl Eq for ClaudeDedupeKey {}
+
+impl hashbrown::Equivalent<ClaudeDedupeKey> for ClaudeKeyRef<'_> {
+    fn equivalent(&self, key: &ClaudeDedupeKey) -> bool {
+        *self == key.key_ref()
+    }
+}
+
+/// The Claude dedupe index. Local logs are not adversarial input, so a fast
+/// non-keyed hash is fine.
+pub(crate) type ClaudeDedupeIndex =
+    hashbrown::HashMap<ClaudeDedupeKey, usize, rustc_hash::FxBuildHasher>;
+
+/// Merge `entry` into `entries`, keeping one row per unique hash. Only a row
+/// that is kept is cloned.
 pub(crate) fn upsert_claude_entry(
     entries: &mut Vec<ParsedEntry>,
-    processed_hashes: &mut HashMap<String, usize>,
-    entry: ParsedEntry,
+    index: &mut ClaudeDedupeIndex,
+    entry: &ParsedEntry,
 ) -> ClaudeDedupeAction {
-    let Some(unique_hash) = entry.unique_hash.clone() else {
-        entries.push(entry);
+    let Some(hash) = entry.unique_hash.as_ref() else {
+        entries.push(entry.clone());
         return ClaudeDedupeAction::Inserted;
+    };
+    let key = |start: usize, request: bool| ClaudeDedupeKey {
+        hash: hash.clone(),
+        start: start as u32,
+        request,
     };
 
     // A request logged by a Claude Code session and also received over OTel
-    // must count once. Requests are indexed under `req:<id>` in the same map;
-    // the session log wins whichever of the two arrives first.
-    let request_key = claude_request_of(&unique_hash).map(|(id, otel)| (format!("req:{id}"), otel));
-    if let Some((key, otel)) = &request_key {
-        if let Some(existing_idx) = processed_hashes.get(key).copied() {
-            match (*otel, is_otel_entry(&entries[existing_idx])) {
+    // must count once. Requests are indexed by id beside the hashes; the
+    // session log wins whichever of the two arrives first.
+    let request = claude_request_of(hash);
+    if let Some((id, otel)) = request {
+        if let Some(existing_idx) = index.get(&ClaudeKeyRef(id, true)).copied() {
+            match (otel, is_otel_entry(&entries[existing_idx])) {
                 (true, false) => return ClaudeDedupeAction::Skipped,
                 (false, true) => {
-                    entries[existing_idx] = entry;
-                    processed_hashes.insert(unique_hash, existing_idx);
+                    entries[existing_idx] = entry.clone();
+                    index.insert(key(0, false), existing_idx);
                     return ClaudeDedupeAction::Replaced(existing_idx);
                 }
                 _ => {}
@@ -817,19 +919,21 @@ pub(crate) fn upsert_claude_entry(
         }
     }
 
-    if let Some(existing_idx) = processed_hashes.get(&unique_hash).copied() {
-        if should_prefer_claude_entry(&entry, &entries[existing_idx]) {
-            entries[existing_idx] = entry;
+    if let Some(existing_idx) = index.get(&ClaudeKeyRef(hash, false)).copied() {
+        if should_prefer_claude_entry(entry, &entries[existing_idx]) {
+            entries[existing_idx] = entry.clone();
             ClaudeDedupeAction::Replaced(existing_idx)
         } else {
             ClaudeDedupeAction::Skipped
         }
     } else {
         let idx = entries.len();
-        entries.push(entry);
-        processed_hashes.insert(unique_hash, idx);
-        if let Some((key, _)) = request_key {
-            processed_hashes.entry(key).or_insert(idx);
+        entries.push(entry.clone());
+        index.insert(key(0, false), idx);
+        if let Some((id, _)) = request {
+            if !index.contains_key(&ClaudeKeyRef(id, true)) {
+                index.insert(key(hash.len() - id.len(), true), idx);
+            }
         }
         ClaudeDedupeAction::Inserted
     }
@@ -866,8 +970,7 @@ pub(crate) fn read_claude_entries_with_debug(
     projects_dir: &Path,
     since: Option<chrono::NaiveDate>,
 ) -> (Vec<ParsedEntry>, ProviderReadDebug) {
-    let mut entries = Vec::new();
-    let mut processed_hashes = HashMap::new();
+    let mut parsed = Vec::new();
     let files = glob_jsonl_files(projects_dir);
     let mut report = ProviderReadDebug {
         provider: String::from("claude"),
@@ -902,12 +1005,15 @@ pub(crate) fn read_claude_entries_with_debug(
             continue;
         }
 
-        for entry in parsed_entries {
-            if since.is_some_and(|since_date| entry.timestamp.date_naive() < since_date) {
-                continue;
-            }
-            let _ = upsert_claude_entry(&mut entries, &mut processed_hashes, entry);
+        parsed.push(parsed_entries);
+    }
+    let mut entries = Vec::new();
+    let mut index = ClaudeDedupeIndex::default();
+    for entry in parsed.iter().flatten() {
+        if since.is_some_and(|since_date| entry.timestamp.date_naive() < since_date) {
+            continue;
         }
+        let _ = upsert_claude_entry(&mut entries, &mut index, entry);
     }
     report.emitted_entries = entries.len();
     (entries, report)
@@ -963,7 +1069,7 @@ mod tests {
             assert_eq!(changes.len(), 1);
             assert_eq!(entries[0].unique_hash.as_deref(), Some("msg:req"));
             assert_eq!(entries[0].output_tokens, 24);
-            assert_eq!(entries[0].session_key, "claude:session:main");
+            assert_eq!(entries[0].session_key, "claude:session:main".into());
             let meta = entries[0].session_meta.as_deref().unwrap();
             assert_eq!(meta.cwd.as_deref(), Some("/new"));
             assert_eq!(meta.title.as_deref(), Some("Renamed"));
@@ -1020,7 +1126,7 @@ mod tests {
                 .with_ymd_and_hms(2026, 3, 15, 12, 0, 0)
                 .single()
                 .unwrap(),
-            model: String::from("claude-opus-4-6"),
+            model: (String::from("claude-opus-4-6")).into(),
             input_tokens: 10,
             output_tokens: output,
             cache_creation_5m_tokens: 0,
@@ -1028,8 +1134,8 @@ mod tests {
             cache_read_tokens: 0,
             web_search_requests: 0,
             billed_cost: None,
-            unique_hash: Some(String::from("msg:req")),
-            session_key: String::from("s"),
+            unique_hash: Some(String::from("msg:req").into()),
+            session_key: String::from("s").into(),
             agent_scope: scope,
             session_meta: None,
         }
@@ -1051,15 +1157,15 @@ mod tests {
 
     fn hashed(hash: &str, output: u64) -> ParsedEntry {
         ParsedEntry {
-            unique_hash: Some(hash.to_string()),
+            unique_hash: Some(hash.to_string().into()),
             ..entry(output, AgentScope::Main)
         }
     }
 
     fn upsert_all(list: Vec<ParsedEntry>) -> Vec<ParsedEntry> {
         let mut entries = Vec::new();
-        let mut hashes = HashMap::new();
-        for e in list {
+        let mut hashes = ClaudeDedupeIndex::default();
+        for e in &list {
             let _ = upsert_claude_entry(&mut entries, &mut hashes, e);
         }
         entries
@@ -1094,7 +1200,10 @@ mod tests {
             hashed("msg_1:req_C", 3),
             hashed("msg_no_request", 4),
         ]);
-        let mut hashes: Vec<_> = out.iter().map(|e| e.unique_hash.clone().unwrap()).collect();
+        let mut hashes: Vec<_> = out
+            .iter()
+            .map(|e| e.unique_hash.as_deref().unwrap())
+            .collect();
         hashes.sort();
         assert_eq!(
             hashes,

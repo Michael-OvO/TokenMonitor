@@ -181,7 +181,7 @@ fn message_entry<const DOCUMENT: bool>(
             .as_str()
             .filter(|model| !model.is_empty())
             .unwrap_or("gemini-unknown")
-            .to_string(),
+            .into(),
         input_tokens,
         output_tokens,
         cache_creation_5m_tokens: 0,
@@ -190,7 +190,7 @@ fn message_entry<const DOCUMENT: bool>(
         web_search_requests: 0,
         billed_cost: None,
         unique_hash: None,
-        session_key: session_key.to_string(),
+        session_key: session_key.into(),
         agent_scope: crate::stats::subagent::AgentScope::Main,
         // ponytail: no project attribution; the chat log only has a project
         // hash. Read `~/.gemini/projects.json` if per-project stats matter.
@@ -302,7 +302,7 @@ mod tests {
         assert_eq!(records, 2);
         assert_eq!(entries.len(), 1);
         let entry = &entries[0];
-        assert_eq!(entry.model, "gemini-2.5-pro");
+        assert_eq!(entry.model, "gemini-2.5-pro".into());
         assert_eq!(entry.input_tokens, 205);
         assert_eq!(entry.output_tokens, 100);
         assert_eq!(entry.cache_read_tokens, 1000);

@@ -34,6 +34,9 @@ const SSH_HOLD_FIRST: Duration = Duration::from_secs(3600);
 const SSH_HOLD_MAX: Duration = Duration::from_secs(24 * 3600);
 /// How often the price and exchange-rate tables' TTLs are checked.
 const PRICING_CHECK_EVERY: Duration = Duration::from_secs(3600);
+/// A merged load unused this long is dropped at the next sample: a year of
+/// rows holds tens of MB that a closed popover does not need.
+const ENTRIES_IDLE: Duration = Duration::from_secs(600);
 /// A cycle plans the next tick from this long after it started, so a tick
 /// that comes while it runs is run late, while the tick it ran for is never
 /// run twice.
@@ -502,6 +505,7 @@ fn probe_budget(interval_secs: u64) -> Duration {
 async fn sample(state: &AppState, first: bool, cursor_changed: bool) -> Sampled {
     let _gate = state.compute.lock().await;
     let generation = state.refresh.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    state.parser.evict_idle_entries(ENTRIES_IDLE);
 
     let pricing = take(&state.refresh.pending_pricing);
     let pricing_applied = pricing.is_some();
@@ -550,7 +554,9 @@ async fn sample(state: &AppState, first: bool, cursor_changed: bool) -> Sampled 
     } else if let Some(appends) = &appends {
         let stale = |key: &str| view_built_on_appended_logs(key, appends);
         state.clear_payload_disk_cache_where(stale).await;
-        state.parser.clear_payload_cache_where(stale);
+        state
+            .parser
+            .clear_payload_cache_where(stale, &appends.integrations);
     }
     if let Ok(mut last) = state.refresh.last_sample.lock() {
         *last = Some(Local::now());

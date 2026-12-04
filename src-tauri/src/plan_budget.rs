@@ -179,6 +179,8 @@ pub fn record(payload: &RateLimitsPayload) {
         if fs::write(&tmp, kept.join("\n") + "\n").is_ok() {
             let _ = fs::rename(&tmp, path);
         }
+        // The file was rewritten: the next read starts over.
+        *lock(&SAMPLES_MEMO) = SamplesMemo::default();
     }
 }
 
@@ -206,6 +208,51 @@ fn read_samples(path: &Path) -> Vec<Sample> {
         .collect()
 }
 
+/// The samples file as last read: its path, how many bytes of it, and the
+/// samples in them. Between this module's trims the file only grows by whole
+/// lines, so a read parses just what was appended since.
+#[derive(Default)]
+struct SamplesMemo {
+    path: PathBuf,
+    consumed: u64,
+    samples: Vec<Sample>,
+}
+
+static SAMPLES_MEMO: OnceLock<Mutex<SamplesMemo>> = OnceLock::new();
+
+/// `f` of every sample in the file at `path`, read through [`SAMPLES_MEMO`].
+fn with_samples<T>(path: &Path, f: impl FnOnce(&[Sample]) -> T) -> T {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut memo = lock(&SAMPLES_MEMO);
+    let len = fs::metadata(path).map_or(0, |m| m.len());
+    if memo.path != path || len < memo.consumed {
+        *memo = SamplesMemo {
+            path: path.to_path_buf(),
+            ..SamplesMemo::default()
+        };
+    }
+    if len > memo.consumed {
+        let mut appended = Vec::new();
+        let read = fs::File::open(path).and_then(|mut file| {
+            file.seek(SeekFrom::Start(memo.consumed))?;
+            file.take(len - memo.consumed).read_to_end(&mut appended)
+        });
+        if read.is_ok() {
+            // Whole lines only: one still being written waits for the next read.
+            let whole = appended
+                .iter()
+                .rposition(|&b| b == b'\n')
+                .map_or(0, |i| i + 1);
+            let parsed = appended[..whole]
+                .split(|&b| b == b'\n')
+                .filter_map(|line| serde_json::from_slice::<Sample>(line).ok());
+            memo.samples.extend(parsed);
+            memo.consumed += whole as u64;
+        }
+    }
+    f(&memo.samples)
+}
+
 fn same_window(a: &Sample, b: &Sample) -> bool {
     match (a.r, b.r) {
         (Some(x), Some(y)) => within_slack(x, y),
@@ -228,10 +275,7 @@ struct Acc {
 
 /// Budget per model from one meter's readings and the priced entries
 /// `(time, display_name, model_key, usd)`, both sorted by time.
-fn calibrate(
-    samples: &[Sample],
-    entries: &[(DateTime<Utc>, String, String, f64)],
-) -> Vec<ModelBudget> {
+fn calibrate(samples: &[Sample], entries: &[Priced]) -> Vec<ModelBudget> {
     let mut acc: HashMap<String, (String, Acc)> = HashMap::new();
     let mut run_model: Option<String> = None;
     let mut i = 0;
@@ -375,7 +419,7 @@ fn untracked(
     let mut by_key: HashMap<&str, f64> = HashMap::new();
     for (t, _, key, usd) in entries {
         if *t >= from && *t < to && scope.is_none_or(|f| key.contains(f)) {
-            *by_key.entry(key.as_str()).or_default() += usd;
+            *by_key.entry(&**key).or_default() += usd;
         }
     }
     let total: f64 = by_key.values().sum();
@@ -563,8 +607,8 @@ async fn compute_blocking(
             .map(|r| {
                 (
                     r.ts.with_timezone(&Utc),
-                    r.display_name,
-                    r.model_key,
+                    r.display_name.into(),
+                    r.model_key.into(),
                     r.cost,
                 )
             })
@@ -576,7 +620,7 @@ async fn compute_blocking(
 }
 
 /// (time, display name, model key, USD)
-type Priced = (DateTime<Utc>, String, String, f64);
+type Priced = (DateTime<Utc>, Arc<str>, Arc<str>, f64);
 
 /// The earliest instant a compute reads: the lookback or the oldest bar.
 fn lookback_start(bars: &[(String, DateTime<Utc>)]) -> DateTime<Utc> {
@@ -600,10 +644,13 @@ fn meter_samples(parser: &UsageParser, provider: &str, since: DateTime<Utc>) -> 
             .iter()
             .flat_map(|log| log.samples.iter().filter(|s| s.t >= since).cloned())
             .collect(),
-        (_, Some(path)) => read_samples(path)
-            .into_iter()
-            .filter(|s| s.p == provider && s.t >= since)
-            .collect(),
+        (_, Some(path)) => with_samples(path, |samples| {
+            samples
+                .iter()
+                .filter(|s| s.p == provider && s.t >= since)
+                .cloned()
+                .collect()
+        }),
         (_, None) => Vec::new(),
     }
 }
@@ -1013,7 +1060,7 @@ fn estimate_windows(
                 .map(|(_, _, key, usd)| {
                     let per_window = models
                         .iter()
-                        .find(|m| m.key == *key)
+                        .find(|m| *m.key == **key)
                         .map_or(fallback, |m| m.usd);
                     100.0 * usd / per_window
                 })
@@ -1096,8 +1143,8 @@ pub(crate) async fn estimate_claude(state: &AppState) -> Vec<EstimatedWindow> {
             .map(|r| {
                 (
                     r.ts.with_timezone(&Utc),
-                    r.display_name,
-                    r.model_key,
+                    r.display_name.into(),
+                    r.model_key.into(),
                     r.cost,
                 )
             })
@@ -1144,7 +1191,7 @@ mod tests {
         }
     }
 
-    fn spend(h: i64, model: &str, usd: f64) -> (DateTime<Utc>, String, String, f64) {
+    fn spend(h: i64, model: &str, usd: f64) -> Priced {
         (
             at(h) + Duration::minutes(1),
             model.into(),
@@ -1552,6 +1599,73 @@ mod tests {
                 t.elapsed()
             );
         }
+    }
+
+    #[test]
+    #[ignore = "reads this machine's logs and a copy of its meter samples"]
+    fn live_budget_compute() {
+        use std::time::Instant;
+        let Ok(samples) = std::env::var("TM_BENCH_SAMPLES") else {
+            return;
+        };
+        let _ = SAMPLES_FILE.set(PathBuf::from(samples));
+        let parser = crate::usage::parser::UsageParser::new();
+        let since = Utc::now() - Duration::days(3);
+        let bars: Bars = vec![
+            ("five_hour".into(), Utc::now() - Duration::hours(3)),
+            ("seven_day".into(), since),
+            ("seven_day_fable".into(), since),
+        ];
+        let t = Instant::now();
+        compute(&parser, "claude", &bars, Vec::new());
+        println!("budget cold (parse logs): {:?}", t.elapsed());
+        if std::env::var("TM_BENCH_LOOP").as_deref() == Ok("budget") {
+            for _ in 0..400 {
+                parser.clear_payload_cache();
+                compute(&parser, "claude", &bars, Vec::new());
+            }
+            return;
+        }
+        for _ in 0..3 {
+            parser.clear_payload_cache();
+            let t = Instant::now();
+            let got = compute(&parser, "claude", &bars, Vec::new());
+            println!(
+                "budget recompute: {:?} (spend {:.2})",
+                t.elapsed(),
+                got[1].spend
+            );
+        }
+        let t = Instant::now();
+        let n = meter_samples(
+            &parser,
+            "claude",
+            Utc::now() - Duration::days(LOOKBACK_DAYS),
+        )
+        .len();
+        println!("  of which meter samples read: {:?} ({n})", t.elapsed());
+    }
+
+    #[test]
+    fn samples_are_read_again_only_from_where_the_last_read_stopped() {
+        use std::io::Write as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("samples.jsonl");
+        let line = |h: i64, u: f64| serde_json::to_string(&sample(h, u)).unwrap() + "\n";
+        let count = || with_samples(&path, |s| s.iter().map(|s| s.u).collect::<Vec<_>>());
+        fs::write(&path, line(0, 1.0) + &line(1, 2.0)).unwrap();
+        assert_eq!(count(), [1.0, 2.0]);
+        // A whole line and half of the next: only the whole one is taken.
+        let next = line(3, 4.0);
+        let (head, tail) = next.split_at(10);
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        write!(file, "{}{head}", line(2, 3.0)).unwrap();
+        assert_eq!(count(), [1.0, 2.0, 3.0]);
+        write!(file, "{tail}").unwrap();
+        assert_eq!(count(), [1.0, 2.0, 3.0, 4.0]);
+        // Rewritten shorter, as a trim does: read from the start again.
+        fs::write(&path, line(5, 9.0)).unwrap();
+        assert_eq!(count(), [9.0]);
     }
 
     #[test]

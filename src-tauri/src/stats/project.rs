@@ -5,7 +5,6 @@
 //! conversation: subagent rows fold into the conversation that spawned them.
 
 use crate::models::{ChartBucket, ChartSegment};
-use crate::stats::change::conversation_key;
 use crate::stats::subagent::AgentScope;
 use crate::usage::parser::ParsedEntry;
 use chrono::{DateTime, Local};
@@ -72,15 +71,14 @@ struct SessionAcc {
 
 /// `entries` must be live session rows (archive rows carry no session).
 /// `codex_titles` maps a Codex thread id to its name in `session_index.jsonl`.
-pub fn aggregate_project_stats(
-    entries: &[ParsedEntry],
+pub fn aggregate_project_stats<'a>(
+    entries: impl super::Rows<'a>,
     codex_titles: &HashMap<String, String>,
 ) -> Option<Vec<ProjectUsage>> {
-    let mut sessions: HashMap<&str, SessionAcc> = HashMap::new();
-    for entry in entries {
-        let acc = sessions
-            .entry(conversation_key(&entry.session_key))
-            .or_default();
+    let mut sessions: rustc_hash::FxHashMap<&str, SessionAcc> = Default::default();
+    let mut keys = crate::stats::change::ConversationKeys::default();
+    for entry in entries.rows() {
+        let acc = sessions.entry(keys.get(&entry.session_key).0).or_default();
         let cost = entry.cost_usd();
         acc.cost += cost;
         acc.tokens += entry.total_tokens();
@@ -152,23 +150,40 @@ const MAX_CHART_PROJECTS: usize = 7;
 /// The chart's time buckets split by project instead of model. Rows without
 /// a working directory (Cursor, Kimi, archived hours) are "No project".
 /// Segment keys are `project:<root>`, `project:none` and `project:other`.
-pub fn project_chart_buckets(entries: &[ParsedEntry], period: &str) -> Vec<ChartBucket> {
-    use crate::usage::device_aggregation::{bucket_key_for_local, bucket_label_for_key};
+pub fn project_chart_buckets<'a>(entries: impl super::Rows<'a>, period: &str) -> Vec<ChartBucket> {
+    use crate::usage::device_aggregation::{
+        bucket_key_for_local, bucket_label_for_key, local_hour_key,
+    };
+    // Rows come in runs of one hour and one session: sum them by local hour
+    // and session metadata first, so each pair formats its bucket and looks
+    // up its project once rather than once per row.
+    type HourCell<'a> = (f64, u64, &'a ParsedEntry);
+    let mut by_hour: rustc_hash::FxHashMap<_, HourCell> = Default::default();
+    for entry in entries.rows() {
+        let meta = entry
+            .session_meta
+            .as_ref()
+            .map_or(std::ptr::null(), Arc::as_ptr);
+        let cell = by_hour
+            .entry((local_hour_key(&entry.timestamp), meta))
+            .or_insert((0.0, 0, entry));
+        cell.0 += entry.cost_usd();
+        cell.1 += entry.total_tokens();
+    }
     // (bucket, project) → (cost, tokens), plus each project's period cost.
     let mut cells: HashMap<(String, Option<PathBuf>), (f64, u64)> = HashMap::new();
     let mut totals: HashMap<Option<PathBuf>, f64> = HashMap::new();
-    for entry in entries {
+    for (cost, tokens, entry) in by_hour.into_values() {
         let root = entry
             .session_meta
             .as_ref()
             .and_then(|m| m.cwd.as_deref())
             .map(project_root);
-        let cost = entry.cost_usd();
         let cell = cells
             .entry((bucket_key_for_local(&entry.timestamp, period), root.clone()))
             .or_default();
         cell.0 += cost;
-        cell.1 += entry.total_tokens();
+        cell.1 += tokens;
         *totals.entry(root).or_default() += cost;
     }
     let mut ranked: Vec<_> = totals.into_iter().filter(|(r, _)| r.is_some()).collect();
