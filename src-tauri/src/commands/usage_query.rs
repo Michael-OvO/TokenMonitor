@@ -2912,6 +2912,34 @@ mod live_bench {
                 .ok()
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(80);
+            if period == "coldyear" {
+                for _ in 0..n {
+                    let fresh = UsageParser::new();
+                    fresh.set_listings_frozen(true);
+                    if let Ok(dir) = std::env::var("TM_BENCH_ARCHIVE") {
+                        fresh.set_archive(crate::usage::archive::ArchiveManager::new(
+                            std::path::Path::new(&dir),
+                        ));
+                    }
+                    if let Ok(store) = std::env::var("TM_BENCH_STORE") {
+                        fresh.set_parse_store(std::path::Path::new(&store));
+                    }
+                    let (payload, t) = time(|| view(&fresh, "year"));
+                    let loaded = fresh.load_entries_cached("claude", None);
+                    let (entries, events) = (&loaded.entries, &loaded.change_events);
+                    let tokens: u64 = entries.iter().map(|e| e.total_tokens()).sum();
+                    let edits: u64 = events.iter().map(|e| e.added_lines + e.removed_lines).sum();
+                    eprintln!(
+                        "cold year {t:?} total {:.6} claude rows {} tokens {tokens} events {} lines {edits}",
+                        payload,
+                        entries.len(),
+                        events.len()
+                    );
+                    // Let the store's background save finish.
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                }
+                return;
+            }
             if period == "startup" {
                 for _ in 0..n {
                     let fresh = UsageParser::new();
