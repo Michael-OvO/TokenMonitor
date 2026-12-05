@@ -92,7 +92,9 @@ source, `gemini` (one Google account): logs share its tab and archive, and the t
 list (`merge_gemini_sources`), with Antigravity's grouped 5h/weekly windows (busiest group first, 5h before
 weekly) followed by Gemini CLI's per-model windows; the tray shows the first. The Usage tab covers the
 official 5h reset window from cached rate limits, or a rolling five hours when none is cached. Completed hours
-are persisted to the usage archive so history survives log deletion. Models missing from the static pricing
+are persisted to the usage archive so history survives log deletion. Quiet Claude and Codex logs' parses
+are kept between launches in `<app data>/parse-store.sqlite` (`usage/parse_store.rs`), keyed by path, size and
+mtime (bump `FORMAT_VERSION` when a parser's output changes), so a launch re-reads only logs written since. Models missing from the static pricing
 table (`usage/pricing.rs`, bump `PRICING_VERSION` when editing) resolve via LiteLLM/OpenRouter with 24h TTL.
 
 Refresh: `refresh.rs` owns all periodic work. Each refresh (launch, then every aligned interval tick) runs its

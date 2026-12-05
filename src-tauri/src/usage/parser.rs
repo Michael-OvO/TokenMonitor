@@ -242,6 +242,13 @@ enum ProviderFileKind {
 }
 
 impl ProviderFileKind {
+    /// Whether this kind's parses are kept between launches. Only for plain
+    /// logs, whose size and modification time move with every write: a
+    /// SQLite file can change through its WAL with its own stamp unchanged.
+    fn stored(self) -> bool {
+        matches!(self, Self::Claude | Self::Codex)
+    }
+
     fn parse(self, path: &Path) -> SessionParseResult {
         match self {
             Self::Claude => parse_claude_session_file(path),
@@ -1119,6 +1126,8 @@ pub struct UsageParser {
     integrations: Vec<UsageIntegrationConfig>,
     cache: Mutex<HashMap<String, PayloadCacheEntry>>,
     file_cache: Mutex<HashMap<String, CachedFileEntries>>,
+    /// Quiet files' parses kept between launches (Claude and Codex logs).
+    parse_store: Mutex<Option<super::parse_store::ParseStore>>,
     append_cache: super::append_cache::AppendCache,
     root_file_lists: Mutex<HashMap<String, CachedRootFileList>>,
     last_query_debug: Mutex<Option<UsageQueryDebugReport>>,
@@ -1428,6 +1437,7 @@ impl UsageParser {
             integrations,
             cache: Mutex::new(HashMap::new()),
             file_cache: Mutex::new(HashMap::new()),
+            parse_store: Mutex::new(None),
             append_cache: Default::default(),
             root_file_lists: Mutex::new(HashMap::new()),
             last_query_debug: Mutex::new(None),
@@ -1457,6 +1467,16 @@ impl UsageParser {
 
     /// Set the archive manager for persistent hourly data storage.
     /// Once set, `load_entries()` merges archived data with live source data.
+    /// Keeps quiet files' parses at `path` between launches.
+    pub fn set_parse_store(&self, path: &Path) {
+        *self.parse_store.lock().unwrap() = super::parse_store::ParseStore::open(path);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_parse_store_for_test(&self, store: super::parse_store::ParseStore) {
+        *self.parse_store.lock().unwrap() = Some(store);
+    }
+
     pub fn set_archive(&self, archive: super::archive::ArchiveManager) {
         *self.archive.lock().unwrap() = Some(archive);
     }
@@ -1763,6 +1783,9 @@ impl UsageParser {
         self.clear_cursor_remote_failure();
         if let Ok(mut c) = self.file_cache.lock() {
             c.clear();
+        }
+        if let Some(store) = self.parse_store.lock().ok().and_then(|s| s.clone()) {
+            store.clear();
         }
         self.append_cache.clear();
         if let Ok(mut c) = self.earliest_date_cache.lock() {
@@ -2543,8 +2566,68 @@ impl UsageParser {
                 to_parse.len(),
             );
 
-            // Phase 3: Parallel parse of cache-miss files.
-            let parsed: Vec<(PathBuf, Option<FileStamp>, CachedFileLoad)> = to_parse
+            // Phase 3a: Files parsed at an earlier launch, unchanged since.
+            let store = kind
+                .stored()
+                .then(|| self.parse_store.lock().ok().and_then(|s| s.clone()))
+                .flatten();
+            let mut parsed: Vec<(PathBuf, Option<FileStamp>, CachedFileLoad)> = Vec::new();
+            if let Some(store) = &store {
+                let wanted: Vec<(usize, (&Path, super::parse_store::Stamp))> = to_parse
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(at, (_, path, stamp))| {
+                        let stamp = stamp.as_ref()?;
+                        Some((
+                            at,
+                            (
+                                path.as_path(),
+                                super::parse_store::Stamp {
+                                    len: stamp.len,
+                                    modified: stamp.modified,
+                                },
+                            ),
+                        ))
+                    })
+                    .collect();
+                let lookups: Vec<(&Path, super::parse_store::Stamp)> =
+                    wanted.iter().map(|(_, file)| *file).collect();
+                let bodies = store.lookup(&lookups);
+                let restored: Vec<(usize, CachedFileLoad)> = bodies
+                    .into_par_iter()
+                    .filter_map(|(i, body)| {
+                        let stored = super::parse_store::decode(&body)?;
+                        let at = wanted[i].0;
+                        let earliest_date = earliest_entry_date(&stored.entries);
+                        Some((
+                            at,
+                            CachedFileLoad {
+                                key: path_to_string(&to_parse[at].1),
+                                entries: stored.entries.into(),
+                                change_events: stored.change_events.into(),
+                                earliest_date,
+                                lines_read: 0,
+                                opened: false,
+                                from_cache: true,
+                            },
+                        ))
+                    })
+                    .collect();
+                let mut taken = vec![false; to_parse.len()];
+                for (at, loaded) in restored {
+                    taken[at] = true;
+                    let (_, path, stamp) = &to_parse[at];
+                    parsed.push((path.clone(), stamp.clone(), loaded));
+                }
+                let mut at = 0;
+                to_parse.retain(|_| {
+                    at += 1;
+                    !taken[at - 1]
+                });
+            }
+
+            // Phase 3b: Parallel parse of the rest.
+            let freshly: Vec<(PathBuf, Option<FileStamp>, CachedFileLoad)> = to_parse
                 .par_iter()
                 .map(|(_i, path, stamp)| {
                     let (raw_entries, raw_change_events, lines_read, opened) =
@@ -2562,6 +2645,29 @@ impl UsageParser {
                     (path.clone(), stamp.clone(), loaded)
                 })
                 .collect();
+            if let Some(store) = store {
+                // Off the query's path: the next launch is what reads them.
+                let wall_now = SystemTime::now();
+                let quiet: Vec<super::parse_store::ToSave> = freshly
+                    .iter()
+                    .filter_map(|(path, stamp, loaded)| {
+                        let stamp = stamp.as_ref().filter(|_| loaded.opened)?;
+                        super::parse_store::is_quiet(stamp.modified, wall_now).then(|| {
+                            (
+                                path.clone(),
+                                super::parse_store::Stamp {
+                                    len: stamp.len,
+                                    modified: stamp.modified,
+                                },
+                                loaded.entries.clone(),
+                                loaded.change_events.clone(),
+                            )
+                        })
+                    })
+                    .collect();
+                store.save_in_background(quiet);
+            }
+            parsed.extend(freshly);
             tracing::debug!(
                 "[PROFILE] {}: Phase3 parallel_parse elapsed={:?} parsed_files={}",
                 config.id.as_str(),
@@ -2574,7 +2680,7 @@ impl UsageParser {
                 let mut cache = self.file_cache.lock().unwrap();
                 for (path, stamp, loaded) in &parsed {
                     let cache_key = path_to_string(path);
-                    if loaded.opened {
+                    if loaded.opened || loaded.from_cache {
                         if let Some(stamp) = stamp {
                             cache.insert(
                                 cache_key,
@@ -3098,7 +3204,52 @@ impl UsageParser {
                     .ok()
                     .and_then(|mut memo| memo.remove(&root_key))
                     .unwrap_or_default();
-                let dates: FileEarliestDates = stamps?
+                let stamps = stamps?;
+                // A file a load parsed at this stamp, here or at an earlier
+                // launch, already says its earliest date: parse only the rest.
+                let mut parsed: rustc_hash::FxHashMap<&Path, Option<NaiveDate>> =
+                    Default::default();
+                if let Ok(cache) = self.file_cache.lock() {
+                    for file in stamps.iter() {
+                        if let Some(cached) = cache
+                            .get(&path_to_string(&file.path))
+                            .filter(|c| c.stamp == file.stamp)
+                        {
+                            parsed.insert(&file.path, cached.earliest_date);
+                        }
+                    }
+                }
+                let store = kind
+                    .stored()
+                    .then(|| self.parse_store.lock().ok().and_then(|s| s.clone()))
+                    .flatten();
+                if let Some(store) = store {
+                    let wanted: Vec<(&Path, super::parse_store::Stamp)> = stamps
+                        .iter()
+                        .filter(|f| !known.contains_key(&f.path) && !parsed.contains_key(&*f.path))
+                        .map(|f| {
+                            (
+                                f.path.as_path(),
+                                super::parse_store::Stamp {
+                                    len: f.stamp.len,
+                                    modified: f.stamp.modified,
+                                },
+                            )
+                        })
+                        .collect();
+                    let restored: Vec<(usize, Option<NaiveDate>)> = store
+                        .lookup(&wanted)
+                        .into_par_iter()
+                        .filter_map(|(i, body)| {
+                            let stored = super::parse_store::decode(&body)?;
+                            Some((i, earliest_entry_date(&stored.entries)))
+                        })
+                        .collect();
+                    for (i, date) in restored {
+                        parsed.insert(wanted[i].0, date);
+                    }
+                }
+                let dates: FileEarliestDates = stamps
                     .par_iter()
                     .map(|file| {
                         let date = match known.get(&file.path) {
@@ -3106,7 +3257,10 @@ impl UsageParser {
                                 Some(*date)
                             }
                             Some((read_at, None)) if *read_at == file.stamp => None,
-                            _ => earliest_entry_date(&kind.parse(&file.path).0),
+                            _ => match parsed.get(&*file.path) {
+                                Some(date) => *date,
+                                None => earliest_entry_date(&kind.parse(&file.path).0),
+                            },
                         };
                         (file.path.clone(), (file.stamp.clone(), date))
                     })
@@ -6190,6 +6344,78 @@ mod tests {
         let (_entries, change_events, _reports) = parser.load_claude_entries_with_debug(since);
         assert_eq!(change_events.len(), 1);
         assert_eq!(change_events[0].path, "src/new.rs");
+    }
+
+    /// A quiet file's parse is stored, and a later parser (a later launch)
+    /// takes it from the store without opening the log, until the log changes.
+    #[test]
+    fn a_quiet_log_is_read_back_from_the_store_until_it_changes() {
+        use super::super::parse_store::ParseStore;
+        let dir = TempDir::new().unwrap();
+        let log = dir.path().join("a.jsonl");
+        let line = |msg: &str, output: u64| {
+            format!(
+                r#"{{"type":"assistant","timestamp":"2026-03-21T10:00:00+00:00","sessionId":"s","cwd":"/work","requestId":"req_{msg}","message":{{"id":"{msg}","model":"claude-opus-4-6-20260301","role":"assistant","content":[],"usage":{{"input_tokens":100,"output_tokens":{output}}}}}}}"#
+            ) + "\n"
+        };
+        write_file(&log, &(line("msg_1", 10) + &line("msg_2", 20)));
+        let age = |path: &Path| {
+            let old = SystemTime::now() - std::time::Duration::from_secs(3600);
+            filetime::set_file_mtime(path, filetime::FileTime::from_system_time(old)).unwrap();
+        };
+        age(&log);
+        let store = ParseStore::open_in_memory().unwrap();
+        type Row = (String, u64, Option<String>);
+        let load = |parser: &UsageParser| -> (Vec<Row>, usize) {
+            let (entries, _, reports) = parser.load_claude_entries_with_debug(None);
+            let rows = entries
+                .iter()
+                .map(|e| {
+                    (
+                        e.unique_hash.as_deref().unwrap_or_default().to_string(),
+                        e.output_tokens,
+                        e.session_meta.as_ref().and_then(|m| m.cwd.clone()),
+                    )
+                })
+                .collect();
+            (rows, reports.iter().map(|r| r.opened_paths).sum())
+        };
+        let launch = || {
+            let parser = UsageParser::with_claude_dir(dir.path().to_path_buf());
+            parser.set_parse_store_for_test(store.clone());
+            parser
+        };
+        let stamp = |path: &Path| {
+            let m = fs::metadata(path).unwrap();
+            super::super::parse_store::Stamp {
+                len: m.len(),
+                modified: m.modified().unwrap(),
+            }
+        };
+        let stored = |path: &Path| !store.lookup(&[(path, stamp(path))]).is_empty();
+
+        let (first, opened) = load(&launch());
+        assert_eq!(opened, 1);
+        assert_eq!(first.len(), 2);
+        // Saved off the query's path.
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while !stored(&log) {
+            assert!(Instant::now() < deadline, "never stored");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        let (again, opened) = load(&launch());
+        assert_eq!((again.clone(), opened), (first.clone(), 0));
+        assert_eq!(again[0].2.as_deref(), Some("/work"));
+
+        // Changed: parsed again, and not stored while it is being written.
+        let mut text = fs::read_to_string(&log).unwrap();
+        text.push_str(&line("msg_3", 30));
+        write_file(&log, &text);
+        let (grown, opened) = load(&launch());
+        assert_eq!((grown.len(), opened), (3, 1));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!stored(&log));
     }
 
     /// A load after an append merges only the new rows into the kept merge;

@@ -17,6 +17,7 @@ pub mod kimi_parser;
 pub mod litellm;
 pub mod money;
 pub mod openrouter;
+pub mod parse_store;
 pub mod parser;
 pub mod payload_disk_cache;
 pub mod pricing;
