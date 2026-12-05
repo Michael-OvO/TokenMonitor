@@ -435,6 +435,9 @@ pub fn run() {
                 // Initialize usage archive for data loss prevention.
                 let archive = usage::archive::ArchiveManager::new(&app_data);
                 state.parser.set_archive(archive);
+                if let Some(store) = paths::parse_store_file() {
+                    state.parser.set_parse_store(&store);
+                }
                 tracing::info!(
                     "Usage archive initialized at {:?}",
                     app_data.join("usage-archive")
