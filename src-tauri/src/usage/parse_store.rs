@@ -664,7 +664,8 @@ mod tests {
         store.save(&[(path.clone(), stamp, vec![1, 2, 3])]);
         let grown = Stamp { len: 11, ..stamp };
         let touched = Stamp {
-            modified: at + Duration::from_nanos(1),
+            // The finest step every platform keeps: Windows counts 100 ns ticks.
+            modified: at + Duration::from_nanos(100),
             ..stamp
         };
         let other = Path::new("/logs/b.jsonl");
