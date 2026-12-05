@@ -53,6 +53,7 @@ function makeSettings(overrides: Partial<Settings> = {}): Settings {
     },
     glassEffect: true,
     showCardDetails: true,
+    shrinkImmediately: false,
     displayScale: "auto",
     floatBall: false,
     sshHosts: [],

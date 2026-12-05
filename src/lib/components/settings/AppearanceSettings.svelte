@@ -68,6 +68,10 @@
     updateSetting("showCardDetails", checked);
   }
 
+  function handleShrinkImmediately(checked: boolean) {
+    updateSetting("shrinkImmediately", checked);
+  }
+
   async function handleGlassEffect(checked: boolean) {
     logger.info("settings", `Glass effect: ${checked}`);
     updateSetting("glassEffect", checked);
@@ -121,6 +125,16 @@
         onChange={handleDisplayScale}
       />
     </div>
+    {#if isWindows()}
+    <div class="row border">
+      <span class="label">{$tr.settings.shrinkImmediately}</span>
+      <ToggleSwitch
+        label={$tr.settings.shrinkImmediately}
+        checked={current.shrinkImmediately}
+        onChange={handleShrinkImmediately}
+      />
+    </div>
+    {/if}
     <div class="row border">
       <span class="label">{$tr.settings.brandTheming}</span>
       <ToggleSwitch

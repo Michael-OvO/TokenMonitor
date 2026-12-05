@@ -650,6 +650,20 @@
       void refreshDisplayScale("display-scale-setting");
     });
 
+    // Only a bottom-anchored window holds shrinks while the pointer is over it
+    // (see resizeOrchestrator); "Shrink Instantly" turns that hold off.
+    let windowBottomAnchored = false;
+    function applyShrinkMode() {
+      const hold = windowBottomAnchored && !get(settings).shrinkImmediately;
+      resizeOrch?.setAnchorEdge(hold ? "bottom" : "top");
+    }
+    let lastShrinkImmediately = get(settings).shrinkImmediately;
+    const unsubShrinkMode = settings.subscribe((s) => {
+      if (s.shrinkImmediately === lastShrinkImmediately) return;
+      lastShrinkImmediately = s.shrinkImmediately;
+      applyShrinkMode();
+    });
+
     async function recalibrateWindowGeometry(source: string) {
       if (!resizeOrch) return;
       try {
@@ -828,7 +842,8 @@
         const edge = await anchorEdge;
         if (edge) {
           document.documentElement.setAttribute("data-anchor", edge);
-          resizeOrch?.setAnchorEdge(edge === "bottom" ? "bottom" : "top");
+          windowBottomAnchored = edge === "bottom";
+          applyShrinkMode();
         }
       } else {
         // The macOS tray popover and the Linux top-right window shrink from
@@ -952,6 +967,7 @@
       resizeOrch?.destroy();
       resizeOrch = null;
       unsubDisplayScale();
+      unsubShrinkMode();
       cleanupListeners();
     };
   });
