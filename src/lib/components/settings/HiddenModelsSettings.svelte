@@ -95,6 +95,7 @@
             <div class="dot" style:background={modelColor(model.model_key)}></div>
             <span class="model-name">{model.display_name}</span>
             <ToggleSwitch
+              label={model.display_name}
               checked={!current.hiddenModels.includes(model.model_key)}
               color={modelColor(model.model_key)}
               onChange={() => toggleModel(model.model_key)}

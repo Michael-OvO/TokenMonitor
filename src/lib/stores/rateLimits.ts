@@ -111,10 +111,11 @@ async function persistProviderRecord(
   }
 }
 
-function formatFetchError(error: unknown): string {
+/** Null when the error has no text of its own; the popover then shows its own line. */
+function formatFetchError(error: unknown): string | null {
   if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;
-  return "Failed to fetch rate limits.";
+  return null;
 }
 
 function updateProviderMonitorState(

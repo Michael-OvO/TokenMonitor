@@ -31,6 +31,8 @@ export interface Messages {
     cancel: string;
     copy: string;
     copied: string;
+    /** Cost of a model that is priced at zero. */
+    free: string;
   };
 
   /** Relative time ("5m ago"). Built from these words, not Intl, so output does not depend on the engine's ICU data. */
@@ -111,6 +113,7 @@ export interface Messages {
     usageWarningTitle: string;
     dismissWarningAria: string;
     refreshFailedTitle: string;
+    refreshFailedText: string;
     dismissRefreshErrorAria: string;
   };
 
@@ -415,6 +418,10 @@ export interface Messages {
     showTotalLine: string;
     hideTotalLine: string;
     noData: string;
+    /** Segment for the projects past the named ones. */
+    otherProjects: string;
+    /** Axis and tooltip label of a bucket. Rust writes `label` in English; `sortKey` is its machine-readable time. */
+    bucketLabel: (label: string, sortKey: string | undefined) => string;
     costShareAria: (noun: string) => string;
   };
 
@@ -444,6 +451,8 @@ export interface Messages {
     settings: string;
     syncing: string;
     syncAll: string;
+    /** Sync status by backend value; unknown values are shown as they are. */
+    status: Partial<Record<string, string>>;
   };
 
   /** Update banner. */
@@ -467,7 +476,9 @@ export interface Messages {
   rateLimits: {
     /** Window names come from Rust in English ("Session (5hr)"); this words them. */
     windowLabel: (label: string) => string;
-    /** Budget unit after "$X / ": "5h", "wk", "day", "mo", or "3d". */
+    /** "21% used". */
+    percentUsed: (pct: string) => string;
+    /** Budget unit after "$X / ": "5h", "hr", "wk", "day", "mo", or "3d". */
     budgetUnit: (unit: string) => string;
     statuslineAttention: string;
     statuslineBody: string;

@@ -109,7 +109,7 @@
       const segs = $chartSegmentMode === "model"
         ? b.segments.filter((s) => !hiddenModels.includes(s.model_key))
         : b.segments;
-      return { ...b, segments: segs, total: segs.reduce((sum, s) => sum + val(s), 0) };
+      return { ...b, label: $tr.chart.bucketLabel(b.label, b.sort_key), segments: segs, total: segs.reduce((sum, s) => sum + val(s), 0) };
     })
   );
   let visibleBuckets = $derived(filterVisibleChartBuckets(filteredBuckets, $activePeriod, $activeOffset));
@@ -258,6 +258,8 @@
     return deviceDisplayNames(keys);
   });
   function segDisplayName(modelKey: string, modelName: string): string {
+    if (modelKey === "project:none") return $tr.breakdown.noProject;
+    if (modelKey === "project:other") return $tr.chart.otherProjects;
     return deviceNameMap ? (deviceNameMap.get(modelKey) ?? modelName) : modelName;
   }
 
@@ -661,7 +663,7 @@
               <div class="detail-row">
                 <span class="detail-dot" style="background:{segmentColorFn(seg.model_key)}"></span>
                 <span class="detail-name">{segDisplayName(seg.model_key, seg.model)}</span>
-                <span class="detail-cost">{byTokens ? formatTokens(seg.tokens) : formatModelCost(seg.cost, seg.pricing_available, seg.model_key)}</span>
+                <span class="detail-cost">{byTokens ? formatTokens(seg.tokens) : formatModelCost(seg.cost, seg.pricing_available, seg.model_key, $tr)}</span>
               </div>
             {/each}
           </div>

@@ -228,6 +228,7 @@
         <div class="row">
           <span class="label">{$tr.settings.floatingBall}</span>
           <ToggleSwitch
+            label={$tr.settings.floatingBall}
             checked={current.floatBall}
             onChange={handleFloatBall}
           />
@@ -282,6 +283,7 @@
       <div class="row border">
         <span class="label">{$tr.settings.showPercentages}</span>
         <ToggleSwitch
+          label={$tr.settings.showPercentages}
           checked={current.trayConfig.showPercentages}
           onChange={(checked) => handleTrayConfig("showPercentages", checked)}
         />
@@ -304,6 +306,7 @@
       <div class="row border">
         <span class="label">{$tr.settings.showCostOption}</span>
         <ToggleSwitch
+          label={$tr.settings.showCostOption}
           checked={current.trayConfig.showCost}
           onChange={(checked) => handleTrayConfig("showCost", checked)}
         />
