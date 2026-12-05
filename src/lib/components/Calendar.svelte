@@ -266,7 +266,7 @@
 <style>
   .calendar {
     animation: slideIn 0.22s cubic-bezier(.25,.8,.25,1) both;
-    height: 460px;
+    height: var(--subview-h);
     display: flex;
     flex-direction: column;
   }

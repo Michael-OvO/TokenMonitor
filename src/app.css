@@ -35,6 +35,40 @@
   --ease-out: cubic-bezier(0.2, 0, 0, 1);          /* decelerate — for entrances */
 }
 
+/* ── Controls ── */
+/* Switches (ToggleSwitch) and segmented choices (SegmentedControl) share one
+   look. Restyle them here, not in the components. Colours derived from --t1
+   follow the theme and glass mode on their own. */
+:root {
+  --control-h: 20px;                       /* switch and segmented height */
+  --control-radius: 10px;                  /* pill: half of --control-h */
+  --control-inset: 2px;                    /* gap around the knob / selected segment */
+  --control-track: color-mix(in srgb, var(--t1) 14%, transparent); /* switch off, segmented background */
+  --control-hover: color-mix(in srgb, var(--t1) 7%, transparent);  /* unselected segment hover */
+  --control-on: #34C759;                   /* switch on */
+  --control-knob: #fff;                    /* switch knob */
+  --control-selected: rgba(255,255,255,0.18); /* selected segment (dark) */
+  --control-shadow: 0 1px 3px rgba(0,0,0,0.2); /* knob and selected segment */
+}
+
+[data-theme="light"] {
+  --control-selected: #fff;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --control-selected: #fff;
+  }
+}
+
+/* ── Sub-views (Settings, Calendar, Devices) ── */
+/* They fill the window the main view sized, so switching views keeps the
+   popover the same size; 460px is the floor when the main view is short.
+   The window sizes to the measured content, and 100vh is that window, so the
+   size holds steady instead of feeding back. */
+:root {
+  --subview-h: max(460px, 100vh);
+}
+
 /* ── Dark theme (default) ── */
 :root,
 [data-theme="dark"] {

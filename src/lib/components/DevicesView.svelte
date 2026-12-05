@@ -263,7 +263,7 @@
 
 <style>
   .devices-view {
-    height: 460px;
+    height: var(--subview-h);
     display: flex;
     flex-direction: column;
   }
