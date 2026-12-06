@@ -300,6 +300,12 @@ export const en = {
     upToDate: "Up to date",
     notCheckedYet: "Not checked yet",
     channel: "Channel",
+    channelKeyPrompt: (channel) =>
+      `${channel} signs its own updates. Trust this key only if the fork's owner published the same SHA-256 for updater-pubkey.txt (shasum -a 256 updater-pubkey.txt):`,
+    channelKeyTrust: "Trust key",
+    channelKeyLabel: "Signing key (SHA-256)",
+    channelKeyForget: "Forget key",
+    channelKeyUnavailable: (channel) => `${channel} publishes no signing key, so its updates can't be verified.`,
     official: "Official",
     lastChecked: "Last Checked",
     checkForUpdates: "Check for updates",

@@ -44,9 +44,9 @@ src-tauri/src/           Rust backend
   rate_limits/             claude + claude_cli (`claude -p /usage` probe), codex + codex_cli, cursor, kimi, gemini, antigravity
   statusline/              installs a shell/PowerShell statusline script into Claude Code; reads its JSONL events
   stats/  secrets/         change/subagent aggregation; keyring-backed credential access
-  single_instance/         process ownership + focus protocol
   tray/  platform/         tray figure as vector scene (drawn by AppKit on macOS, rasterized elsewhere); OS-specific window behavior
   updater/  paths.rs       update scheduling/state/channels; central registry of every filesystem path the app reads
+  lib.rs                   app setup; one instance per user via tauri-plugin-single-instance (a second launch shows the running popover)
   refresh.rs               the refresh loop: owns all periodic work (sample → publish, then spaced slot jobs)
   plan_budget.rs           $ per rate-limit window, learned from meter readings vs all-device spend per model
   ops.rs / ops.json        vendor-facing constants (API hosts, plan budgets, LiteLLM cache TTL)

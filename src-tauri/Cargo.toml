@@ -35,6 +35,7 @@ hashbrown = "0.15" # borrowed lookups into the kept dedupe index; already in the
 ring = "0.17" # SHA-256 for verified transcript prefixes; already used by rustls
 url = "2.5.8"
 base64 = "0.22"
+tauri-plugin-single-instance = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
@@ -62,9 +63,6 @@ windows = { version = "0.58", features = [
     "Win32_Security",
     # DPAPI (CryptUnprotectData) unwraps Cursor's os_crypt key from Local State.
     "Win32_Security_Cryptography",
-    # Single-instance guard: map the lock port to its owning PID via
-    # GetExtendedTcpTable when a foreign process holds it.
-    "Win32_NetworkManagement_IpHelper",
 ] }
 # Cross-platform secret storage on Windows Credential Manager (CredRead/Write).
 keyring = { version = "3", default-features = false, features = ["windows-native"] }

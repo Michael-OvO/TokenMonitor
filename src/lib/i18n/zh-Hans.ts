@@ -360,6 +360,12 @@ export const zhHans = {
     upToDate: "已是最新",
     notCheckedYet: "尚未检查",
     channel: "更新通道",
+    channelKeyPrompt: (channel) =>
+      `${channel} 用自己的密钥签名更新。只有当该 fork 所有者公布的 updater-pubkey.txt 的 SHA-256（shasum -a 256 updater-pubkey.txt）与下面一致时，才信任此密钥：`,
+    channelKeyTrust: "信任此密钥",
+    channelKeyLabel: "签名密钥（SHA-256）",
+    channelKeyForget: "忘记此密钥",
+    channelKeyUnavailable: (channel) => `${channel} 没有发布签名密钥，无法验证它的更新。`,
     official: "官方",
     lastChecked: "上次检查",
     checkForUpdates: "立即检查更新",

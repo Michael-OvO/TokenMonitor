@@ -134,6 +134,26 @@ export async function discoverChannels(): Promise<ChannelInfo[]> {
   return invoke<ChannelInfo[]>("updater_discover_channels");
 }
 
-export async function fetchChannelPubkey(channel: string): Promise<string> {
-  return invoke<string>("updater_fetch_channel_pubkey", { channel });
+export type ChannelKey = {
+  pubkey: string;
+  fingerprint: string;
+  trusted: boolean;
+};
+
+export async function fetchChannelPubkey(channel: string): Promise<ChannelKey> {
+  return invoke<ChannelKey>("updater_fetch_channel_pubkey", { channel });
+}
+
+export async function forgetChannelPubkey(channel: string): Promise<void> {
+  await invoke("updater_forget_channel_pubkey", { channel });
+}
+
+/** The release page of `version` in the repository `channel` updates from. */
+export function releasePageUrl(channel: string, version: string): string {
+  const repo = !channel || channel === "main" ? "Michael-OvO/TokenMonitor" : channel;
+  return `https://github.com/${repo}/releases/tag/v${version}`;
+}
+
+export async function trustChannelPubkey(channel: string, pubkey: string): Promise<void> {
+  await invoke("updater_trust_channel_pubkey", { channel, pubkey });
 }

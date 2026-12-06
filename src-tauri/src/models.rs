@@ -726,12 +726,18 @@ fn normalize_model_uncached(raw: &str) -> (String, String) {
         return normalize_grok_model(raw);
     }
     // Antigravity logs internal ids. Its own label for the orchestrator is
-    // "Orchestrator (Argon)"; `-tiered` is the same model on another quota.
+    // "Orchestrator (Argon)"; `-tiered` is the same model on another quota,
+    // and an effort suffix may follow it (`-tiered-high`).
     // Done here, not in the parser, so archived hours are repaired too.
     // ponytail: one hardcoded id; read the label (gen_metadata field 21) if
     // more orchestrators appear.
+    let untiered;
     let trimmed = match raw.trim() {
         "gemini-pro-orchestrator-g1-pro" => "gemini-4-argon",
+        other if other.contains("-tiered-") => {
+            untiered = other.replace("-tiered-", "-");
+            untiered.as_str()
+        }
         other => other.strip_suffix("-tiered").unwrap_or(other),
     };
     let stripped = trimmed
@@ -1053,6 +1059,10 @@ mod tests {
         assert_eq!(
             pricing_model_key("gemini-3.8-flash-tiered"),
             pricing_model_key("gemini-3.8-flash")
+        );
+        assert_eq!(
+            normalize_model("gemini-4-hydrogen-tiered-high"),
+            normalize_model("gemini-4-hydrogen")
         );
     }
 
