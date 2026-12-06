@@ -1007,7 +1007,7 @@ fn entry_total_tokens(entry: &ParsedEntry) -> u64 {
         + entry.cache_read_tokens
 }
 
-fn entry_archive_hour(entry: &ParsedEntry) -> (NaiveDate, u8) {
+pub(crate) fn entry_archive_hour(entry: &ParsedEntry) -> (NaiveDate, u8) {
     (entry.timestamp.date_naive(), entry.timestamp.hour() as u8)
 }
 
