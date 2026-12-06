@@ -147,40 +147,201 @@ pub fn aggregate_project_stats<'a>(
 /// Projects drawn by name in the chart; the rest share one "Other" segment.
 const MAX_CHART_PROJECTS: usize = 7;
 
+/// One row of the project chart: a log row, an archive row, or the share of
+/// an archived hour its log rows don't cover.
+#[derive(Clone, Copy)]
+pub struct ChartRow<'a> {
+    pub timestamp: DateTime<Local>,
+    pub meta: Option<&'a Arc<SessionMeta>>,
+    pub cost: f64,
+    pub tokens: u64,
+}
+
+impl<'a> From<&'a ParsedEntry> for ChartRow<'a> {
+    fn from(entry: &'a ParsedEntry) -> Self {
+        ChartRow {
+            timestamp: entry.timestamp,
+            meta: entry.session_meta.as_ref(),
+            cost: entry.cost_usd(),
+            tokens: entry.total_tokens(),
+        }
+    }
+}
+
+/// Smaller cost differences are float noise, not a share to chart.
+const COST_EPSILON: f64 = 1e-9;
+
+/// The chart rows for one integration's archive rows. Archive rows carry no
+/// session, so on their own every archived hour is "No project". Where the
+/// hour's log rows are still on disk (`replaced`, the rows the archive stands
+/// in for), they are charted by project instead, cell by cell (hour and
+/// pricing model key, the key the archive rows are written under):
+/// - what the archive row has beyond its log rows stays "No project";
+/// - log rows that add up to more than the archive row are scaled down to it,
+///   cost and tokens each, so the bars still sum to the model chart;
+/// - an archive row with no log rows stays "No project";
+/// - log rows with no archive row in their cell stay out, as they are out of
+///   the model chart.
+///
+/// `archive_rows` are the integration's archive rows inside the period; the
+/// `replaced` rows are taken whole, since the model chart counts a whole
+/// archived hour even when the period ends inside it.
+pub fn archived_hour_chart_rows<'a>(
+    archive_rows: impl Iterator<Item = &'a ParsedEntry>,
+    replaced: impl Iterator<Item = &'a ParsedEntry>,
+    out: &mut Vec<ChartRow<'a>>,
+) {
+    use crate::usage::parser::entry_archive_hour;
+
+    struct Cell<'a> {
+        timestamp: DateTime<Local>,
+        cost: f64,
+        tokens: u64,
+        live: Vec<ChartRow<'a>>,
+    }
+    let mut model_keys = ModelKeys::default();
+    let mut cells: rustc_hash::FxHashMap<_, Cell> = Default::default();
+    for row in archive_rows {
+        let key = (entry_archive_hour(row), model_keys.id(&row.model));
+        let cell = cells.entry(key).or_insert_with(|| Cell {
+            timestamp: row.timestamp,
+            cost: 0.0,
+            tokens: 0,
+            live: Vec::new(),
+        });
+        cell.cost += row.cost_usd();
+        cell.tokens += row.total_tokens();
+    }
+    if cells.is_empty() {
+        return;
+    }
+    for row in replaced {
+        let key = (entry_archive_hour(row), model_keys.id(&row.model));
+        let Some(cell) = cells.get_mut(&key) else {
+            continue;
+        };
+        // One sum per session (and UTC offset, for the repeated DST hour).
+        let meta = row.session_meta.as_ref();
+        let offset = row.timestamp.offset().local_minus_utc();
+        let same = |r: &&mut ChartRow| {
+            r.meta.map(Arc::as_ptr) == meta.map(Arc::as_ptr)
+                && r.timestamp.offset().local_minus_utc() == offset
+        };
+        match cell.live.iter_mut().find(same) {
+            Some(sum) => {
+                sum.cost += row.cost_usd();
+                sum.tokens += row.total_tokens();
+            }
+            None => cell.live.push(ChartRow::from(row)),
+        }
+    }
+
+    for cell in cells.into_values() {
+        let mut leftover = ChartRow {
+            timestamp: cell.timestamp,
+            meta: None,
+            cost: cell.cost,
+            tokens: cell.tokens,
+        };
+        let mut live = cell.live;
+        if !live.is_empty() {
+            let live_cost: f64 = live.iter().map(|r| r.cost).sum();
+            if live_cost > cell.cost + COST_EPSILON {
+                let scale = cell.cost / live_cost;
+                live.iter_mut().for_each(|r| r.cost *= scale);
+                leftover.cost = 0.0;
+            } else if cell.cost - live_cost > COST_EPSILON {
+                leftover.cost = cell.cost - live_cost;
+            } else {
+                leftover.cost = 0.0;
+            }
+            let live_tokens: u64 = live.iter().map(|r| r.tokens).sum();
+            if live_tokens > cell.tokens {
+                scale_tokens(&mut live, live_tokens, cell.tokens);
+                leftover.tokens = 0;
+            } else {
+                leftover.tokens = cell.tokens - live_tokens;
+            }
+        }
+        out.append(&mut live);
+        if leftover.cost > 0.0 || leftover.tokens > 0 {
+            out.push(leftover);
+        }
+    }
+}
+
+/// Scale `rows` from `from` tokens in all down to `to`, handing the rounding
+/// remainder to the largest row so the sum is exact.
+fn scale_tokens(rows: &mut [ChartRow], from: u64, to: u64) {
+    let Some(largest) = (0..rows.len()).max_by_key(|&i| rows[i].tokens) else {
+        return;
+    };
+    let mut sum = 0;
+    for row in rows.iter_mut() {
+        row.tokens = (row.tokens as u128 * to as u128 / from as u128) as u64;
+        sum += row.tokens;
+    }
+    rows[largest].tokens += to - sum;
+}
+
+/// Small ids for pricing model keys, so a cell key needs no string: one hash
+/// of the raw name per row, and the pricing key is worked out once per name.
+#[derive(Default)]
+struct ModelKeys<'a> {
+    by_name: rustc_hash::FxHashMap<&'a str, u32>,
+    by_key: rustc_hash::FxHashMap<String, u32>,
+}
+
+impl<'a> ModelKeys<'a> {
+    fn id(&mut self, model: &'a str) -> u32 {
+        if let Some(&id) = self.by_name.get(model) {
+            return id;
+        }
+        let next = self.by_key.len() as u32;
+        let id = *self
+            .by_key
+            .entry(crate::models::pricing_model_key(model))
+            .or_insert(next);
+        self.by_name.insert(model, id);
+        id
+    }
+}
+
 /// The chart's time buckets split by project instead of model. Rows without
-/// a working directory (Cursor, Kimi, archived hours) are "No project".
-/// Segment keys are `project:<root>`, `project:none` and `project:other`.
-pub fn project_chart_buckets<'a>(entries: impl super::Rows<'a>, period: &str) -> Vec<ChartBucket> {
+/// a working directory (Cursor, Kimi, archived hours no log rows cover) are
+/// "No project". Segment keys are `project:<root>`, `project:none` and
+/// `project:other`.
+pub fn project_chart_buckets<'a>(
+    rows: impl IntoIterator<Item = ChartRow<'a>>,
+    period: &str,
+) -> Vec<ChartBucket> {
     use crate::usage::device_aggregation::{
         bucket_key_for_local, bucket_label_for_key, local_hour_key,
     };
     // Rows come in runs of one hour and one session: sum them by local hour
     // and session metadata first, so each pair formats its bucket and looks
     // up its project once rather than once per row.
-    type HourCell<'a> = (f64, u64, &'a ParsedEntry);
-    let mut by_hour: rustc_hash::FxHashMap<_, HourCell> = Default::default();
-    for entry in entries.rows() {
-        let meta = entry
-            .session_meta
-            .as_ref()
-            .map_or(std::ptr::null(), Arc::as_ptr);
+    let mut by_hour: rustc_hash::FxHashMap<_, ChartRow> = Default::default();
+    for row in rows {
+        let meta = row.meta.map_or(std::ptr::null(), Arc::as_ptr);
         let cell = by_hour
-            .entry((local_hour_key(&entry.timestamp), meta))
-            .or_insert((0.0, 0, entry));
-        cell.0 += entry.cost_usd();
-        cell.1 += entry.total_tokens();
+            .entry((local_hour_key(&row.timestamp), meta))
+            .or_insert(ChartRow {
+                cost: 0.0,
+                tokens: 0,
+                ..row
+            });
+        cell.cost += row.cost;
+        cell.tokens += row.tokens;
     }
     // (bucket, project) → (cost, tokens), plus each project's period cost.
     let mut cells: HashMap<(String, Option<PathBuf>), (f64, u64)> = HashMap::new();
     let mut totals: HashMap<Option<PathBuf>, f64> = HashMap::new();
-    for (cost, tokens, entry) in by_hour.into_values() {
-        let root = entry
-            .session_meta
-            .as_ref()
-            .and_then(|m| m.cwd.as_deref())
-            .map(project_root);
+    for row in by_hour.into_values() {
+        let (cost, tokens) = (row.cost, row.tokens);
+        let root = row.meta.and_then(|m| m.cwd.as_deref()).map(project_root);
         let cell = cells
-            .entry((bucket_key_for_local(&entry.timestamp, period), root.clone()))
+            .entry((bucket_key_for_local(&row.timestamp, period), root.clone()))
             .or_default();
         cell.0 += cost;
         cell.1 += tokens;
@@ -486,13 +647,13 @@ mod tests {
         let b = meta(Path::new("/nonexistent/beta"), None);
         let mut archived = entry("archive:local", AgentScope::Main, &a);
         archived.session_meta = None;
-        let entries = vec![
+        let entries = [
             entry("claude:1:main", AgentScope::Main, &a),
             entry("claude:1:main", AgentScope::Main, &a),
             entry("codex:2", AgentScope::Main, &b),
             archived,
         ];
-        let buckets = project_chart_buckets(&entries, "month");
+        let buckets = project_chart_buckets(entries.iter().map(ChartRow::from), "month");
         assert_eq!(buckets.len(), 1, "all rows are today");
         let segs: Vec<_> = buckets[0]
             .segments
@@ -523,5 +684,262 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read_codex_titles(&index)["t1"], "New");
+    }
+
+    fn at(hour: u32, minute: u32) -> DateTime<Local> {
+        use chrono::TimeZone;
+        Local
+            .with_ymd_and_hms(2026, 1, 15, hour, minute, 0)
+            .single()
+            .unwrap()
+    }
+
+    fn row(
+        ts: DateTime<Local>,
+        model: &str,
+        tokens: u64,
+        session_key: &str,
+        meta: Option<&Arc<SessionMeta>>,
+    ) -> ParsedEntry {
+        ParsedEntry {
+            timestamp: ts,
+            model: model.into(),
+            input_tokens: tokens,
+            output_tokens: 0,
+            cache_creation_5m_tokens: 0,
+            cache_creation_1h_tokens: 0,
+            cache_read_tokens: 0,
+            web_search_requests: 0,
+            billed_cost: None,
+            unique_hash: None,
+            session_key: session_key.into(),
+            agent_scope: AgentScope::Main,
+            session_meta: meta.cloned(),
+        }
+    }
+
+    fn archive(ts: DateTime<Local>, model: &str, tokens: u64) -> ParsedEntry {
+        row(ts, model, tokens, "archive:local:claude", None)
+    }
+
+    /// (cost, tokens) per project name, `None` for "No project".
+    fn by_project(rows: &[ChartRow]) -> HashMap<Option<String>, (f64, u64)> {
+        let mut out: HashMap<Option<String>, (f64, u64)> = HashMap::new();
+        for r in rows {
+            let name = r.meta.and_then(|m| m.cwd.clone());
+            let cell = out.entry(name).or_default();
+            cell.0 += r.cost;
+            cell.1 += r.tokens;
+        }
+        out
+    }
+
+    fn totals(rows: &[ChartRow]) -> (f64, u64) {
+        (
+            rows.iter().map(|r| r.cost).sum(),
+            rows.iter().map(|r| r.tokens).sum(),
+        )
+    }
+
+    fn swap<'a>(archived: &'a [ParsedEntry], live: &'a [ParsedEntry]) -> Vec<ChartRow<'a>> {
+        let mut out = Vec::new();
+        archived_hour_chart_rows(archived.iter(), live.iter(), &mut out);
+        out
+    }
+
+    fn assert_cost_eq(a: f64, b: f64) {
+        assert!((a - b).abs() < 1e-9, "{a} != {b}");
+    }
+
+    const SONNET: &str = "claude-sonnet-4-5";
+
+    #[test]
+    fn archived_hour_with_all_its_logs_is_charted_by_project() {
+        let a = meta(Path::new("/nonexistent/alpha"), None);
+        let b = meta(Path::new("/nonexistent/beta"), None);
+        let archived = [archive(at(10, 0), SONNET, 3000)];
+        let live = [
+            row(at(10, 5), SONNET, 1000, "claude:1:main", Some(&a)),
+            row(at(10, 6), SONNET, 1000, "claude:1:main", Some(&a)),
+            row(at(10, 30), SONNET, 1000, "claude:2:main", Some(&b)),
+        ];
+        let rows = swap(&archived, &live);
+        let projects = by_project(&rows);
+        assert_eq!(projects.len(), 2, "no \"No project\" share: {projects:?}");
+        assert_eq!(projects[&Some("/nonexistent/alpha".into())].1, 2000);
+        assert_eq!(projects[&Some("/nonexistent/beta".into())].1, 1000);
+        let (cost, tokens) = totals(&rows);
+        assert_cost_eq(cost, archived[0].cost_usd());
+        assert_eq!(tokens, 3000);
+    }
+
+    #[test]
+    fn deleted_logs_leave_their_share_as_no_project() {
+        let a = meta(Path::new("/nonexistent/alpha"), None);
+        let archived = [archive(at(10, 0), SONNET, 4000)];
+        let live = [row(at(10, 5), SONNET, 1000, "claude:1:main", Some(&a))];
+        let rows = swap(&archived, &live);
+        let projects = by_project(&rows);
+        assert_eq!(projects[&None].1, 3000);
+        assert_cost_eq(
+            projects[&None].0,
+            archived[0].cost_usd() - live[0].cost_usd(),
+        );
+        let (cost, tokens) = totals(&rows);
+        assert_cost_eq(cost, archived[0].cost_usd());
+        assert_eq!(tokens, 4000);
+    }
+
+    #[test]
+    fn archived_hour_without_logs_stays_no_project() {
+        let archived = [archive(at(10, 0), SONNET, 4000)];
+        let rows = swap(&archived, &[]);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].meta.is_none());
+        assert_eq!(rows[0].tokens, 4000);
+        assert_cost_eq(rows[0].cost, archived[0].cost_usd());
+    }
+
+    #[test]
+    fn replaced_logs_with_no_archive_row_for_their_model_stay_out() {
+        // The archive replaced them (their hour is archived), but no archive
+        // row stands for their model, so the model chart doesn't count them.
+        let a = meta(Path::new("/nonexistent/alpha"), None);
+        let archived = [archive(at(10, 0), SONNET, 1000)];
+        let live = [
+            row(at(10, 5), SONNET, 1000, "claude:1:main", Some(&a)),
+            row(
+                at(10, 6),
+                "claude-opus-4-6",
+                5000,
+                "claude:1:main",
+                Some(&a),
+            ),
+            row(at(11, 6), SONNET, 5000, "claude:1:main", Some(&a)),
+        ];
+        let rows = swap(&archived, &live);
+        assert_eq!(totals(&rows).1, 1000);
+        assert_eq!(by_project(&rows).len(), 1);
+    }
+
+    #[test]
+    fn logs_above_the_archive_are_scaled_down_to_it() {
+        let a = meta(Path::new("/nonexistent/alpha"), None);
+        let b = meta(Path::new("/nonexistent/beta"), None);
+        let archived = [archive(at(10, 0), SONNET, 2000)];
+        let live = [
+            row(at(10, 5), SONNET, 2000, "claude:1:main", Some(&a)),
+            row(at(10, 6), SONNET, 1000, "claude:2:main", Some(&b)),
+        ];
+        let rows = swap(&archived, &live);
+        let projects = by_project(&rows);
+        assert!(!projects.contains_key(&None));
+        // 2/3 and 1/3 of the archive, the rounding remainder to the largest.
+        assert_eq!(projects[&Some("/nonexistent/alpha".into())].1, 1334);
+        assert_eq!(projects[&Some("/nonexistent/beta".into())].1, 666);
+        let (cost, tokens) = totals(&rows);
+        assert_cost_eq(cost, archived[0].cost_usd());
+        assert_eq!(tokens, 2000);
+    }
+
+    #[test]
+    fn cost_and_tokens_differences_are_settled_separately() {
+        // Cost above the archive (a billed amount lower than the log rows'),
+        // tokens below it: cost is scaled down, the token gap is "No project".
+        let a = meta(Path::new("/nonexistent/alpha"), None);
+        let mut archived = archive(at(10, 0), SONNET, 3000);
+        let live = [row(at(10, 5), SONNET, 1000, "claude:1:main", Some(&a))];
+        archived.billed_cost = Some(live[0].cost_usd() / 2.0);
+        let archived = [archived];
+        let rows = swap(&archived, &live);
+        let projects = by_project(&rows);
+        assert_cost_eq(
+            projects[&Some("/nonexistent/alpha".into())].0,
+            live[0].cost_usd() / 2.0,
+        );
+        assert_eq!(projects[&None], (0.0, 2000));
+        let (cost, tokens) = totals(&rows);
+        assert_cost_eq(cost, archived[0].cost_usd());
+        assert_eq!(tokens, 3000);
+    }
+
+    #[test]
+    fn fast_and_standard_archive_rows_each_keep_their_own_logs() {
+        // One hour, two archive rows (the archive keys on the pricing model,
+        // speed included) whose display model is the same.
+        let a = meta(Path::new("/nonexistent/alpha"), None);
+        let b = meta(Path::new("/nonexistent/beta"), None);
+        let archived = [
+            archive(at(10, 0), "claude-opus-4-6", 1000),
+            archive(at(10, 0), "claude-opus-4-6-fast", 1000),
+        ];
+        let live = [
+            row(
+                at(10, 5),
+                "claude-opus-4-6",
+                1000,
+                "claude:1:main",
+                Some(&a),
+            ),
+            row(
+                at(10, 6),
+                "claude-opus-4-6-fast",
+                1000,
+                "claude:2:main",
+                Some(&b),
+            ),
+        ];
+        let rows = swap(&archived, &live);
+        let projects = by_project(&rows);
+        assert!(!projects.contains_key(&None), "{projects:?}");
+        assert_eq!(projects[&Some("/nonexistent/alpha".into())].1, 1000);
+        assert_eq!(projects[&Some("/nonexistent/beta".into())].1, 1000);
+        let (cost, tokens) = totals(&rows);
+        assert_cost_eq(cost, archived[0].cost_usd() + archived[1].cost_usd());
+        assert_eq!(tokens, 2000);
+
+        // Each speed is settled against its own archive row: the standard
+        // logs above theirs are scaled down, the deleted fast logs' row stays
+        // "No project" (one cell for both would have let the one cover the
+        // other).
+        let live = [row(
+            at(10, 5),
+            "claude-opus-4-6",
+            2000,
+            "claude:1:main",
+            Some(&a),
+        )];
+        let projects = by_project(&swap(&archived, &live));
+        assert_eq!(projects[&Some("/nonexistent/alpha".into())].1, 1000);
+        assert_eq!(projects[&None].1, 1000);
+    }
+
+    #[test]
+    fn an_unpriced_model_keeps_its_token_leftover() {
+        let a = meta(Path::new("/nonexistent/alpha"), None);
+        let model = "no-such-model-for-pricing";
+        let archived = [archive(at(10, 0), model, 3000)];
+        let live = [row(at(10, 5), model, 1000, "claude:1:main", Some(&a))];
+        assert_eq!(archived[0].cost_usd(), 0.0);
+        let rows = swap(&archived, &live);
+        assert_eq!(by_project(&rows)[&None], (0.0, 2000));
+        assert_eq!(totals(&rows).1, 3000);
+    }
+
+    #[test]
+    fn replaced_logs_count_for_the_whole_archived_hour() {
+        // A period can end inside an archived hour: the model chart still
+        // counts the whole archive row, so the whole hour's logs stand in.
+        let a = meta(Path::new("/nonexistent/alpha"), None);
+        let archived = [archive(at(11, 0), SONNET, 2000)];
+        let live = [
+            row(at(11, 10), SONNET, 1000, "claude:1:main", Some(&a)),
+            row(at(11, 50), SONNET, 1000, "claude:1:main", Some(&a)),
+        ];
+        let rows = swap(&archived, &live);
+        assert_eq!(by_project(&rows).len(), 1);
+        assert_eq!(totals(&rows).1, 2000);
+        // An archive row the period left out takes its logs with it.
+        assert!(swap(&[], &live).is_empty());
     }
 }
