@@ -75,11 +75,11 @@
         {/if}
       </div>
     </div>
-    <button class="cancel-btn" type="button" onclick={cancelWarmup}>{$tr.common.cancel}</button>
+    <button class="btn btn-danger cancel-btn" type="button" onclick={cancelWarmup}>{$tr.common.cancel}</button>
   {:else if running}
-    <button class="warmup-btn running" type="button" disabled>{$tr.settings.preparing}</button>
+    <button class="btn warmup-btn running" type="button" disabled>{$tr.settings.preparing}</button>
   {:else}
-    <button class="warmup-btn" type="button" onclick={startWarmup}>
+    <button class="btn warmup-btn" type="button" onclick={startWarmup}>
       {#if doneCount !== null}
         {$tr.settings.reloadedCount(doneCount)}
       {:else}
@@ -114,7 +114,7 @@
     height: 100%;
     background: var(--accent);
     border-radius: 2px;
-    transition: width 0.3s ease;
+    transition: width var(--t-slow) ease;
   }
 
   .progress-text {
@@ -128,31 +128,4 @@
     opacity: 0.7;
   }
 
-  .warmup-btn,
-  .cancel-btn {
-    background: var(--surface-hover);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 2px 8px;
-    font: 400 var(--fs-fine)/1.2 var(--font-ui);
-    color: var(--t2);
-    cursor: pointer;
-    white-space: nowrap;
-  }
-
-  .warmup-btn:hover,
-  .cancel-btn:hover {
-    color: var(--t1);
-    border-color: var(--t3);
-  }
-
-  .warmup-btn.running {
-    opacity: 0.6;
-    cursor: not-allowed;
-  }
-
-  .cancel-btn {
-    border-color: var(--error, #e55);
-    color: var(--error, #e55);
-  }
 </style>

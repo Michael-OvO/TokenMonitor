@@ -363,7 +363,7 @@
     color: var(--t3);
     font-size: var(--fs-title);
     padding: 2px 6px;
-    transition: color 0.15s ease;
+    transition: color var(--t-fast) ease;
   }
   .nav-arrow:hover:not(.disabled) { color: var(--t2); }
   .nav-arrow.disabled {
@@ -394,7 +394,7 @@
     grid-template-columns: repeat(7, 1fr);
     gap: 3px;
     padding: 0 2px;
-    transition: opacity 0.15s ease;
+    transition: opacity var(--t-fast) ease;
   }
   .grid.loading { opacity: 0.3; }
 

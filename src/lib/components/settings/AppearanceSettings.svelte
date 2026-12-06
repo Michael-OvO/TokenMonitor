@@ -165,31 +165,5 @@
 </div>
 
 <style>
-  .group {
-    margin-bottom: 8px;
-  }
   /* `.group-label` is defined globally in `src/app.css`. */
-  .card {
-    background: var(--surface-2);
-    border-radius: 8px;
-    overflow: hidden;
-  }
-  .row {
-    padding: 7px 10px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 6px 10px;
-    flex-wrap: wrap;
-    min-width: 0;
-  }
-  .row.border {
-    border-bottom: 1px solid var(--border-subtle);
-  }
-  .label {
-    flex: 1 1 110px;
-    min-width: 0;
-    font: 400 var(--fs-label)/1 var(--font-ui);
-    color: var(--t1);
-  }
 </style>

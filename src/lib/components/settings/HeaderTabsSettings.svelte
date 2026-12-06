@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CollapsibleRow from "./CollapsibleRow.svelte";
   import SettingsDisclosure from "./SettingsDisclosure.svelte";
   import {
     DEFAULT_HEADER_TABS,
@@ -106,15 +107,11 @@
 </script>
 
 <div class="block">
-  <button class="row collapsible-toggle" type="button" aria-expanded={headerExpanded} onclick={() => (headerExpanded = !headerExpanded)}>
-    <span class="label">{$tr.settings.headerTabs}</span>
-    <div class="collapsible-right">
+  <CollapsibleRow label={$tr.settings.headerTabs} open={headerExpanded} onToggle={() => (headerExpanded = !headerExpanded)}>
+    {#snippet right()}
       <span class="count">{$tr.settings.ofCount(countEnabled(), HEADER_TAB_FIELDS.length)}</span>
-      <svg class="collapsible-chevron" class:open={headerExpanded} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <polyline points="6 9 12 15 18 9"></polyline>
-      </svg>
-    </div>
-  </button>
+    {/snippet}
+  </CollapsibleRow>
   <SettingsDisclosure open={headerExpanded}>
     <div class="header-content">
       <div class="header-preview" data-provider={previewActive}>
@@ -160,45 +157,6 @@
 </div>
 
 <style>
-  .block {
-    border-top: 1px solid var(--border-subtle);
-  }
-  .row {
-    padding: 7px 10px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-  .collapsible-toggle {
-    width: 100%;
-    background: none;
-    border: none;
-    cursor: pointer;
-    user-select: none;
-  }
-  .collapsible-toggle:hover {
-    background: var(--surface-hover);
-  }
-  .collapsible-right {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .collapsible-chevron {
-    color: var(--t3);
-    transform: rotate(-90deg);
-  }
-  .collapsible-chevron.open {
-    transform: rotate(0deg);
-  }
-  .label {
-    font: 400 var(--fs-label)/1 var(--font-ui);
-    color: var(--t1);
-  }
-  .count {
-    font: 400 var(--fs-small)/1 var(--font-ui);
-    color: var(--t3);
-  }
 
   .header-content {
     display: flex;
@@ -224,14 +182,6 @@
   }
   .header-preview :global(.provider-logo span) {
     font-size: var(--fs-body);
-  }
-  .header-preview :global(.tog button) {
-    padding: 6px 3px;
-    font-size: var(--fs-small);
-    color: var(--t2);
-  }
-  .header-preview :global(.tog button.on) {
-    color: var(--t1);
   }
   .header-preview-empty {
     padding: 12px 12px;
@@ -263,10 +213,10 @@
     letter-spacing: -0.02px;
     cursor: pointer;
     transition:
-      background var(--t-fast, 120ms) ease,
-      border-color var(--t-fast, 120ms) ease,
-      color var(--t-fast, 120ms) ease,
-      transform var(--t-fast, 120ms) ease;
+      background var(--t-fast) ease,
+      border-color var(--t-fast) ease,
+      color var(--t-fast) ease,
+      transform var(--t-fast) ease;
   }
   .chip:hover:not(:disabled) {
     background: var(--surface-hover);
@@ -298,7 +248,7 @@
     align-items: center;
     justify-content: center;
     color: var(--t3);
-    transition: color var(--t-fast, 120ms) ease;
+    transition: color var(--t-fast) ease;
   }
   .chip-label {
     flex: 1;

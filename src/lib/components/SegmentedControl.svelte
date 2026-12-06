@@ -60,6 +60,6 @@
   .seg-btn.active {
     background: var(--control-selected);
     color: var(--t1);
-    box-shadow: var(--control-shadow);
+    box-shadow: var(--control-shadow), inset 0 0 0 100vmax var(--control-tint);
   }
 </style>

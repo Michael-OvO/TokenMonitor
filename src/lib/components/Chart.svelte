@@ -838,7 +838,7 @@
                   cx={pt.x} cy={pt.y} r={hoveredIdx === i ? 3 : 1.5}
                   fill={segmentColorFn(ld.key)}
                   class="dot"
-                  style="transition: r .15s ease"
+                  style="transition: r var(--t-fast) ease"
                 />
               {/each}
             {/each}
@@ -861,7 +861,7 @@
                   <circle
                     cx={pt.x} cy={pt.y} r={hoveredIdx === i ? 3 : 1.5}
                     class="dot"
-                    style="fill: var(--t2); transition: r .15s ease"
+                    style="fill: var(--t2); transition: r var(--t-fast) ease"
                   />
                 {/each}
               </g>
@@ -1254,7 +1254,7 @@
     animation: fadeIn .8s ease both;
   }
   .dot {
-    transition: all .15s ease;
+    transition: all var(--t-fast) ease;
   }
   @keyframes drawLine {
     to { stroke-dashoffset: 0; }

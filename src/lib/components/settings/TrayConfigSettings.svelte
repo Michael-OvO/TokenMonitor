@@ -327,42 +327,16 @@
 </div>
 
 <style>
-  .group {
-    margin-bottom: 8px;
-  }
-  .card {
-    background: var(--surface-2);
-    border-radius: 8px;
-    overflow: hidden;
-  }
   .section {
     overflow: hidden;
   }
   .border-top {
     border-top: 1px solid var(--border-subtle);
   }
-  .row {
-    padding: 7px 10px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 6px 10px;
-    flex-wrap: wrap;
-    min-width: 0;
-  }
-  .row.border {
-    border-bottom: 1px solid var(--border-subtle);
-  }
   .row.dim {
     opacity: 0.25;
     pointer-events: none;
-    transition: opacity 0.15s ease;
-  }
-  .label {
-    flex: 1 1 110px;
-    min-width: 0;
-    font: 400 var(--fs-label)/1 var(--font-ui);
-    color: var(--t1);
+    transition: opacity var(--t-fast) ease;
   }
 
   /* Combined preview card */
@@ -400,7 +374,7 @@
     background: var(--surface-3);
     color: var(--t3);
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: all var(--t-fast) ease;
   }
   .chip:hover {
     border-color: var(--t4);

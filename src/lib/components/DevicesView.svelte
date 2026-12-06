@@ -167,7 +167,7 @@
         </svg>
         <div class="error-title">{$tr.devices.loadFailed}</div>
         <div class="error-text">{error}</div>
-        <button class="retry-btn" type="button" onclick={fetchDeviceData}>{$tr.common.retry}</button>
+        <button class="btn retry-btn" type="button" onclick={fetchDeviceData}>{$tr.common.retry}</button>
       </div>
     {:else if sortedDevices.length > 0}
       {#each sortedDevices as device (device.device)}
@@ -238,7 +238,7 @@
     <div class="action-bar">
       {#if remoteDevices.length > 0}
         <button
-          class="sync-btn"
+          class="btn sync-btn"
           class:spinning={syncing}
           type="button"
           onclick={syncAll}
@@ -346,18 +346,6 @@
   }
   .retry-btn {
     margin-top: 8px;
-    padding: 5px 12px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 5px;
-    background: transparent;
-    color: var(--t2);
-    font: 500 var(--fs-small)/1 var(--font-ui);
-    cursor: pointer;
-    transition: background var(--t-fast) ease, color var(--t-fast) ease;
-  }
-  .retry-btn:hover {
-    background: var(--surface-hover);
-    color: var(--t1);
   }
 
   .device-card {
@@ -370,7 +358,7 @@
     margin-bottom: 8px;
     border: 1px solid transparent;
     cursor: pointer;
-    transition: border-color 0.15s ease;
+    transition: border-color var(--t-fast) ease;
   }
   .device-card:hover {
     border-color: var(--t4);
@@ -391,12 +379,6 @@
     min-width: 0;
   }
 
-  .status-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    flex-shrink: 0;
-  }
 
   .device-name {
     font: 600 var(--fs-label)/1.2 var(--font-ui);
@@ -446,7 +428,7 @@
   .device-bar-fill {
     height: 100%;
     border-radius: 2px;
-    transition: width 0.3s ease;
+    transition: width var(--t-slow) ease;
   }
 
   .last-synced {
@@ -507,27 +489,6 @@
     border-top: 1px solid var(--surface-hover);
   }
 
-  .sync-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font: 500 var(--fs-small)/1 var(--font-ui);
-    color: var(--t1);
-    background: var(--surface-2);
-    border: 1px solid var(--t4);
-    border-radius: 6px;
-    padding: 5px 10px;
-    cursor: pointer;
-    transition: background 0.15s ease, border-color 0.15s ease;
-  }
-  .sync-btn:hover:not(:disabled) {
-    border-color: var(--t3);
-    background: var(--surface-hover);
-  }
-  .sync-btn:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
   .sync-btn.spinning .sync-icon {
     animation: refresh-spin 900ms linear infinite;
     transform-origin: center;

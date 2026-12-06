@@ -36,8 +36,8 @@
       <span>{activeLabel}</span>
     </div>
   {/if}
-  <div class="tog">
-    <div class="sl" style="width: calc((100% - 5px) / {options.length}); transform: translateX({activeIdx * 100}%)"></div>
+  <div class="tabbar">
+    <div class="tabbar-thumb" style="width: calc((100% - 2 * var(--control-inset)) / {options.length}); transform: translateX({activeIdx * 100}%)"></div>
     {#each options as opt}
       <button
         class:on={active === opt.value}
@@ -58,30 +58,7 @@
 
 <style>
   .tog-wrap { padding: 10px 12px 0; animation: fadeUp var(--t-slow) var(--ease-out) both .03s; }
-  .tog {
-    display: flex;
-    background: var(--surface-2);
-    border-radius: 6px;
-    padding: 2.5px;
-    position: relative;
-  }
-  .sl {
-    position: absolute; top: 2.5px; left: 2.5px;
-    height: calc(100% - 5px);
-    background: var(--accent-soft, rgba(255,255,255,0.07));
-    border-radius: 5px;
-    transition: transform var(--t-slow) var(--ease-out), width var(--t-slow) var(--ease-out);
-  }
-  button {
-    flex: 1; min-width: 0; padding: 6px 8px; border: none; background: none;
-    font: 500 var(--fs-small)/1 var(--font-ui);
-    color: var(--t3); cursor: pointer; position: relative; z-index: 1;
-    letter-spacing: .2px; transition: color var(--t-normal) ease;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  button.on { color: var(--t1); }
+  /* Tabs look: .tabbar in app.css. */
   button.icon { padding: 4px 0; display: flex; justify-content: center; }
   button.icon.on { color: var(--accent, var(--t1)); }
 
