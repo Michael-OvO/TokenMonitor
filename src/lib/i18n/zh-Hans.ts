@@ -306,6 +306,7 @@ export const zhHans = {
     showPercentages: "显示百分比",
     format: "显示格式",
     showCostOption: "显示费用",
+    showIconOption: "显示图标",
     precision: "小数精度",
 
     // Integrations

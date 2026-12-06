@@ -50,6 +50,7 @@
     percentageFormat: "compact",
     showCost: true,
     costPrecision: "full",
+    showIcon: true,
   };
 
   let summary = $state<StatusWidgetSummary>({

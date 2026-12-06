@@ -248,6 +248,7 @@ export interface Messages {
     showPercentages: string;
     format: string;
     showCostOption: string;
+    showIconOption: string;
     precision: string;
 
     // Integrations

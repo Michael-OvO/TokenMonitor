@@ -11,6 +11,7 @@ const CONFIG: TrayConfig = {
   percentageFormat: "compact",
   showCost: true,
   costPrecision: "full",
+  showIcon: true,
 };
 
 const RATE_LIMITS: RateLimitsPayload = {

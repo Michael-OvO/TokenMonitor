@@ -246,6 +246,7 @@ export const en = {
     showPercentages: "Show Percentages",
     format: "Format",
     showCostOption: "Show Cost",
+    showIconOption: "Show Icon",
     precision: "Precision",
 
     // Integrations
