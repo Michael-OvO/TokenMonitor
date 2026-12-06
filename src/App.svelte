@@ -166,6 +166,10 @@
   // without it the window silently stops growing and the overflow is invisible,
   // because `.pop-scroll` also hides the native scrollbar.
   let isScrollLocked = $state(false);
+  // Height the popover content is held at while the chart's detail panel is
+  // open on a bottom-anchored window: the panel opens into the scroll instead
+  // of growing the window upward and moving the bar under the pointer.
+  let chartPinH = $state<number | null>(null);
   let dismissedWarningText = $state<string | null>(null);
   let initialDataLoad: Promise<void> | null = null;
 
@@ -843,6 +847,7 @@
         if (edge) {
           document.documentElement.setAttribute("data-anchor", edge);
           windowBottomAnchored = edge === "bottom";
+          resizeOrch?.setChartHoverPinned(windowBottomAnchored);
           applyShrinkMode();
         }
       } else {
@@ -944,6 +949,11 @@
 
     function onChartHover(e: Event) {
       const { active, durationMs } = (e as CustomEvent<ChartHoverDetail>).detail;
+      if (!active) {
+        chartPinH = null;
+      } else if (windowBottomAnchored && chartPinH === null && popEl) {
+        chartPinH = popEl.clientHeight;
+      }
       resizeOrch?.setChartHoverActive(active, durationMs);
     }
     window.addEventListener("chart-hover", onChartHover);
@@ -978,8 +988,8 @@
     class="pop-content"
     class:is-scroll-locked={isScrollLocked}
     bind:this={popEl}
-    style:max-height="{scrollThresholdH}px"
-    style:overflow-y={isScrollLocked || scrollThresholdH < DEFAULT_MAX_WINDOW_HEIGHT ? 'auto' : 'visible'}
+    style:max-height="{chartPinH ?? scrollThresholdH}px"
+    style:overflow-y={chartPinH !== null || isScrollLocked || scrollThresholdH < DEFAULT_MAX_WINDOW_HEIGHT ? 'auto' : 'visible'}
   >
       {#if !showSettings}<UpdateBanner />{/if}
       {#if showSplash}

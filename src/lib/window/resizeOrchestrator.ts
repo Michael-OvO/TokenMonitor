@@ -68,6 +68,11 @@ export interface ResizeOrchestrator {
    * (throttled) and snaps to the exact height once the motion ends. Zero means
    * the panel changed at once, so one measured resize is enough. */
   setChartHoverActive: (active: boolean, transitionMs?: number) => void;
+  /** Keep the window's height while the chart's detail panel is open. On a
+   * window anchored at its bottom edge a taller window moves the top edge,
+   * and the bar under the pointer with it; there the panel opens into the
+   * scrolling content instead. */
+  setChartHoverPinned: (pinned: boolean) => void;
   /** Track whether the pointer is over the popover. While true, shrink
    * requests are deferred and the latest desired height is flushed in a
    * single resize when the pointer leaves. */
@@ -105,6 +110,7 @@ export function createResizeOrchestrator(
   let observerResizeRaf = 0;
   let pendingObserverSource = "observer";
   let chartHoverActive = false;
+  let chartHoverPinned = false;
   // On a bottom-anchored window (Windows, flush to the taskbar) a shrink moves
   // the TOP edge, so the tabs the user just clicked would slide down under the
   // cursor. There, shrink requests are held back while the pointer is over the
@@ -429,6 +435,14 @@ export function createResizeOrchestrator(
       });
       return;
     }
+    if (chartHoverActive && chartHoverPinned && nextHeight > lastWindowH) {
+      deps.logDebug("resize:grow-blocked-chart-hover", {
+        source,
+        nextHeight,
+        lastWindowH,
+      });
+      return;
+    }
     if (chartHoverActive && nextHeight < lastWindowH) {
       deps.logDebug("resize:shrink-blocked-chart-hover", {
         source,
@@ -735,6 +749,9 @@ export function createResizeOrchestrator(
   function setChartHoverActive(active: boolean, transitionMs = 0): void {
     chartHoverActive = active;
     deps.logDebug("resize:chart-hover-active", { active, transitionMs });
+    // Pinned, the open panel leaves the window alone; closing still ends on
+    // a measured resize below.
+    if (active && chartHoverPinned) return;
     if (transitionMs > 0) {
       // The detail panel unrolls / rolls up over `transitionMs`. Letting the
       // ResizeObserver chase it issues a native resize per notification, and
@@ -780,6 +797,10 @@ export function createResizeOrchestrator(
       deferredShrinkHeight = null;
       applyWindowHeight(target, "mouse-leave-flush");
     }
+  }
+
+  function setChartHoverPinned(pinned: boolean): void {
+    chartHoverPinned = pinned;
   }
 
   function setAnchorEdge(edge: WindowAnchorEdge): void {
@@ -829,6 +850,7 @@ export function createResizeOrchestrator(
     handleBreakdownAccordionToggle,
     refreshWindowMetrics,
     setChartHoverActive,
+    setChartHoverPinned,
     setMouseOverWindow,
     setAnchorEdge,
     markInitialContentReady,
