@@ -734,6 +734,11 @@ fn normalize_model_uncached(raw: &str) -> (String, String) {
     let untiered;
     let trimmed = match raw.trim() {
         "gemini-pro-orchestrator-g1-pro" => "gemini-4-argon",
+        // Two more ids it logs with no public model or price of their own,
+        // matched by name (the user confirmed the pairing): a 3.8 Flash
+        // variant, and its "default Pro" pointer.
+        "gemini-3.8-flash-n" => "gemini-3.8-flash",
+        "gemini-pro-default" => "gemini-pro-latest",
         other if other.contains("-tiered-") => {
             untiered = other.replace("-tiered-", "-");
             untiered.as_str()
@@ -1055,6 +1060,14 @@ mod tests {
         assert_eq!(
             normalize_model("gemini-pro-orchestrator-g1-pro"),
             normalize_model("gemini-4-argon")
+        );
+        assert_eq!(
+            normalize_model("gemini-3.8-flash-n"),
+            normalize_model("gemini-3.8-flash")
+        );
+        assert_eq!(
+            pricing_model_key("gemini-pro-default"),
+            pricing_model_key("gemini-pro-latest")
         );
         assert_eq!(
             pricing_model_key("gemini-3.8-flash-tiered"),
