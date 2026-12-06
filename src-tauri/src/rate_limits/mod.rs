@@ -356,11 +356,17 @@ const PROBE_SLACK_SECS: i64 = 15;
 /// How long an error-only payload holds off the next probe, so a broken
 /// provider is retried soon but cannot spawn a process on every refresh.
 const ERROR_RETRY_SECS: i64 = 120;
+/// The same for a signed-out Claude Code. Only the user can end that, and the
+/// popover's Sign in and Retry both probe at once, so the background check
+/// (a CLI probe, the usage API and `claude auth status`) need not run every
+/// two minutes.
+const SIGNED_OUT_RETRY_SECS: i64 = 600;
 
 /// Returns `true` when the cached provider data was fetched recently enough
 /// that we should skip a new probe. A reading with windows stays fresh for
 /// its floor less [`PROBE_SLACK_SECS`]; an error-only payload for
-/// [`ERROR_RETRY_SECS`]. An explicit user retry (`retry_errors`) probes a
+/// [`ERROR_RETRY_SECS`], a signed-out Claude Code for
+/// [`SIGNED_OUT_RETRY_SECS`]. An explicit user retry (`retry_errors`) probes a
 /// provider whose last probe failed at once, even when the failure kept the
 /// previous reading's windows.
 fn is_fresh(
@@ -374,7 +380,9 @@ fn is_fresh(
             if retry_errors && (rl.error.is_some() || rl.windows.is_empty()) {
                 return None;
             }
-            let max_age_secs = if rl.windows.is_empty() {
+            let max_age_secs = if rl.error.as_deref() == Some(CLAUDE_SIGNED_OUT) {
+                SIGNED_OUT_RETRY_SECS
+            } else if rl.windows.is_empty() {
                 ERROR_RETRY_SECS
             } else {
                 min_age_secs - PROBE_SLACK_SECS
@@ -1102,6 +1110,35 @@ mod tests {
             window_id: id.into(),
             utilization: u,
             resets_at: None,
+        }
+    }
+
+    #[test]
+    fn a_signed_out_claude_code_is_checked_every_ten_minutes_not_two() {
+        let now = Utc::now();
+        for windows in [vec![], vec![sample_window()]] {
+            let mut signed_out = failed_claude(windows);
+            signed_out.fetched_at = now.to_rfc3339();
+            let at = |secs| now + Duration::seconds(secs);
+            assert!(is_fresh(
+                Some(&signed_out),
+                CLAUDE_MIN_REFETCH_SECS,
+                at(SIGNED_OUT_RETRY_SECS - 1),
+                false
+            ));
+            assert!(!is_fresh(
+                Some(&signed_out),
+                CLAUDE_MIN_REFETCH_SECS,
+                at(SIGNED_OUT_RETRY_SECS),
+                false
+            ));
+            // Retry and Sign in in the popover still probe at once.
+            assert!(!is_fresh(
+                Some(&signed_out),
+                CLAUDE_MIN_REFETCH_SECS,
+                at(1),
+                true
+            ));
         }
     }
 
