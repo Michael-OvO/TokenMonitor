@@ -927,6 +927,22 @@ mod tests {
     }
 
     #[test]
+    fn archive_rows_of_one_cell_are_summed_before_their_logs_stand_in() {
+        let a = meta(Path::new("/nonexistent/alpha"), None);
+        let archived = [
+            archive(at(10, 0), SONNET, 1000),
+            archive(at(10, 0), SONNET, 2000),
+        ];
+        let live = [row(at(10, 5), SONNET, 3000, "claude:1:main", Some(&a))];
+        let rows = swap(&archived, &live);
+        let projects = by_project(&rows);
+        assert_eq!(projects.len(), 1, "{projects:?}");
+        let (cost, tokens) = totals(&rows);
+        assert_cost_eq(cost, archived[0].cost_usd() + archived[1].cost_usd());
+        assert_eq!(tokens, 3000);
+    }
+
+    #[test]
     fn replaced_logs_count_for_the_whole_archived_hour() {
         // A period can end inside an archived hour: the model chart still
         // counts the whole archive row, so the whole hour's logs stand in.
