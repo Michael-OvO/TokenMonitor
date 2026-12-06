@@ -1317,7 +1317,7 @@
   }
 
   .label {
-    flex: 1 1 110px;
+    flex: 1 1 auto; /* natural width: the control wraps below only when both do not fit */
     min-width: 0;
     font: 400 var(--fs-label)/1 var(--font-ui);
     color: var(--t1);

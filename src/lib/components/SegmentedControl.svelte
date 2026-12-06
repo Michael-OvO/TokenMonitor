@@ -40,7 +40,7 @@
   }
   .seg-btn {
     height: calc(var(--control-h) - 2 * var(--control-inset));
-    padding: 0 8px;
+    padding: 0 var(--control-pad-x);
     font: 500 var(--fs-fine)/1 var(--font-ui);
     color: var(--t3);
     background: transparent;
