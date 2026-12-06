@@ -1042,8 +1042,13 @@ fn scan_peer_files(
             .find(|l| !l.is_empty())
             .and_then(|first| serde_json::from_str::<JsonlHeaderProbe>(first).ok())
             .unwrap_or_default();
-        let is_own_stale = (!header.device_id.is_empty() && header.device_id == device_slug())
-            || (!header.device.is_empty() && header.device == device_label());
+        // The label only decides for a legacy file with no id: two machines
+        // with the same name have different ids, and must not delete each other.
+        let is_own_stale = if header.device_id.is_empty() {
+            !header.device.is_empty() && header.device == device_label()
+        } else {
+            header.device_id == device_slug()
+        };
         if is_own_stale {
             // Delete the stale file so peers stop seeing it as a second device,
             // and drop any phantom device:<slug> source a prior build already
@@ -1412,9 +1417,16 @@ async fn import_payload(
     // would otherwise fall back to `slugify(label)` WITHOUT the hash and land
     // under a SECOND `device:<slug>` for the same machine — the duplicate device.
     let file_slug = file_name.and_then(peer_slug_from_export_filename);
-    let is_own = (!origin_id.is_empty() && origin_id == device_slug())
-        || (!origin_dev.is_empty() && origin_dev == device_label())
-        || file_slug.as_deref() == Some(device_slug());
+    // The frozen id decides, then the slug in the file name; the label only
+    // for a legacy file with neither. Two machines with the same name have
+    // different ids, and one's export is not the other's backup.
+    let is_own = if !origin_id.is_empty() {
+        origin_id == device_slug()
+    } else if let Some(slug) = file_slug.as_deref() {
+        slug == device_slug()
+    } else {
+        !origin_dev.is_empty() && origin_dev == device_label()
+    };
     let peer_slug: Option<String> = if is_own {
         None
     } else if let Some(slug) = file_slug {
@@ -2109,8 +2121,10 @@ mod tests {
         st.parser.set_listings_frozen(true);
         let archive = ArchiveManager::new(dir);
         let now = chrono::Local::now();
-        for source in ["local:codex", "local:cursor", "local:kimi", "local:gemini"] {
-            archive.should_scan(source, now.date_naive(), now.hour() as u8, 0);
+        for provider in ["codex", "cursor", "kimi", "gemini"] {
+            let at = crate::archive_horizon(provider, now);
+            let source = format!("local:{provider}");
+            archive.should_scan(&source, at.date_naive(), at.hour() as u8, 0);
         }
         st.parser.set_archive(archive);
         st

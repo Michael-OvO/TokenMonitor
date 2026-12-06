@@ -3,6 +3,7 @@ use crate::updater::persistence;
 use crate::updater::scheduler;
 use crate::updater::state::{DownloadProgress, UpdaterState};
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Serialize, Clone)]
@@ -71,6 +72,15 @@ pub async fn updater_set_channel(
     state: State<'_, AppState>,
     channel: String,
 ) -> Result<(), String> {
+    if !crate::updater::channels::is_valid_channel(&channel) {
+        return Err(format!("Invalid update channel: {channel}"));
+    }
+    if channel != "main" {
+        let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        if crate::updater::channels::load_cached_pubkey(&app_data, &channel).is_none() {
+            return Err(format!("No confirmed signing key for {channel}"));
+        }
+    }
     {
         let mut guard = state.updater.write().await;
         guard.update_channel = channel;
@@ -108,6 +118,20 @@ pub async fn updater_dismiss(app: AppHandle, state: State<'_, AppState>) -> Resu
 
 #[tauri::command]
 pub async fn updater_install(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    // One install at a time: a second click would download the same bundle
+    // again and both would report progress.
+    static INSTALLING: AtomicBool = AtomicBool::new(false);
+    struct Installing;
+    impl Drop for Installing {
+        fn drop(&mut self) {
+            INSTALLING.store(false, Ordering::SeqCst);
+        }
+    }
+    if INSTALLING.swap(true, Ordering::SeqCst) {
+        return Err("An update is already being installed".to_string());
+    }
+    let _installing = Installing;
+
     let channel = {
         let guard = state.updater.read().await;
         guard.update_channel.clone()
@@ -122,28 +146,25 @@ pub async fn updater_install(app: AppHandle, state: State<'_, AppState>) -> Resu
     // Progress-reporting download + install. Emits updater://progress on every chunk.
     let app_clone = app.clone();
     let state_clone = state.updater.clone();
+    let mut downloaded: u64 = 0;
     let download_result = update
         .download_and_install(
             move |chunk, total| {
-                let app = app_clone.clone();
-                let state = state_clone.clone();
-                tauri::async_runtime::spawn(async move {
-                    let mut guard = state.write().await;
-                    let downloaded = guard
-                        .progress
-                        .as_ref()
-                        .map(|p| p.downloaded + chunk as u64)
-                        .unwrap_or(chunk as u64);
-                    let percent = total.map(|t| (downloaded as f32 / t as f32) * 100.0);
-                    let progress = DownloadProgress {
-                        downloaded,
-                        total,
-                        percent,
-                    };
+                // Counted here, in arrival order; a task per chunk raced for
+                // the state lock and reported progress out of order.
+                downloaded += chunk as u64;
+                let percent = total
+                    .filter(|t| *t > 0)
+                    .map(|t| (downloaded as f32 / t as f32) * 100.0);
+                let progress = DownloadProgress {
+                    downloaded,
+                    total,
+                    percent,
+                };
+                if let Ok(mut guard) = state_clone.try_write() {
                     guard.progress = Some(progress.clone());
-                    drop(guard);
-                    let _ = app.emit("updater://progress", progress);
-                });
+                }
+                let _ = app_clone.emit("updater://progress", progress);
             },
             || {
                 // Download finished callback — nothing extra to do.
@@ -173,18 +194,82 @@ pub async fn updater_discover_channels(
     Ok(crate::updater::channels::discover_channels().await)
 }
 
+/// A fork channel's signing key, and whether the user has confirmed it.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelKey {
+    pub pubkey: String,
+    pub fingerprint: String,
+    pub trusted: bool,
+}
+
+/// The key a fork channel would be verified with: the confirmed one when there
+/// is one, else the key its latest release publishes, which is not saved until
+/// the user confirms it through `updater_trust_channel_pubkey`.
 #[tauri::command]
 pub async fn updater_fetch_channel_pubkey(
     app: AppHandle,
     channel: String,
-) -> Result<String, String> {
+) -> Result<ChannelKey, String> {
+    use crate::updater::channels;
     let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
 
-    if let Some(cached) = crate::updater::channels::load_cached_pubkey(&app_data, &channel) {
-        return Ok(cached);
+    if let Some(cached) = channels::load_cached_pubkey(&app_data, &channel) {
+        return Ok(ChannelKey {
+            fingerprint: channels::pubkey_fingerprint(&cached),
+            pubkey: cached,
+            trusted: true,
+        });
     }
 
-    let pubkey = crate::updater::channels::fetch_fork_pubkey(&channel).await?;
-    crate::updater::channels::save_cached_pubkey(&app_data, &channel, &pubkey)?;
-    Ok(pubkey)
+    let pubkey = channels::fetch_fork_pubkey(&channel).await?;
+    Ok(ChannelKey {
+        fingerprint: channels::pubkey_fingerprint(&pubkey),
+        pubkey,
+        trusted: false,
+    })
+}
+
+/// Pin `pubkey` as the signing key of a fork channel, after the user confirmed
+/// its fingerprint. A channel that already has a key keeps it.
+#[tauri::command]
+pub async fn updater_trust_channel_pubkey(
+    app: AppHandle,
+    channel: String,
+    pubkey: String,
+) -> Result<(), String> {
+    use crate::updater::channels;
+    if channel == "main" || !channels::is_valid_channel(&channel) {
+        return Err(format!("Not a fork channel: {channel}"));
+    }
+    let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    match channels::load_cached_pubkey(&app_data, &channel) {
+        Some(kept) if kept == pubkey => Ok(()),
+        // Replacing a confirmed key takes `updater_forget_channel_pubkey` first.
+        Some(_) => Err(format!("{channel} already has a confirmed signing key")),
+        None => channels::save_cached_pubkey(&app_data, &channel, &pubkey),
+    }
+}
+
+/// Forget the key confirmed for a fork channel (a rotated key, or one trusted
+/// by mistake). Updates go back to the official channel until a key is
+/// confirmed again.
+#[tauri::command]
+pub async fn updater_forget_channel_pubkey(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    channel: String,
+) -> Result<(), String> {
+    let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    crate::updater::channels::remove_cached_pubkey(&app_data, &channel)?;
+    {
+        let mut guard = state.updater.write().await;
+        if guard.update_channel == channel {
+            guard.update_channel = "main".to_string();
+            guard.available = None;
+            persistence::save(&app, &guard)?;
+        }
+    }
+    let _ = app.emit("updater://status-changed", ());
+    Ok(())
 }

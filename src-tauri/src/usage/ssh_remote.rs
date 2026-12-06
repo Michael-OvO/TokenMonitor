@@ -176,6 +176,7 @@ pub async fn test_connection(alias: &str) -> SshTestResult {
         "ConnectTimeout=10",
         "-o",
         "LogLevel=ERROR",
+        "--",
         alias,
         "echo",
         "ok",
@@ -552,6 +553,7 @@ async fn ssh_command(alias: &str, script: &str) -> Result<String, String> {
         "ServerAliveCountMax=2",
         "-o",
         "LogLevel=ERROR",
+        "--",
         alias,
         "bash -s",
     ])
@@ -680,11 +682,18 @@ impl SshCacheManager {
     /// Validates that the resolved path stays within `base_dir` to prevent
     /// path traversal attacks via crafted alias values.
     fn host_cache_dir(&self, alias: &str) -> Result<PathBuf, String> {
-        let dir = self.base_dir.join(alias);
-        if !dir.starts_with(&self.base_dir) {
-            return Err(format!("host_cache_dir resolved outside base_dir: {dir:?}"));
+        // The alias must be one plain directory name: `join` keeps `..` as it
+        // is and replaces the base with an absolute path.
+        let plain = !alias.is_empty()
+            && alias != "."
+            && alias != ".."
+            && !alias.contains(['/', '\\', '\0'])
+            // `C:name` carries a drive prefix, which also replaces the base.
+            && !(cfg!(windows) && alias.contains(':'));
+        if !plain {
+            return Err(format!("unsafe host alias: {alias:?}"));
         }
-        Ok(dir)
+        Ok(self.base_dir.join(alias))
     }
 
     /// Path to the compact usage cache file for a host.

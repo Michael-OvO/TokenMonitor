@@ -92,6 +92,9 @@ pub struct Bar {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrayScene {
+    /// Whether the face is drawn. Never false with no bars and no title
+    /// beside the icon: the tray would show nothing to click.
+    pub face: bool,
     pub bars: Vec<Bar>,
     pub badge: bool,
     /// 0 = eyes open, 1 = right eye closed in the wink.
@@ -101,6 +104,7 @@ pub struct TrayScene {
 impl Default for TrayScene {
     fn default() -> Self {
         Self {
+            face: true,
             bars: Vec::new(),
             badge: false,
             wink: 0.0,
@@ -110,8 +114,15 @@ impl Default for TrayScene {
 
 impl TrayScene {
     /// Bars appear once any selected provider has a reading; until then the
-    /// face stands alone rather than beside empty tracks.
-    pub fn new(config: &TrayConfig, utilization: TrayUtilization, badge: bool) -> Self {
+    /// face stands alone rather than beside empty tracks. `beside_text` says
+    /// a title is drawn next to the icon, which lets a hidden face leave the
+    /// icon empty.
+    pub fn new(
+        config: &TrayConfig,
+        utilization: TrayUtilization,
+        badge: bool,
+        beside_text: bool,
+    ) -> Self {
         let bars: Vec<(Option<f64>, Rgb)> = selected_providers(config)
             .into_iter()
             .filter_map(|provider| {
@@ -142,9 +153,12 @@ impl TrayScene {
         } else {
             Vec::new()
         };
+        let face = config.show_icon || (bars.is_empty() && !beside_text);
         Self {
+            face,
             bars,
-            badge,
+            // The update dot sits on the face.
+            badge: badge && face,
             wink: 0.0,
         }
     }
@@ -163,19 +177,25 @@ impl TrayScene {
 
     /// Image size in points.
     pub fn size(&self) -> (f32, f32) {
-        let width = match self.bars.len() {
-            0 => FACE,
-            n => FACE + BAR_GAP + bar_width(n),
+        let width = match (self.face, self.bars.len()) {
+            (true, 0) => FACE,
+            (true, n) => FACE + BAR_GAP + bar_width(n),
+            // A title-only tray still needs an image: one point of nothing.
+            (false, 0) => 1.0,
+            (false, n) => bar_width(n),
         };
         (width, HEIGHT)
     }
 
     /// Layers in paint order: face, then each bar's track and fill, then the badge.
     pub fn layers(&self) -> Vec<Layer> {
-        let mut layers = vec![Layer {
-            path: face_path(self.wink),
-            paint: Paint::Foreground,
-        }];
+        let mut layers = Vec::new();
+        if self.face {
+            layers.push(Layer {
+                path: face_path(self.wink),
+                paint: Paint::Foreground,
+            });
+        }
 
         let n = self.bars.len();
         if n > 0 {
@@ -184,7 +204,7 @@ impl TrayScene {
             let base_h = if n == 1 { BAR_H_SINGLE } else { BAR_H_MULTI };
             let h = base_h.min((BAR_STACK_MAX - spacing * (n - 1) as f32) / n as f32);
             let stack = h * n as f32 + spacing * (n - 1) as f32;
-            let x = FACE + BAR_GAP;
+            let x = if self.face { FACE + BAR_GAP } else { 0.0 };
             let mut y = (HEIGHT - stack) / 2.0;
             for bar in &self.bars {
                 layers.push(Layer {
@@ -203,7 +223,7 @@ impl TrayScene {
             }
         }
 
-        if self.badge {
+        if self.badge && self.face {
             let c = FACE - BADGE_INSET;
             layers.push(Layer {
                 path: ellipse(pt(c, BADGE_INSET), BADGE_R, BADGE_R),
@@ -381,7 +401,12 @@ mod tests {
 
     #[test]
     fn a_bare_face_is_a_template_image() {
-        let scene = TrayScene::new(&config(BarDisplay::Off), util(Some(50.0), None), false);
+        let scene = TrayScene::new(
+            &config(BarDisplay::Off),
+            util(Some(50.0), None),
+            false,
+            false,
+        );
         assert!(scene.bars.is_empty());
         assert!(scene.is_template());
         assert_eq!(scene.size(), (FACE, HEIGHT));
@@ -390,10 +415,15 @@ mod tests {
 
     #[test]
     fn bars_wait_for_a_reading() {
-        let scene = TrayScene::new(&config(BarDisplay::Both), util(None, None), false);
+        let scene = TrayScene::new(&config(BarDisplay::Both), util(None, None), false, false);
         assert!(scene.bars.is_empty());
 
-        let scene = TrayScene::new(&config(BarDisplay::Both), util(Some(70.0), None), false);
+        let scene = TrayScene::new(
+            &config(BarDisplay::Both),
+            util(Some(70.0), None),
+            false,
+            false,
+        );
         assert_eq!(scene.bars.len(), 2);
         assert!((scene.bars[0].fraction - 0.7).abs() < 0.01);
         assert_eq!(scene.bars[1].fraction, 0.0, "missing reading draws empty");
@@ -417,7 +447,7 @@ mod tests {
             cursor: Some(130.0),
             ..TrayUtilization::default()
         };
-        let scene = TrayScene::new(&config, utilization, false);
+        let scene = TrayScene::new(&config, utilization, false, false);
         assert_eq!(scene.bars.len(), 3);
         assert_eq!(scene.bars[0].color, CURSOR);
         assert_eq!(scene.bars[0].fraction, 1.0, "clamped");
@@ -430,7 +460,7 @@ mod tests {
         config.bar_providers = ["claude", "codex", "cursor", "kimi", "gemini"]
             .map(String::from)
             .to_vec();
-        let scene = TrayScene::new(&config, util(Some(50.0), Some(50.0)), true);
+        let scene = TrayScene::new(&config, util(Some(50.0), Some(50.0)), true, false);
         let (w, h) = scene.size();
         for layer in scene.layers() {
             for seg in layer.path {
@@ -451,14 +481,34 @@ mod tests {
 
     #[test]
     fn a_sub_pixel_change_leaves_the_scene_equal() {
-        let at = |v| TrayScene::new(&config(BarDisplay::Both), util(Some(v), None), false);
+        let at = |v| TrayScene::new(&config(BarDisplay::Both), util(Some(v), None), false, false);
         assert_eq!(at(50.0), at(50.4), "under a pixel: no repaint");
         assert_ne!(at(50.0), at(53.0), "a visible change repaints");
     }
 
     #[test]
+    fn a_hidden_face_leaves_the_bars_or_the_title_alone() {
+        let hidden = TrayConfig {
+            show_icon: false,
+            ..config(BarDisplay::Both)
+        };
+        let bars = TrayScene::new(&hidden, util(Some(50.0), None), true, false);
+        assert!(!bars.face && !bars.badge);
+        assert_eq!(bars.size().0, BAR_W_MULTI);
+
+        let no_bars = TrayConfig {
+            show_icon: false,
+            ..config(BarDisplay::Off)
+        };
+        // Beside a title the icon may be empty; with nothing else, the face stays.
+        let titled = TrayScene::new(&no_bars, util(None, None), false, true);
+        assert!(!titled.face && titled.layers().is_empty());
+        assert!(TrayScene::new(&no_bars, util(None, None), false, false).face);
+    }
+
+    #[test]
     fn the_badge_makes_it_colored() {
-        let scene = TrayScene::new(&config(BarDisplay::Off), util(None, None), true);
+        let scene = TrayScene::new(&config(BarDisplay::Off), util(None, None), true, false);
         assert!(!scene.is_template());
         assert_eq!(scene.layers().last().unwrap().paint, Paint::Color(BADGE));
     }

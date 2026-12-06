@@ -16,16 +16,6 @@
   import { scrollFade } from "../utils/scrollFade.js";
   import { createStickyHover } from "../utils/stickyHover.js";
 
-  import { isWindows } from "../utils/platform.js";
-  import { invoke } from "@tauri-apps/api/core";
-
-  let detailAbove = $state(false);
-
-  if (isWindows()) {
-    invoke<string>("get_window_anchor_edge").then((edge) => {
-      detailAbove = edge === "bottom";
-    }).catch(() => {});
-  }
   const DETAIL_CONFIG = {
     HOVER_DELAY_MS: 50,
     /** Grace period after the pointer leaves the chart before the panel rolls
@@ -546,7 +536,6 @@
 
 <div
   class="ch"
-  class:detail-above={detailAbove}
   bind:this={chartContainerEl}
   onmouseleave={onLeave}
   role="region"
@@ -922,9 +911,6 @@
   .chart-body { order: 2; }
   .xa { order: 3; }
   .detail { order: 4; }
-  .ch.detail-above .detail { order: 2; }
-  .ch.detail-above .chart-body { order: 3; }
-  .ch.detail-above .xa { order: 4; }
 
   .ch-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; }
   .ch-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -1043,8 +1029,7 @@
     height: 0;
     overflow: hidden;
   }
-  .ch.detail-above .detail { margin-bottom: 10px; }
-  .ch:not(.detail-above) .detail { margin-top: 10px; }
+  .detail { margin-top: 10px; }
 
   /* Chart body: y-axis + chart area side by side */
   .chart-body { display: flex; align-items: stretch; gap: 4px; }
