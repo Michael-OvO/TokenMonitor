@@ -671,8 +671,8 @@
   .po-dot {
     width: 6px; height: 6px; border-radius: 999px;
     background: rgba(255,255,255,0.16);
-    transition: width var(--t-normal, 200ms) var(--ease-out, ease),
-      background var(--t-normal, 200ms) ease;
+    transition: width var(--t-normal) var(--ease-out),
+      background var(--t-normal) ease;
   }
   .po-dot-active {
     width: 18px;
@@ -686,7 +686,7 @@
     flex-direction: column;
     gap: 12px;
     flex: 1;
-    animation: poStepRise var(--t-slow, 320ms) var(--ease-out, ease) both;
+    animation: poStepRise var(--t-slow) var(--ease-out) both;
   }
   @keyframes poStepRise {
     from { transform: translateY(6px); opacity: 0; }
@@ -1046,7 +1046,7 @@
   .po-progress-num {
     font-weight: 600;
     color: var(--t1);
-    transition: color 280ms ease;
+    transition: color var(--t-slow) ease;
     font-variant-numeric: tabular-nums;
   }
   .po-progress[data-state="all"] .po-progress-num {
@@ -1078,9 +1078,9 @@
       0 1px 2px rgba(0,0,0,0.18),
       0 4px 14px rgba(0,0,0,0.06);
     transition:
-      background var(--t-normal, 200ms) cubic-bezier(0.4, 0, 0.2, 1),
-      border-color var(--t-normal, 200ms) cubic-bezier(0.4, 0, 0.2, 1),
-      box-shadow var(--t-normal, 200ms) cubic-bezier(0.4, 0, 0.2, 1);
+      background var(--t-normal) cubic-bezier(0.4, 0, 0.2, 1),
+      border-color var(--t-normal) cubic-bezier(0.4, 0, 0.2, 1),
+      box-shadow var(--t-normal) cubic-bezier(0.4, 0, 0.2, 1);
   }
   :global([data-theme="light"]) .po-card {
     background: linear-gradient(180deg,
@@ -1135,8 +1135,8 @@
       0 1px 2px rgba(0,0,0,0.18),
       0 2px 8px rgba(var(--icon-tint, 100,140,200), 0.28);
     transition:
-      background var(--t-normal, 200ms) cubic-bezier(0.4, 0, 0.2, 1),
-      box-shadow var(--t-normal, 200ms) cubic-bezier(0.4, 0, 0.2, 1);
+      background var(--t-normal) cubic-bezier(0.4, 0, 0.2, 1),
+      box-shadow var(--t-normal) cubic-bezier(0.4, 0, 0.2, 1);
   }
   .po-card-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
   .po-card-title-row {
@@ -1198,9 +1198,9 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    transition: filter var(--t-fast, 120ms) ease,
-      transform var(--t-fast, 120ms) ease,
-      background var(--t-fast, 120ms) ease;
+    transition: filter var(--t-fast) ease,
+      transform var(--t-fast) ease,
+      background var(--t-fast) ease;
   }
   .po-btn-primary {
     background: linear-gradient(180deg, #1f8cff 0%, #0a72e8 100%);
@@ -1389,7 +1389,7 @@
     font-size: var(--fs-strong);
     font-weight: 500;
     cursor: pointer;
-    transition: background var(--t-fast, 120ms) ease, color var(--t-fast, 120ms) ease;
+    transition: background var(--t-fast) ease, color var(--t-fast) ease;
   }
   .po-nav-back:hover {
     background: rgba(255,255,255,0.06);
@@ -1411,7 +1411,7 @@
     box-shadow:
       0 0.5px 0 rgba(255,255,255,0.30) inset,
       0 1px 2px rgba(0,0,0,0.20);
-    transition: filter var(--t-fast, 120ms) ease, transform var(--t-fast, 120ms) ease;
+    transition: filter var(--t-fast) ease, transform var(--t-fast) ease;
   }
   .po-foot:not(.po-foot-centered) .po-nav-next {
     margin-left: auto;

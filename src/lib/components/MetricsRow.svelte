@@ -273,7 +273,6 @@
   .ch-plus { color: var(--ch-plus); }
   .ch-minus { color: var(--ch-minus); }
 
-
   /* Composition */
   .comp-head {
     display: flex; justify-content: space-between; align-items: center;

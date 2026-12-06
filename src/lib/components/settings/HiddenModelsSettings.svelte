@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CollapsibleRow from "./CollapsibleRow.svelte";
   import SettingsDisclosure from "./SettingsDisclosure.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { settings, updateSetting, type Settings as SettingsType } from "../../stores/settings.js";
@@ -66,15 +67,11 @@
 </script>
 
 <div class="block">
-  <button class="row collapsible-toggle" type="button" aria-expanded={modelsExpanded} onclick={toggleExpanded}>
-    <span class="label">{$tr.settings.models}</span>
-    <div class="collapsible-right">
+  <CollapsibleRow label={$tr.settings.models} open={modelsExpanded} onToggle={toggleExpanded}>
+    {#snippet right()}
       <span class="count">{countLabel}</span>
-      <svg class="collapsible-chevron" class:open={modelsExpanded} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <polyline points="6 9 12 15 18 9"></polyline>
-      </svg>
-    </div>
-  </button>
+    {/snippet}
+  </CollapsibleRow>
   <SettingsDisclosure open={modelsExpanded}>
     {#if modelsFailed}
       <div class="model-empty">{$tr.settings.modelsLoadFailed}</div>
@@ -113,42 +110,6 @@
   .block {
     border-top: 1px solid var(--border-subtle);
     overflow: hidden;
-  }
-  .row {
-    padding: 7px 10px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-  .label {
-    font: 400 var(--fs-label)/1 var(--font-ui);
-    color: var(--t1);
-  }
-  .collapsible-toggle {
-    width: 100%;
-    background: none;
-    border: none;
-    cursor: pointer;
-    user-select: none;
-  }
-  .collapsible-toggle:hover {
-    background: var(--surface-hover);
-  }
-  .collapsible-right {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .collapsible-chevron {
-    color: var(--t3);
-    transform: rotate(-90deg);
-  }
-  .collapsible-chevron.open {
-    transform: rotate(0deg);
-  }
-  .count {
-    font: 400 var(--fs-small)/1 var(--font-ui);
-    color: var(--t3);
   }
   .model-grid {
     display: flex;

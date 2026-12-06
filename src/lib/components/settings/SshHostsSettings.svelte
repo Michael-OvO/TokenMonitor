@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CollapsibleRow from "./CollapsibleRow.svelte";
   import SettingsDisclosure from "./SettingsDisclosure.svelte";
   import { onMount } from "svelte";
   import { get } from "svelte/store";
@@ -373,17 +374,13 @@
 
 <div class="block">
   <div class="devices-header">
-    <button class="row collapsible-toggle" type="button" aria-expanded={devicesExpanded} onclick={() => (devicesExpanded = !devicesExpanded)}>
-      <span class="label">{$tr.settings.remoteDevices}</span>
-      <span class="collapsible-right">
+    <CollapsibleRow label={$tr.settings.remoteDevices} open={devicesExpanded} onToggle={() => (devicesExpanded = !devicesExpanded)}>
+      {#snippet right()}
         <span class="count">{$tr.settings.ofCount(activeRemoteDeviceCount, totalRemoteDeviceCount)}</span>
-        <svg class="collapsible-chevron" class:open={devicesExpanded} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="6 9 12 15 18 9"></polyline>
-        </svg>
-      </span>
-    </button>
+      {/snippet}
+    </CollapsibleRow>
     {#if !devicesExpanded && totalRemoteDeviceCount > 0}
-      <button class="ssh-btn sync-collapsed" type="button" onclick={syncAllRemoteDevices} disabled={sshSyncing || sshTestingAll || sshTestingHost !== null}>
+      <button class="btn ssh-btn sync-collapsed" type="button" onclick={syncAllRemoteDevices} disabled={sshSyncing || sshTestingAll || sshTestingHost !== null}>
         {sshSyncing ? $tr.settings.syncing : $tr.settings.syncAll}
       </button>
     {/if}
@@ -414,7 +411,7 @@
                 />
               </div>
               <div class="ssh-host-actions">
-                <button class="ssh-btn" type="button" aria-label={$tr.settings.testConnectionAria(name)} disabled={sshTestingHost !== null || sshTestingAll || sshSyncing} onclick={() => testSshHost(host.alias)}>
+                <button class="btn ssh-btn" type="button" aria-label={$tr.settings.testConnectionAria(name)} disabled={sshTestingHost !== null || sshTestingAll || sshSyncing} onclick={() => testSshHost(host.alias)}>
                   {sshTestingHost === host.alias ? $tr.settings.testing : $tr.settings.testConnection}
                 </button>
                 <span class="ssh-result" class:ssh-ok={result?.success} class:ssh-fail={result && !result.success} role="status" title={result?.message}>
@@ -476,10 +473,10 @@
         {/if}
       </span>
       <div class="ssh-sync-actions">
-        <button class="ssh-btn sync-btn" type="button" onclick={testAllSshHosts} disabled={sshTestingAll || sshTestingHost !== null || sshSyncing || sshHosts.length === 0}>
+        <button class="btn ssh-btn sync-btn" type="button" onclick={testAllSshHosts} disabled={sshTestingAll || sshTestingHost !== null || sshSyncing || sshHosts.length === 0}>
           {sshTestingAll ? $tr.settings.testing : $tr.settings.testAll}
         </button>
-        <button class="ssh-btn sync-btn" type="button" onclick={syncAllRemoteDevices} disabled={sshSyncing || sshTestingAll || sshTestingHost !== null}>
+        <button class="btn ssh-btn sync-btn" type="button" onclick={syncAllRemoteDevices} disabled={sshSyncing || sshTestingAll || sshTestingHost !== null}>
           {sshSyncing ? $tr.settings.syncing : $tr.settings.syncAll}
         </button>
       </div>
@@ -488,54 +485,22 @@
 </div>
 
 <style>
-  .block {
-    border-top: 1px solid var(--border-subtle);
-  }
+  /* A collapsible row with a Sync button beside it (a button cannot sit inside
+     the row's own button). The row keeps the shared look; the header only
+     lines the two up and carries the hover. */
   .devices-header {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 0 12px;
+    padding-right: 10px;
   }
-  .collapsible-toggle {
+  .devices-header > :global(.collapsible-toggle) {
     flex: 1;
-    min-width: 0;
-    min-height: 36px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 0;
+  }
+  .devices-header > :global(.collapsible-toggle:hover) {
     background: none;
-    border: none;
-    cursor: pointer;
-    user-select: none;
-    text-align: left;
   }
-  .devices-header:has(.collapsible-toggle:hover) {
+  .devices-header:has(:global(.collapsible-toggle:hover)) {
     background: var(--surface-hover);
-  }
-  .label {
-    font: 400 var(--fs-label)/1.3 var(--font-ui);
-    color: var(--t1);
-  }
-  .collapsible-right {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 8px;
-  }
-  .collapsible-chevron {
-    color: var(--t3);
-    transform: rotate(-90deg);
-  }
-  .collapsible-chevron.open {
-    transform: rotate(0deg);
-  }
-  .count {
-    font: 400 var(--fs-small)/1 var(--font-ui);
-    color: var(--t3);
-    white-space: nowrap;
   }
   .remote-content {
     display: flex;
@@ -609,39 +574,6 @@
     gap: 8px;
     margin-top: 8px;
   }
-  .ssh-btn {
-    flex-shrink: 0;
-    min-height: 24px;
-    background: var(--surface-hover);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    padding: 4px 8px;
-    font: 400 var(--fs-small)/1.3 var(--font-ui);
-    color: var(--t2);
-    cursor: pointer;
-    white-space: nowrap;
-    transition: background var(--t-fast) ease, color var(--t-fast) ease, border-color var(--t-fast) ease;
-  }
-  .ssh-btn:hover:not(:disabled) {
-    background: var(--surface-2);
-    color: var(--t1);
-    border-color: var(--t3);
-  }
-  .ssh-btn:disabled {
-    opacity: 0.55;
-    cursor: default;
-  }
-  .ssh-btn:focus-visible,
-  .collapsible-toggle:focus-visible {
-    outline: 2px solid var(--t2);
-    outline-offset: 2px;
-  }
-  .collapsible-toggle:focus-visible {
-    outline-offset: -2px;
-  }
-  .ssh-result {
-    font: 500 var(--fs-small)/1.4 var(--font-ui);
-  }
   .ssh-ok { color: var(--ch-plus); }
   .ssh-fail,
   .ssh-test-message,
@@ -685,13 +617,5 @@
   }
   .ssh-sync-error {
     color: var(--ch-minus);
-  }
-  .sync-btn {
-    min-height: 28px;
-    padding: 6px 10px;
-    color: var(--t1);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .ssh-btn { transition: none; }
   }
 </style>

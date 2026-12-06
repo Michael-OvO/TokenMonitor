@@ -7,8 +7,9 @@ pub use layout::{FloatBallAnchor, FloatBallExpandDirection, FloatBallLayout, Flo
 use layout::{
     ball_offset_x, ball_rect_from_window, choose_expand_direction, choose_horizontal_snap_anchor,
     collapsed_rect_from_ball, compute_scaled_sizes, float_ball_edge_distances,
-    float_ball_state_for_layout, inset_bounds, layout_float_ball_rect, window_rect_from_ball,
-    FloatBallBounds, FloatBallRect, FloatBallSizes, BALL_SIZE, EXPANDED_H, EXPANDED_W,
+    float_ball_state_for_layout, inset_bounds, keep_inside_shared_edges, layout_float_ball_rect,
+    pick_monitor, shared_edges, window_rect_from_ball, FloatBallBounds, FloatBallRect,
+    FloatBallSizes, MonitorArea, SharedEdges, BALL_SIZE, EXPANDED_H, EXPANDED_W,
 };
 
 use super::AppState;
@@ -16,52 +17,69 @@ use tauri::{Manager, WebviewWindow};
 
 // ── Window helpers (platform-specific) ─────────────────────────────────
 
-fn float_ball_bounds(window: &WebviewWindow) -> Result<FloatBallBounds, String> {
-    #[cfg(target_os = "windows")]
-    {
-        let hwnd_raw = window.hwnd().map_err(|e| e.to_string())?;
-        let hwnd = windows::Win32::Foundation::HWND(hwnd_raw.0 as *mut _);
-        if let Some(work) = crate::platform::windows::window::get_work_area(hwnd) {
-            return Ok(FloatBallBounds {
-                left: work.left,
-                top: work.top,
-                right: work.right,
-                bottom: work.bottom,
-            });
-        }
-    }
-
-    let monitor = window
-        .current_monitor()
+/// Every display, in physical pixels. The ball lays out in the work area
+/// (taskbar excluded) on Windows/Linux and the full frame on macOS.
+fn monitor_areas(window: &WebviewWindow) -> Result<Vec<MonitorArea>, String> {
+    let bounds = |x: i32, y: i32, w: u32, h: u32| FloatBallBounds {
+        left: x,
+        top: y,
+        right: x + w as i32,
+        bottom: y + h as i32,
+    };
+    let areas: Vec<MonitorArea> = window
+        .available_monitors()
         .map_err(|e| e.to_string())?
-        .or_else(|| {
-            tracing::debug!("float_ball_bounds: current_monitor returned None, using primary");
-            window.primary_monitor().ok().flatten()
+        .iter()
+        .map(|m| {
+            let full = bounds(
+                m.position().x,
+                m.position().y,
+                m.size().width,
+                m.size().height,
+            );
+            #[cfg(target_os = "macos")]
+            let work = full;
+            #[cfg(not(target_os = "macos"))]
+            let work = {
+                let w = m.work_area();
+                bounds(w.position.x, w.position.y, w.size.width, w.size.height)
+            };
+            MonitorArea { full, work }
         })
-        .ok_or_else(|| String::from("No monitor found for float ball"))?;
-    #[cfg(target_os = "linux")]
-    let (left, top, width, height) = {
-        let work_area = monitor.work_area();
-        (
-            work_area.position.x,
-            work_area.position.y,
-            work_area.size.width,
-            work_area.size.height,
-        )
-    };
-    #[cfg(not(target_os = "linux"))]
-    let (left, top, width, height) = {
-        let position = monitor.position();
-        let size = monitor.size();
-        (position.x, position.y, size.width, size.height)
-    };
+        .collect();
+    if areas.is_empty() {
+        return Err(String::from("No monitor found for float ball"));
+    }
+    Ok(areas)
+}
 
-    Ok(FloatBallBounds {
-        left,
-        top,
-        right: left + width as i32,
-        bottom: top + height as i32,
-    })
+/// Bounds and shared edges of the monitor under the ball's centre (or the
+/// nearest one when the centre is off every display).
+fn monitor_for_ball(
+    areas: &[MonitorArea],
+    ball_rect: FloatBallRect,
+) -> (FloatBallBounds, SharedEdges) {
+    let cx = ball_rect.x + ball_rect.width / 2;
+    let cy = ball_rect.y + ball_rect.height / 2;
+    let index = pick_monitor(areas, cx, cy).unwrap_or(0); // areas is never empty
+    (areas[index].work, shared_edges(areas, index, ball_rect))
+}
+
+/// Where the window really is. Windows/macOS ask the OS, so a window the OS
+/// moved (a monitor unplugged, a DPI change) is seen as it is; Linux WMs
+/// report stale positions, so Linux keeps the last rect we set.
+fn actual_window_rect(
+    window: &WebviewWindow,
+    state: &FloatBallState,
+) -> Result<FloatBallRect, String> {
+    #[cfg(target_os = "linux")]
+    if let Some(rect) = state.last_rect {
+        return Ok(rect);
+    }
+    match current_float_ball_rect(window) {
+        Ok(rect) => Ok(rect),
+        Err(error) => state.last_rect.ok_or(error),
+    }
 }
 
 fn current_float_ball_rect(window: &WebviewWindow) -> Result<FloatBallRect, String> {
@@ -371,7 +389,8 @@ pub async fn create_float_ball(app: tauri::AppHandle) -> Result<(), String> {
 
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
     let sizes = compute_scaled_sizes(scale);
-    let bounds = float_ball_bounds(&window)?;
+    let areas = monitor_areas(&window)?;
+    let (bounds, _) = monitor_for_ball(&areas, current_float_ball_rect(&window)?);
 
     #[cfg(target_os = "linux")]
     let ball_x = bounds.right - sizes.ball;
@@ -379,8 +398,16 @@ pub async fn create_float_ball(app: tauri::AppHandle) -> Result<(), String> {
     let ball_x = bounds.right - sizes.ball / 2;
     let ball_y = bounds.bottom - sizes.ball;
     let initial_direction = FloatBallExpandDirection::Left;
+    let ball = FloatBallRect {
+        x: ball_x,
+        y: ball_y,
+        width: sizes.ball,
+        height: sizes.ball,
+    };
+    let (_, shared) = monitor_for_ball(&areas, ball);
+    let ball = keep_inside_shared_edges(ball, bounds, shared);
 
-    let rect = window_rect_for_state(ball_x, ball_y, initial_direction, &sizes, false);
+    let rect = window_rect_for_state(ball.x, ball.y, initial_direction, &sizes, false);
 
     let initial_state = FloatBallState {
         anchor: Some(layout::FloatBallAnchor::Right),
@@ -388,6 +415,8 @@ pub async fn create_float_ball(app: tauri::AppHandle) -> Result<(), String> {
         expanded: false,
         last_rect: Some(rect),
         last_move_sequence: 0,
+        dragging: false,
+        drag_grab: None,
     };
     tracing::info!(scale, ?bounds, ?sizes, ?rect, "float_ball create");
     apply_float_ball_window_rect(&window, rect, true, initial_direction)?;
@@ -403,6 +432,7 @@ pub async fn create_float_ball(app: tauri::AppHandle) -> Result<(), String> {
         let mut float_state = state.float_ball_state.write().await;
         *float_state = initial_state;
     }
+    spawn_display_watch(app.clone());
 
     // Linux WMs may ignore the first set_position; retry with backoff.
     #[cfg(target_os = "linux")]
@@ -492,18 +522,12 @@ pub async fn set_float_ball_expanded(
 
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
     let sizes = compute_scaled_sizes(scale);
-    let bounds = float_ball_bounds(&window)?;
+    let areas = monitor_areas(&window)?;
     let state = app.state::<AppState>();
     let mut float_state = state.float_ball_state.write().await;
-    let window_rect = float_state.last_rect.unwrap_or_else(|| {
-        current_float_ball_rect(&window).unwrap_or(FloatBallRect {
-            x: bounds.right - sizes.ball,
-            y: bounds.bottom - sizes.ball,
-            width: sizes.expanded_width,
-            height: sizes.expanded_height,
-        })
-    });
+    let window_rect = actual_window_rect(&window, &float_state)?;
     let ball_rect = ball_rect_from_window(window_rect, *float_state, sizes.ball);
+    let (bounds, shared) = monitor_for_ball(&areas, ball_rect);
     let edge_distances = float_ball_edge_distances(bounds, ball_rect);
     let direction = if expanded {
         choose_expand_direction(
@@ -517,7 +541,7 @@ pub async fn set_float_ball_expanded(
     } else {
         float_state.expand_direction
     };
-    let target_rect = layout_float_ball_rect(
+    let mut target_rect = layout_float_ball_rect(
         bounds,
         ball_rect,
         float_state.anchor,
@@ -525,6 +549,9 @@ pub async fn set_float_ball_expanded(
         direction,
         sizes,
     );
+    if !expanded {
+        target_rect = keep_inside_shared_edges(target_rect, bounds, shared);
+    }
     let target_ball_rect = ball_rect_from_window(
         target_rect,
         float_ball_state_for_layout(
@@ -568,6 +595,7 @@ pub async fn set_float_ball_expanded(
 
     float_state.expand_direction = direction;
     float_state.expanded = expanded;
+    float_state.drag_grab = None;
 
     Ok(FloatBallLayout {
         expand_direction: direction,
@@ -587,7 +615,24 @@ pub async fn set_float_ball_dragging(
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
     let sizes = compute_scaled_sizes(scale);
     let state = app.state::<AppState>();
-    let float_state = state.float_ball_state.read().await;
+    let mut float_state = state.float_ball_state.write().await;
+    float_state.dragging = dragging;
+    // The grab outlives `dragging(false)`: the frontend sends that before the
+    // final drop move, which must still follow the cursor. Snap and
+    // expand/collapse clear it.
+    #[cfg(target_os = "windows")]
+    if dragging {
+        float_state.drag_grab = None;
+        if let (Ok(cursor), Ok(rect)) = (
+            window.cursor_position(),
+            actual_window_rect(&window, &float_state),
+        ) {
+            float_state.drag_grab = Some((
+                cursor.x.round() as i32 - rect.x,
+                cursor.y.round() as i32 - rect.y,
+            ));
+        }
+    }
 
     if dragging {
         update_hit_region(&window, float_state.expand_direction, true, &sizes);
@@ -644,11 +689,30 @@ pub async fn move_float_ball_to(
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
     let sizes = compute_scaled_sizes(scale);
 
-    let bounds = float_ball_bounds(&window)?;
+    // Windows: follow the OS cursor (see `FloatBallState::drag_grab`).
+    let (x, y) = match (float_state.drag_grab, window.cursor_position()) {
+        (Some((gx, gy)), Ok(cursor)) => {
+            (cursor.x.round() as i32 - gx, cursor.y.round() as i32 - gy)
+        }
+        _ => (x, y),
+    };
 
     let offset = effective_offset(float_state.expand_direction, &sizes, float_state.expanded);
     let ball_x = x + offset;
     let ball_y = y;
+
+    // Clamp to the monitor the ball is being dragged onto, not the one the
+    // window is on now, so it can cross to another display.
+    let areas = monitor_areas(&window)?;
+    let (bounds, shared) = monitor_for_ball(
+        &areas,
+        FloatBallRect {
+            x: ball_x,
+            y: ball_y,
+            width: sizes.ball,
+            height: sizes.ball,
+        },
+    );
 
     let (clamp_rule, clamped_ball_x, clamped_ball_y) = if float_state.expanded {
         let inner_bounds = inset_bounds(bounds, sizes.expand_margin);
@@ -660,21 +724,23 @@ pub async fn move_float_ball_to(
             inner_bounds.clamp_y(ball_y, sizes.expanded_height),
         )
     } else {
-        let clamped_x = {
-            #[cfg(target_os = "linux")]
-            {
-                bounds.clamp_x(ball_x, sizes.ball)
-            }
-            #[cfg(not(target_os = "linux"))]
-            {
-                let half_ball = sizes.ball / 2;
-                ball_x.clamp(bounds.left - half_ball, bounds.right - half_ball)
-            }
+        // Half the ball may overhang an outer side edge (not on Linux), and
+        // any edge shared with another monitor so the drag crosses smoothly.
+        let half_ball = sizes.ball / 2;
+        let outer_x = if cfg!(target_os = "linux") {
+            0
+        } else {
+            half_ball
         };
+        let over = |shared: bool, outer: i32| if shared { half_ball } else { outer };
+        let min_x = bounds.left - over(shared.left, outer_x);
+        let max_x = bounds.right - sizes.ball + over(shared.right, outer_x);
+        let min_y = bounds.top - over(shared.top, 0);
+        let max_y = bounds.bottom - sizes.ball + over(shared.bottom, 0);
         (
             "collapsed-ball-half-visible",
-            clamped_x,
-            bounds.clamp_y(ball_y, sizes.ball),
+            ball_x.clamp(min_x, max_x.max(min_x)),
+            ball_y.clamp(min_y, max_y.max(min_y)),
         )
     };
 
@@ -738,9 +804,10 @@ pub async fn snap_float_ball(
 
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
     let sizes = compute_scaled_sizes(scale);
-    let bounds = float_ball_bounds(&window)?;
+    let areas = monitor_areas(&window)?;
     let state = app.state::<AppState>();
     let mut float_state = state.float_ball_state.write().await;
+    float_state.drag_grab = None; // snap ends a drag
     if float_state.expanded {
         tracing::debug!(
             interaction_id = interaction_id.as_deref().unwrap_or("n/a"),
@@ -748,15 +815,9 @@ pub async fn snap_float_ball(
         );
         return Ok(());
     }
-    let window_rect = float_state.last_rect.unwrap_or_else(|| {
-        current_float_ball_rect(&window).unwrap_or(FloatBallRect {
-            x: bounds.right - sizes.ball,
-            y: bounds.bottom - sizes.ball,
-            width: sizes.expanded_width,
-            height: sizes.expanded_height,
-        })
-    });
+    let window_rect = actual_window_rect(&window, &float_state)?;
     let ball_rect = ball_rect_from_window(window_rect, *float_state, sizes.ball);
+    let (bounds, shared) = monitor_for_ball(&areas, ball_rect);
     let edge_distances = float_ball_edge_distances(bounds, ball_rect);
 
     // Only snap when the ball center is within one ball diameter of any edge.
@@ -804,7 +865,11 @@ pub async fn snap_float_ball(
         float_state.expand_direction,
     );
 
-    let snapped_ball = collapsed_rect_from_ball(bounds, ball_rect, Some(anchor), sizes.ball);
+    let snapped_ball = keep_inside_shared_edges(
+        collapsed_rect_from_ball(bounds, ball_rect, Some(anchor), sizes.ball),
+        bounds,
+        shared,
+    );
     let target_rect =
         window_rect_for_state(snapped_ball.x, snapped_ball.y, direction, &sizes, false);
 
@@ -827,7 +892,7 @@ pub async fn snap_float_ball(
     Ok(())
 }
 
-/// Return the authoritative window position from state (not from the WM).
+/// Return the window position (see `actual_window_rect`).
 #[tauri::command]
 pub async fn get_float_ball_position(
     app: tauri::AppHandle,
@@ -835,7 +900,10 @@ pub async fn get_float_ball_position(
 ) -> Result<FloatBallPosition, String> {
     let state = app.state::<AppState>();
     let float_state = state.float_ball_state.read().await;
-    let rect = float_state.last_rect.ok_or("Float ball not initialized")?;
+    let rect = match app.get_webview_window("float-ball") {
+        Some(window) => actual_window_rect(&window, &float_state)?,
+        None => float_state.last_rect.ok_or("Float ball not initialized")?,
+    };
     tracing::debug!(
         interaction_id = interaction_id.as_deref().unwrap_or("n/a"),
         ?rect,
@@ -857,4 +925,104 @@ pub async fn get_float_ball_position(
         expanded: float_state.expanded,
         ball_offset_x: ball_offset,
     })
+}
+
+// ── Display watcher ─────────────────────────────────────────────────
+
+static DISPLAY_WATCH_GENERATION: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// Re-lay the ball out when displays change (plugged, unplugged, rearranged,
+/// rescaled, taskbar moved) or the OS moved/resized the window itself.
+/// Tauri has no display-change event, so this polls once a second while the
+/// ball exists: `available_monitors` plus one position read.
+// ponytail: 1 s poll; hook WM_DISPLAYCHANGE / NSApplicationDidChangeScreenParameters if latency matters.
+fn spawn_display_watch(app: tauri::AppHandle) {
+    use std::sync::atomic::Ordering;
+    let generation = DISPLAY_WATCH_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+    tauri::async_runtime::spawn(async move {
+        let mut last_displays = None;
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            if DISPLAY_WATCH_GENERATION.load(Ordering::Relaxed) != generation {
+                return;
+            }
+            let Some(window) = app.get_webview_window("float-ball") else {
+                return;
+            };
+            if let Err(error) = reconcile_float_ball(&app, &window, &mut last_displays).await {
+                tracing::debug!(error = %error, "float_ball display reconcile failed");
+            }
+        }
+    });
+}
+
+type DisplaySignature = (Vec<MonitorArea>, u64);
+
+async fn reconcile_float_ball(
+    app: &tauri::AppHandle,
+    window: &WebviewWindow,
+    last_displays: &mut Option<DisplaySignature>,
+) -> Result<(), String> {
+    let areas = monitor_areas(window)?;
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let displays = (areas.clone(), scale.to_bits());
+
+    let state = app.state::<AppState>();
+    let mut float_state = state.float_ball_state.write().await;
+    if float_state.dragging {
+        return Ok(());
+    }
+    let displays_changed = last_displays.as_ref().is_some_and(|d| *d != displays);
+    *last_displays = Some(displays);
+
+    let actual = actual_window_rect(window, &float_state)?;
+    let off = |a: i32, b: i32| (a - b).abs() > 2;
+    let moved_by_os = cfg!(not(target_os = "linux"))
+        && float_state.last_rect.is_some_and(|r| {
+            off(r.x, actual.x)
+                || off(r.y, actual.y)
+                || off(r.width, actual.width)
+                || off(r.height, actual.height)
+        });
+    if !displays_changed && !moved_by_os {
+        return Ok(());
+    }
+
+    let sizes = compute_scaled_sizes(scale);
+    let expanded = float_state.expanded;
+    let direction = float_state.expand_direction;
+    let ball_rect = ball_rect_from_window(actual, *float_state, sizes.ball);
+    let (bounds, shared) = monitor_for_ball(&areas, ball_rect);
+    let mut target = layout_float_ball_rect(
+        bounds,
+        ball_rect,
+        float_state.anchor,
+        expanded,
+        direction,
+        sizes,
+    );
+    if !expanded {
+        target = keep_inside_shared_edges(target, bounds, shared);
+    }
+    let target_ball = ball_rect_from_window(
+        target,
+        float_ball_state_for_layout(float_state.anchor, direction, expanded, 0),
+        sizes.ball,
+    );
+    let rect = window_rect_for_state(target_ball.x, target_ball.y, direction, &sizes, expanded);
+    tracing::info!(
+        displays_changed,
+        moved_by_os,
+        scale,
+        ?bounds,
+        ?shared,
+        ?actual,
+        ?rect,
+        anchor = ?float_state.anchor,
+        "float_ball display reconcile"
+    );
+    apply_and_store_rect(window, rect, &mut float_state, true, direction)?;
+    update_hit_region(window, direction, expanded, &sizes);
+    Ok(())
 }

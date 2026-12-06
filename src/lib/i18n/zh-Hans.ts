@@ -234,6 +234,7 @@ export const zhHans = {
     brandTheming: "品牌配色",
     glassEffect: "玻璃效果",
     cardDetails: "卡片详情",
+    shrinkImmediately: "立即缩小窗口",
 
     // Display
     display: "显示",

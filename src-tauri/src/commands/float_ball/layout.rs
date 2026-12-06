@@ -28,6 +28,12 @@ pub(crate) struct FloatBallState {
     /// Monotonic drag-move sequence so stale async IPC moves cannot override
     /// the final drag position or a subsequent snap.
     pub(crate) last_move_sequence: u64,
+    /// A drag is in progress; the display watcher leaves the window alone.
+    pub(crate) dragging: bool,
+    /// Windows: cursor offset from the window origin at drag start. Drag moves
+    /// follow the OS cursor, whose physical coordinates stay linear across
+    /// monitors with different DPI (WebView `screenX` does not).
+    pub(crate) drag_grab: Option<(i32, i32)>,
 }
 
 impl Default for FloatBallState {
@@ -42,6 +48,8 @@ impl Default for FloatBallState {
             expanded: false,
             last_rect: None,
             last_move_sequence: 0,
+            dragging: false,
+            drag_grab: None,
         }
     }
 }
@@ -134,6 +142,91 @@ impl FloatBallBounds {
             y.clamp(self.top, max)
         }
     }
+}
+
+impl FloatBallBounds {
+    fn contains(self, x: i32, y: i32) -> bool {
+        x >= self.left && x < self.right && y >= self.top && y < self.bottom
+    }
+
+    fn distance_sq(self, x: i32, y: i32) -> i64 {
+        let dx = (self.left - x).max(0).max(x - (self.right - 1)) as i64;
+        let dy = (self.top - y).max(0).max(y - (self.bottom - 1)) as i64;
+        dx * dx + dy * dy
+    }
+}
+
+/// One display: `full` is the whole monitor, `work` the area the ball lays out in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MonitorArea {
+    pub(crate) full: FloatBallBounds,
+    pub(crate) work: FloatBallBounds,
+}
+
+/// Edges of a monitor that touch another monitor. The ball may hang half off
+/// an outer edge, never off a shared one: its hidden half would show on the
+/// neighbour, and the window would straddle two monitors.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct SharedEdges {
+    pub(crate) left: bool,
+    pub(crate) right: bool,
+    pub(crate) top: bool,
+    pub(crate) bottom: bool,
+}
+
+/// The monitor under the point, else the nearest one. `None` only when empty.
+pub(crate) fn pick_monitor(monitors: &[MonitorArea], x: i32, y: i32) -> Option<usize> {
+    monitors
+        .iter()
+        .position(|m| m.full.contains(x, y))
+        .or_else(|| (0..monitors.len()).min_by_key(|&i| monitors[i].full.distance_sq(x, y)))
+}
+
+/// Which edges of `monitors[index]` border another monitor, checked at the
+/// ball's centre line.
+pub(crate) fn shared_edges(
+    monitors: &[MonitorArea],
+    index: usize,
+    ball_rect: FloatBallRect,
+) -> SharedEdges {
+    let m = monitors[index].full;
+    let cx = ball_rect.x + ball_rect.width / 2;
+    let cy = ball_rect.y + ball_rect.height / 2;
+    let other = |x: i32, y: i32| {
+        monitors
+            .iter()
+            .enumerate()
+            .any(|(i, o)| i != index && o.full.contains(x, y))
+    };
+    SharedEdges {
+        left: other(m.left - 1, cy),
+        right: other(m.right, cy),
+        top: other(cx, m.top - 1),
+        bottom: other(cx, m.bottom),
+    }
+}
+
+/// Pull a collapsed ball fully inside any edge it overhangs that is shared
+/// with another monitor.
+pub(crate) fn keep_inside_shared_edges(
+    rect: FloatBallRect,
+    bounds: FloatBallBounds,
+    shared: SharedEdges,
+) -> FloatBallRect {
+    let mut rect = rect;
+    if shared.left && rect.x < bounds.left {
+        rect.x = bounds.left;
+    }
+    if shared.right && rect.x + rect.width > bounds.right {
+        rect.x = bounds.right - rect.width;
+    }
+    if shared.top && rect.y < bounds.top {
+        rect.y = bounds.top;
+    }
+    if shared.bottom && rect.y + rect.height > bounds.bottom {
+        rect.y = bounds.bottom - rect.height;
+    }
+    rect
 }
 
 pub(crate) fn ball_rect_from_window(
@@ -396,6 +489,8 @@ pub(crate) fn float_ball_state_for_layout(
         expanded,
         last_rect: None,
         last_move_sequence,
+        dragging: false,
+        drag_grab: None,
     }
 }
 
@@ -804,6 +899,8 @@ mod tests {
             expanded: true,
             last_rect: None,
             last_move_sequence: 0,
+            dragging: false,
+            drag_grab: None,
         };
 
         let ball_rect = ball_rect_from_window(expanded_rect, state, 56);
@@ -994,5 +1091,75 @@ mod tests {
             "expanded rect right={} must be <= inner_bounds.right=592",
             rect.x + rect.width
         );
+    }
+
+    fn area(left: i32, top: i32, right: i32, bottom: i32) -> MonitorArea {
+        let full = FloatBallBounds {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        MonitorArea { full, work: full }
+    }
+
+    fn ball_at(x: i32, y: i32) -> FloatBallRect {
+        FloatBallRect {
+            x,
+            y,
+            width: 56,
+            height: 56,
+        }
+    }
+
+    #[test]
+    fn pick_monitor_uses_the_point_then_the_nearest_monitor() {
+        // Laptop on the left, external 1440p on the right, offset down.
+        let monitors = [area(0, 0, 1920, 1080), area(1920, -200, 4480, 1240)];
+        assert_eq!(pick_monitor(&monitors, 1919, 500), Some(0));
+        assert_eq!(pick_monitor(&monitors, 1920, 500), Some(1));
+        // Below the laptop but beside the external: nearest wins.
+        assert_eq!(pick_monitor(&monitors, 1900, 1200), Some(1));
+        assert_eq!(pick_monitor(&monitors, -50, 500), Some(0));
+        assert_eq!(pick_monitor(&[], 0, 0), None);
+    }
+
+    #[test]
+    fn shared_edges_detects_neighbours_at_the_ball_centre_line() {
+        let monitors = [area(0, 0, 1920, 1080), area(1920, 0, 3840, 1080)];
+        let edges = shared_edges(&monitors, 0, ball_at(1890, 500));
+        assert_eq!(
+            edges,
+            SharedEdges {
+                right: true,
+                ..SharedEdges::default()
+            }
+        );
+        let edges = shared_edges(&monitors, 1, ball_at(1920, 500));
+        assert!(edges.left && !edges.right);
+        // A monitor alone has no shared edges.
+        assert_eq!(
+            shared_edges(&monitors[..1], 0, ball_at(1890, 500)),
+            SharedEdges::default()
+        );
+    }
+
+    #[test]
+    fn snap_docks_fully_inside_a_shared_edge_but_half_out_of_an_outer_one() {
+        let monitors = [area(0, 0, 1920, 1080), area(1920, 0, 3840, 1080)];
+        let bounds = monitors[0].work;
+        let ball = ball_at(1880, 500);
+        let shared = shared_edges(&monitors, 0, ball);
+
+        let docked = collapsed_rect_from_ball(bounds, ball, Some(FloatBallAnchor::Right), 56);
+        let docked = keep_inside_shared_edges(docked, bounds, shared);
+        assert_eq!(docked.x, 1920 - 56);
+
+        let left = collapsed_rect_from_ball(bounds, ball, Some(FloatBallAnchor::Left), 56);
+        let left = keep_inside_shared_edges(left, bounds, shared);
+        #[cfg(not(target_os = "linux"))]
+        assert_eq!(left.x, -28);
+        #[cfg(target_os = "linux")]
+        assert_eq!(left.x, 0);
     }
 }

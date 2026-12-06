@@ -176,6 +176,7 @@ export interface Messages {
     brandTheming: string;
     glassEffect: string;
     cardDetails: string;
+    shrinkImmediately: string;
 
     // Display
     display: string;

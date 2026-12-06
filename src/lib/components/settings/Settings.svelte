@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CollapsibleRow from "./CollapsibleRow.svelte";
   import SettingsDisclosure from "./SettingsDisclosure.svelte";
   import { onMount, onDestroy } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
@@ -88,6 +89,7 @@
   let otelStatus = $state<ClaudeOtelStatus | null>(null);
   let otelSetup = $state<ClaudeOtelSetupState | null>(null);
   let otelExpanded = $state(false);
+  let resetWatchExpanded = $state(false);
   let otelScriptsExpanded = $state(false);
   let otelBusy = $state(false);
   let otelError = $state<string | null>(null);
@@ -791,17 +793,14 @@
         {$tr.settings.integrations}
       </div>
       <div class="card">
-        <button class="row collapsible-toggle" type="button" aria-expanded={cursorExpanded} onclick={() => (cursorExpanded = !cursorExpanded)}>
-          <span class="label"><ProviderLogo kind="cursor" size={13} class="cursor-icon" />Cursor</span>
-          <div class="collapsible-right">
+        <CollapsibleRow label="Cursor" open={cursorExpanded} onToggle={() => (cursorExpanded = !cursorExpanded)}>
+          {#snippet icon()}<ProviderLogo kind="cursor" size={13} class="cursor-icon" />{/snippet}
+          {#snippet right()}
             <span class="status status-{cursorStatusTone(cursorAuthStatus)}">
-              <span class="status-dot"></span>{cursorStatusLabel(cursorAuthStatus)}
+            <span class="status-dot"></span>{cursorStatusLabel(cursorAuthStatus)}
             </span>
-            <svg class="collapsible-chevron" class:open={cursorExpanded} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="6 9 12 15 18 9"></polyline>
-            </svg>
-          </div>
-        </button>
+          {/snippet}
+        </CollapsibleRow>
         <SettingsDisclosure open={cursorExpanded}>
           <div class="cursor-section">
             <label class="label" for="cursor-api-key">{$tr.settings.officialApiKey}</label>
@@ -820,14 +819,14 @@
             <div class="cursor-actions">
               <button
                 type="button"
-                class="secondary-btn"
+                class="btn secondary-btn"
                 onclick={openCursorDashboard}
               >
                 {$tr.settings.cursorFindKeyBtn}
               </button>
               <button
                 type="button"
-                class="secondary-btn"
+                class="btn secondary-btn"
                 onclick={disconnectCursorAuth}
               >
                 {$tr.settings.disconnect}
@@ -842,7 +841,7 @@
                 <div class="cursor-actions" style="margin-top: 6px;">
                   <button
                     type="button"
-                    class="secondary-btn"
+                    class="btn secondary-btn"
                     disabled={cursorRetrying}
                     onclick={openCursorAndRetry}
                   >
@@ -853,25 +852,17 @@
             {/if}
           </div>
         </SettingsDisclosure>
-        <button
-          class="row collapsible-toggle"
-          type="button"
-          aria-expanded={otelExpanded}
-          onclick={() => {
+        <CollapsibleRow label={$tr.settings.headlessClaudeCode} open={otelExpanded} onToggle={() => {
             otelExpanded = !otelExpanded;
             if (otelExpanded) refreshOtelStatus();
-          }}
-        >
-          <span class="label label-nowrap"><ProviderLogo kind="claude" size={13} class="cursor-icon" />{$tr.settings.headlessClaudeCode}</span>
-          <div class="collapsible-right">
+          }}>
+          {#snippet icon()}<ProviderLogo kind="claude" size={13} class="cursor-icon" />{/snippet}
+          {#snippet right()}
             <span class="status status-{otelView.tone}">
-              <span class="status-dot"></span>{otelView.label}
+            <span class="status-dot"></span>{otelView.label}
             </span>
-            <svg class="collapsible-chevron" class:open={otelExpanded} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="6 9 12 15 18 9"></polyline>
-            </svg>
-          </div>
-        </button>
+          {/snippet}
+        </CollapsibleRow>
         <SettingsDisclosure open={otelExpanded}>
           <div class="cursor-section">
             <div class="hint" style="margin-top: 0;">
@@ -884,9 +875,9 @@
             {#if otelError}<div class="cursor-message">{otelError}</div>{/if}
             <div class="cursor-actions" style="margin-top: 6px;">
               {#if otelActionLabel}
-                <button type="button" class="secondary-btn" disabled={otelBusy || (otelSetup?.state === "off" && !otelStatus?.listening)} onclick={toggleOtel}>{otelActionLabel}</button>
+                <button type="button" class="btn secondary-btn" disabled={otelBusy || (otelSetup?.state === "off" && !otelStatus?.listening)} onclick={toggleOtel}>{otelActionLabel}</button>
               {/if}
-              <button type="button" class="secondary-btn" onclick={() => (otelScriptsExpanded = !otelScriptsExpanded)}>
+              <button type="button" class="btn secondary-btn" onclick={() => (otelScriptsExpanded = !otelScriptsExpanded)}>
                 {$tr.settings.scriptsIsolateSettings}
               </button>
             </div>
@@ -895,21 +886,31 @@
                 {$tr.settings.scriptsIsolateHintBefore}<code>--setting-sources ""</code>{$tr.settings.scriptsIsolateHintMiddle}<code>settings.json</code>{$tr.settings.scriptsIsolateHintAfter}
               </div>
               <pre class="otel-snippet">{otelSnippet}</pre>
-              <button type="button" class="secondary-btn" onclick={copyOtelSnippet}>{otelCopied ? $tr.common.copied : $tr.common.copy}</button>
+              <button type="button" class="btn secondary-btn" onclick={copyOtelSnippet}>{otelCopied ? $tr.common.copied : $tr.common.copy}</button>
             </SettingsDisclosure>
           </div>
         </SettingsDisclosure>
-        <div class="row border">
-          <span class="label">{$tr.settings.codexResetWatch}</span>
-          <ToggleSwitch
-            label={$tr.settings.codexResetWatch}
-            checked={current.codexResetWatch}
-            onChange={(checked) => updateSetting("codexResetWatch", checked)}
-          />
-        </div>
-        <div class="hint reset-watch-hint">
-          {$tr.settings.codexResetWatchHint}
-        </div>
+        <CollapsibleRow label={$tr.settings.codexResetWatch} open={resetWatchExpanded} onToggle={() => (resetWatchExpanded = !resetWatchExpanded)}>
+          {#snippet icon()}<ProviderLogo kind="codex" size={13} class="cursor-icon" />{/snippet}
+          {#snippet right()}
+            <span class="status status-{current.codexResetWatch ? 'ok' : 'neutral'}">
+            <span class="status-dot"></span>{current.codexResetWatch ? $tr.permissions.status.on : $tr.permissions.status.off}
+            </span>
+          {/snippet}
+        </CollapsibleRow>
+        <SettingsDisclosure open={resetWatchExpanded}>
+          <div class="cursor-section">
+            <div class="hint" style="margin-top: 0;">{$tr.settings.codexResetWatchHint}</div>
+            <div class="row reset-watch-switch">
+              <span class="label">{$tr.permissions.status.enabled}</span>
+              <ToggleSwitch
+                label={$tr.settings.codexResetWatch}
+                checked={current.codexResetWatch}
+                onChange={(checked) => updateSetting("codexResetWatch", checked)}
+              />
+            </div>
+          </div>
+        </SettingsDisclosure>
       </div>
     </div>
 
@@ -970,9 +971,9 @@
         <div class="row border cache-row">
           <span class="label">{$tr.settings.cache}</span>
           <div class="cache-row-actions">
-            <button class="cache-btn" onclick={triggerImport} disabled={ioBusy}>{$tr.settings.importBtn}</button>
-            <button class="cache-btn" onclick={exportUsage} disabled={ioBusy}>{$tr.settings.exportBtn}</button>
-            <button class="cache-btn" class:done={resetStatus === "done"} class:error={resetStatus === "error"} onclick={resetCache}>
+            <button class="btn cache-btn" onclick={triggerImport} disabled={ioBusy}>{$tr.settings.importBtn}</button>
+            <button class="btn cache-btn" onclick={exportUsage} disabled={ioBusy}>{$tr.settings.exportBtn}</button>
+            <button class="btn cache-btn" class:done={resetStatus === "done"} class:error={resetStatus === "error"} onclick={resetCache}>
               {#if resetStatus === "done"}{$tr.settings.clearedDone}
               {:else if resetStatus === "error"}{$tr.settings.clearFailed}
               {:else}{$tr.settings.clearBtn}{/if}
@@ -996,7 +997,7 @@
           <span class="label">{$tr.settings.autoSync}</span>
           <div class="auto-export-right">
             <button
-              class="cache-btn auto-export-folder"
+              class="btn cache-btn auto-export-folder"
               type="button"
               title={current.autoExportFolder ?? $tr.settings.chooseFolderTitle}
               onclick={changeAutoExportFolder}
@@ -1090,15 +1091,15 @@
             <div class="value-group">
               {#if updateInstallError}
                 <span class="status status-warn"><span class="status-dot"></span>{$tr.settings.installFailed}</span>
-                <button class="update-btn primary" onclick={onInstallUpdate}>{$tr.common.retry}</button>
-                <button class="update-btn" onclick={onCancelUpdate}>{$tr.common.cancel}</button>
+                <button class="btn btn-primary update-btn" onclick={onInstallUpdate}>{$tr.common.retry}</button>
+                <button class="btn update-btn" onclick={onCancelUpdate}>{$tr.common.cancel}</button>
               {:else if updateInstalling}
                 <span class="value">{installingLabel}</span>
               {:else}
-                <button class="update-btn primary" onclick={onInstallUpdate}>
+                <button class="btn btn-primary update-btn" onclick={onInstallUpdate}>
                   {updateManualInstall ? $tr.settings.downloadUpdate : $tr.settings.installUpdate}
                 </button>
-                <button class="update-btn" onclick={onCancelUpdate}>{$tr.common.cancel}</button>
+                <button class="btn update-btn" onclick={onCancelUpdate}>{$tr.common.cancel}</button>
               {/if}
             </div>
           </div>
@@ -1116,14 +1117,7 @@
         {$tr.settings.privacyAndPermissions}
       </div>
       <div class="card">
-        <button class="row collapsible-toggle" type="button" aria-expanded={privacyExpanded} onclick={() => (privacyExpanded = !privacyExpanded)}>
-          <span class="label">{$tr.settings.permissions}</span>
-          <div class="collapsible-right">
-            <svg class="collapsible-chevron" class:open={privacyExpanded} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="6 9 12 15 18 9"></polyline>
-            </svg>
-          </div>
-        </button>
+        <CollapsibleRow label={$tr.settings.permissions} open={privacyExpanded} onToggle={() => (privacyExpanded = !privacyExpanded)} />
         <SettingsDisclosure open={privacyExpanded}>
           <div class="permissions-meta">
             <PermissionDisclosure mode="settings" onManage={handleManagePermission} />
@@ -1133,7 +1127,7 @@
     </div>
 
     <div class="quit-section">
-      <button type="button" class="quit-btn" onclick={() => invoke("quit_app")}>
+      <button type="button" class="btn btn-lg btn-danger quit-btn" onclick={() => invoke("quit_app")}>
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
           <polyline points="16 17 21 12 16 7"></polyline>
@@ -1147,7 +1141,7 @@
 
 <style>
   .settings {
-    height: 460px;
+    height: var(--subview-h);
     display: flex;
     flex-direction: column;
   }
@@ -1188,49 +1182,9 @@
   }
   .scroll::-webkit-scrollbar { display: none; }
 
-  .group {
-    margin-bottom: 8px;
-  }
-
   /* `.group-label` is defined globally in `src/app.css` so every
      settings group renders with the same heading weight and size. */
 
-  .card {
-    background: var(--surface-2);
-    border-radius: 8px;
-    overflow: hidden;
-  }
-
-  .card > :global(.block:first-child) {
-    border-top: none;
-  }
-
-  #settings-visibility .card > :global(.block > .collapsible-toggle) {
-    min-height: 36px;
-    padding: 10px 12px;
-    gap: 12px;
-  }
-
-  #settings-visibility :global(.collapsible-right) {
-    flex-shrink: 0;
-    gap: 8px;
-  }
-
-  .row {
-    padding: 7px 10px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 6px 10px;
-    flex-wrap: wrap;
-    min-width: 0;
-  }
-  .row.border {
-    border-bottom: 1px solid var(--border-subtle);
-  }
-  .row.center {
-    justify-content: center;
-  }
   .autostart-error-row {
     justify-content: flex-start;
     padding-top: 0;
@@ -1240,29 +1194,6 @@
     color: var(--ch-minus);
   }
 
-  .collapsible-toggle {
-    width: 100%;
-    text-align: left;
-    background: none;
-    border: none;
-    cursor: pointer;
-    user-select: none;
-  }
-  .collapsible-toggle:hover {
-    background: var(--surface-hover);
-  }
-  .collapsible-right {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .collapsible-chevron {
-    color: var(--t3);
-    transform: rotate(-90deg);
-  }
-  .collapsible-chevron.open {
-    transform: rotate(0deg);
-  }
   .cursor-section {
     padding: 8px 10px;
   }
@@ -1281,12 +1212,7 @@
   .secret-input:focus {
     border-color: color-mix(in srgb, var(--accent, #6366f1) 55%, var(--border));
   }
-  .hint {
-    margin-top: 5px;
-    font: 400 var(--fs-small)/1.35 var(--font-ui);
-    color: var(--t4);
-  }
-  .reset-watch-hint { margin-top: 0; padding: 0 12px 8px; }
+  .reset-watch-switch { padding: 6px 0 0; }
   .cursor-actions {
     display: flex;
     flex-wrap: wrap;
@@ -1316,24 +1242,6 @@
     gap: 10px;
   }
 
-  .label {
-    flex: 1 1 110px;
-    min-width: 0;
-    font: 400 var(--fs-label)/1 var(--font-ui);
-    color: var(--t1);
-  }
-
-  .label-nowrap {
-    flex: 0 0 auto;
-    white-space: nowrap;
-  }
-
-  .label :global(svg.cursor-icon) {
-    margin-right: 5px;
-    vertical-align: -2px;
-    opacity: 0.85;
-  }
-
   .value {
     font: 400 var(--fs-strong)/1 var(--font-ui);
     color: var(--t3);
@@ -1349,32 +1257,6 @@
     max-width: 100%;
   }
 
-  .status {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font: 500 var(--fs-body)/1 var(--font-ui);
-    padding-left: 2px;
-    transition: color 180ms ease;
-    min-width: 0;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .status-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: currentColor;
-    flex-shrink: 0;
-    opacity: 0.9;
-  }
-  .status-ok      { color: var(--ch-plus); }
-  .status-amber   { color: #E8A060; }
-  .status-warn    { color: var(--ch-minus); }
-  .status-neutral { color: var(--t3); }
-
   .refresh-btn {
     display: inline-flex;
     align-items: center;
@@ -1387,7 +1269,7 @@
     color: var(--t3);
     cursor: pointer;
     border-radius: 4px;
-    transition: color 120ms ease, background 120ms ease;
+    transition: color var(--t-fast) ease, background var(--t-fast) ease;
   }
   .refresh-btn:hover:not(:disabled) {
     color: var(--t1);
@@ -1500,20 +1382,6 @@
     font: 400 var(--fs-fine)/1 var(--font-ui);
     color: var(--t4);
   }
-  .cache-btn {
-    background: var(--surface-hover);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 2px 8px;
-    font: 400 var(--fs-fine)/1.2 var(--font-ui);
-    color: var(--t2);
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .cache-btn:hover {
-    color: var(--t1);
-    border-color: var(--t3);
-  }
   .cache-btn.done {
     color: var(--ch-plus);
   }
@@ -1537,45 +1405,6 @@
   .update-install-row .value-group {
     gap: 8px;
   }
-  .update-btn {
-    background: var(--surface-hover);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 2px 8px;
-    font: 400 var(--fs-fine)/1.2 var(--font-ui);
-    color: var(--t2);
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .update-btn:hover {
-    color: var(--t1);
-    border-color: var(--t3);
-  }
-  .update-btn.primary {
-    color: var(--accent);
-    border-color: var(--accent-soft);
-    font-weight: 600;
-  }
-  .update-btn.primary:hover {
-    background: var(--accent-soft);
-  }
-  .secondary-btn {
-    background: none;
-    border: 1px solid var(--border-subtle);
-    border-radius: 5px;
-    font: 400 var(--fs-small)/1 var(--font-ui);
-    color: var(--t3);
-    cursor: pointer;
-    padding: 5px 7px;
-  }
-  .secondary-btn:hover:not(:disabled) {
-    color: var(--t1);
-    background: var(--surface-hover);
-  }
-  .secondary-btn:disabled {
-    opacity: .55;
-    cursor: default;
-  }
 
   .quit-section {
     display: flex;
@@ -1583,22 +1412,4 @@
     padding: 12px 0 4px;
   }
 
-  .quit-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    background: none;
-    border: 1px solid var(--border-subtle);
-    border-radius: 6px;
-    font: 500 var(--fs-body)/1 var(--font-ui);
-    color: var(--t2);
-    cursor: pointer;
-    padding: 7px 14px;
-    transition: background var(--t-fast) ease, color var(--t-fast) ease, border-color var(--t-fast) ease;
-  }
-  .quit-btn:hover {
-    background: rgba(208, 104, 104, 0.1);
-    color: var(--ch-minus);
-    border-color: rgba(208, 104, 104, 0.3);
-  }
 </style>

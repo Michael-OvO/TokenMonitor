@@ -174,6 +174,7 @@ export const en = {
     brandTheming: "Brand Theming",
     glassEffect: "Glass Effect",
     cardDetails: "Card Details",
+    shrinkImmediately: "Shrink Instantly",
 
     // Display
     display: "Display",

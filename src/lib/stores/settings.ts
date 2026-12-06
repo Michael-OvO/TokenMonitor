@@ -55,6 +55,9 @@ export interface Settings {
   glassEffect: boolean;
   /** Detail line under the Cost and Tokens cards, and the File edits bar. */
   showCardDetails: boolean;
+  /** Windows: shrink the popover as soon as content shrinks, instead of holding
+   * its height until the pointer leaves (which keeps the tabs under the cursor). */
+  shrinkImmediately: boolean;
   /** Popover zoom: "auto" scales with the monitor's logical size; a number string fixes it. */
   displayScale: DisplayScaleSetting;
   floatBall: boolean;
@@ -195,6 +198,7 @@ const DEFAULTS: Settings = {
   },
   glassEffect: false,
   showCardDetails: true,
+  shrinkImmediately: false,
   displayScale: DEFAULT_DISPLAY_SCALE,
   floatBall: false,
   sshHosts: [],
@@ -496,6 +500,7 @@ export function normalizeSettings(saved?: Partial<Settings> | null): Settings {
     trayConfig: normalizeTrayConfig(saved?.trayConfig),
     glassEffect: normalizeBoolean(saved?.glassEffect, DEFAULTS.glassEffect),
     showCardDetails: normalizeBoolean(saved?.showCardDetails, DEFAULTS.showCardDetails),
+    shrinkImmediately: normalizeBoolean(saved?.shrinkImmediately, DEFAULTS.shrinkImmediately),
     displayScale: normalizeStringChoice(
       saved?.displayScale,
       SUPPORTED_DISPLAY_SCALES,
