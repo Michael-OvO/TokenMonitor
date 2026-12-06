@@ -63,14 +63,16 @@ impl ProbeForm {
         }
     }
 
-    /// The form to try after this one printed no rows. The legacy session
-    /// forms are only reached when the CLI rejects the stateless flags; a
-    /// logged-out CLI stops after at most two spawns, as it did before.
-    fn next(self, unknown_option: bool) -> Option<Self> {
-        match (self, unknown_option) {
-            (Self::SafeStateless, _) => Some(Self::Stateless),
-            (Self::Stateless, true) => Some(Self::Resume),
-            (Self::Resume, _) => Some(Self::CreateSession),
+    /// The form to try after this one printed no rows. `failed` is a rejected
+    /// flag or a failing exit. A CLI that ran the probe and printed no rows
+    /// (signed out, or an API-key login with no plan) is not asked again:
+    /// each spawn costs about 0.3 s of CPU. The legacy session forms are only
+    /// reached when the CLI rejects the stateless flags.
+    fn next(self, unknown_option: bool, failed: bool) -> Option<Self> {
+        match self {
+            Self::SafeStateless if unknown_option || failed => Some(Self::Stateless),
+            Self::Stateless if unknown_option => Some(Self::Resume),
+            Self::Resume => Some(Self::CreateSession),
             _ => None,
         }
     }
@@ -430,12 +432,13 @@ pub(super) fn parse_usage_output(output: &str, now: DateTime<Local>) -> Vec<Rate
 
 // ── Probe ──
 
-/// Run one probe and return its parsed rows, plus whether the CLI rejected a
-/// flag (`Error: unknown option '--safe-mode'`).
+/// Run one probe and return its parsed rows, whether the CLI rejected a flag
+/// (`Error: unknown option '--safe-mode'`), and whether it exited with a
+/// failure.
 async fn run_usage_command(
     cli: &PathBuf,
     form: ProbeForm,
-) -> Result<(Vec<RateLimitWindow>, bool), RateLimitFetchError> {
+) -> Result<(Vec<RateLimitWindow>, bool, bool), RateLimitFetchError> {
     let mut command = claude_command(cli);
     command.arg("-p").arg("/usage").args(form.args());
     command.stdout(std::process::Stdio::piped());
@@ -461,6 +464,7 @@ async fn run_usage_command(
     Ok((
         parse_usage_output(&String::from_utf8_lossy(&output.stdout), Local::now()),
         unknown_option,
+        !output.status.success(),
     ))
 }
 
@@ -470,7 +474,7 @@ pub(super) async fn fetch_claude_rate_limits_via_cli(
 
     let mut form = ProbeForm::from_u8(PROBE_FORM.load(Ordering::Relaxed));
     let windows = loop {
-        let (windows, unknown_option) = run_usage_command(&cli, form).await?;
+        let (windows, unknown_option, failed) = run_usage_command(&cli, form).await?;
         if !windows.is_empty() {
             // A fresh session only exists once; the next probe resumes it.
             let learned = match form {
@@ -480,7 +484,7 @@ pub(super) async fn fetch_claude_rate_limits_via_cli(
             PROBE_FORM.store(learned as u8, Ordering::Relaxed);
             break windows;
         }
-        match form.next(unknown_option) {
+        match form.next(unknown_option, failed) {
             Some(next) => form = next,
             None => break windows,
         }
@@ -653,14 +657,16 @@ Last 24h · 827 requests · 8 sessions
     #[test]
     fn probe_falls_back_to_a_session_only_when_the_cli_rejects_the_flags() {
         use ProbeForm::*;
-        assert_eq!(SafeStateless.next(false), Some(Stateless));
-        assert_eq!(SafeStateless.next(true), Some(Stateless));
-        // A logged-out CLI prints no rows either way; that must not start
-        // writing a transcript.
-        assert_eq!(Stateless.next(false), None);
-        assert_eq!(Stateless.next(true), Some(Resume));
-        assert_eq!(Resume.next(false), Some(CreateSession));
-        assert_eq!(CreateSession.next(false), None);
+        // A signed-out CLI runs the probe and prints no rows: one spawn, and
+        // no transcript.
+        assert_eq!(SafeStateless.next(false, false), None);
+        assert_eq!(SafeStateless.next(true, true), Some(Stateless));
+        assert_eq!(SafeStateless.next(false, true), Some(Stateless));
+        assert_eq!(Stateless.next(false, false), None);
+        assert_eq!(Stateless.next(false, true), None);
+        assert_eq!(Stateless.next(true, true), Some(Resume));
+        assert_eq!(Resume.next(false, false), Some(CreateSession));
+        assert_eq!(CreateSession.next(false, false), None);
         for form in [SafeStateless, Stateless, Resume, CreateSession] {
             assert_eq!(ProbeForm::from_u8(form as u8), form);
         }

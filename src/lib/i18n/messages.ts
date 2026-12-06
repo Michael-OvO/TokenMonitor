@@ -248,6 +248,7 @@ export interface Messages {
     showPercentages: string;
     format: string;
     showCostOption: string;
+    showIconOption: string;
     precision: string;
 
     // Integrations
@@ -301,6 +302,11 @@ export interface Messages {
     upToDate: string;
     notCheckedYet: string;
     channel: string;
+    channelKeyPrompt: (channel: string) => string;
+    channelKeyTrust: string;
+    channelKeyLabel: string;
+    channelKeyForget: string;
+    channelKeyUnavailable: (channel: string) => string;
     official: string;
     lastChecked: string;
     checkForUpdates: string;

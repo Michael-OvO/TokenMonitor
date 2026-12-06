@@ -34,6 +34,7 @@ function settings(overrides: Partial<Settings> = {}): Settings {
       percentageFormat: "compact",
       showCost: true,
       costPrecision: "full",
+      showIcon: true,
     },
     glassEffect: false,
     showCardDetails: true,

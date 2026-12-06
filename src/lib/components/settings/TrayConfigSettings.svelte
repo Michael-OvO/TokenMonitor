@@ -62,6 +62,10 @@
   });
 
   let previewBarProviders = $derived(current.trayConfig.barProviders ?? []);
+  // Like the tray itself: a hidden face comes back when nothing else would show.
+  let previewShowsIcon = $derived(
+    current.trayConfig.showIcon || (previewBarProviders.length === 0 && !titlePreview),
+  );
   let previewFloatBallBarProviders = $derived(current.trayConfig.floatBallBarProviders ?? []);
 
   // Both format previews show the same two providers so the options stay
@@ -167,11 +171,13 @@
           <span class="preview-label">{$tr.settings.menuBar}</span>
           <div class="tray-preview">
             <div class="tp-inner">
-              <svg class="tp-icon" width="14" height="14" viewBox="0 0 44 44" fill="none">
-                <circle cx="22" cy="22" r="20" fill="currentColor"/>
-                <circle cx="16" cy="23" r="3" fill="#262628"/>
-                <path d="M28 20l-4 3.5 4 3.5" stroke="#262628" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-              </svg>
+              {#if previewShowsIcon}
+                <svg class="tp-icon" width="14" height="14" viewBox="0 0 44 44" fill="none">
+                  <circle cx="22" cy="22" r="20" fill="currentColor"/>
+                  <circle cx="16" cy="23" r="3" fill="#262628"/>
+                  <path d="M28 20l-4 3.5 4 3.5" stroke="#262628" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+                </svg>
+              {/if}
               {#if previewBarProviders.length > 0}
                 <div class="tp-bars">
                   {#if previewBarProviders.length === 1}
@@ -301,8 +307,16 @@
       </div>
     </div>
 
-    <!-- Cost card -->
+    <!-- Icon and cost card -->
     <div class="section border-top">
+      <div class="row border">
+        <span class="label">{$tr.settings.showIconOption}</span>
+        <ToggleSwitch
+          label={$tr.settings.showIconOption}
+          checked={current.trayConfig.showIcon}
+          onChange={(checked) => handleTrayConfig("showIcon", checked)}
+        />
+      </div>
       <div class="row border">
         <span class="label">{$tr.settings.showCostOption}</span>
         <ToggleSwitch

@@ -56,9 +56,9 @@ $ErrorActionPreference = 'SilentlyContinue'
 $eventsDir  = '{events_dir}'
 $eventsFile = '{events_file}'
 
-if (-not (Test-Path $eventsDir)) {
-    New-Item -ItemType Directory -Force -Path $eventsDir | Out-Null
-}
+# .NET and -LiteralPath take the path as it is; -Path would read [ and ] in a
+# folder name as wildcards.
+[System.IO.Directory]::CreateDirectory($eventsDir) | Out-Null
 
 $payload = [Console]::In.ReadToEnd()
 if ([string]::IsNullOrEmpty($payload)) { $payload = '{}' }
@@ -66,7 +66,7 @@ $payload = $payload -replace "[\r\n]", ''
 
 $ts = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
 $line = '{"ts":"' + $ts + '","payload":' + $payload + '}'
-Add-Content -Path $eventsFile -Value $line -Encoding UTF8
+Add-Content -LiteralPath $eventsFile -Value $line -Encoding UTF8
 "#;
 
 /// Render the script with the events directory + file path templated in.
@@ -76,9 +76,34 @@ pub fn render(events_dir: &str, events_file: &str) -> String {
     } else {
         POSIX_SCRIPT
     };
+    let quote = if cfg!(target_os = "windows") {
+        powershell_single_quoted
+    } else {
+        sh_double_quoted
+    };
     template
-        .replace("{events_dir}", events_dir)
-        .replace("{events_file}", events_file)
+        .replace("{events_dir}", &quote(events_dir))
+        .replace("{events_file}", &quote(events_file))
+}
+
+/// Escape `value` for the inside of a double-quoted `sh` string, where `"`,
+/// `$`, a backtick and `\` would otherwise end the string or run a command.
+/// A path without those characters comes back unchanged.
+fn sh_double_quoted(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        if matches!(c, '"' | '$' | '`' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Escape `value` for the inside of a single-quoted PowerShell string, where
+/// only `'` is special (a user folder such as `O'Brien`).
+fn powershell_single_quoted(value: &str) -> String {
+    value.replace('\'', "''")
 }
 
 /// The exact command string TokenMonitor writes into Claude Code's
@@ -97,7 +122,7 @@ pub fn settings_command(script_path: &str) -> String {
     } else {
         // Quote the path so spaces survive the shell parse. `sh` is universally
         // available on macOS/Linux and avoids depending on the user's $SHELL.
-        format!("sh \"{}\"", script_path)
+        format!("sh \"{}\"", sh_double_quoted(script_path))
     }
 }
 
@@ -128,6 +153,20 @@ mod tests {
         assert!(
             !script.contains("{{") && !script.contains("}}"),
             "rendered script must not contain doubled braces — they would be emitted literally to the events file"
+        );
+    }
+
+    #[test]
+    fn sh_quoting_neutralizes_command_characters() {
+        assert_eq!(sh_double_quoted("/tmp/plain dir"), "/tmp/plain dir");
+        assert_eq!(sh_double_quoted(r#"/a"$(x)`y`\"#), r#"/a\"\$(x)\`y\`\\"#);
+    }
+
+    #[test]
+    fn powershell_quoting_doubles_apostrophes() {
+        assert_eq!(
+            powershell_single_quoted(r"C:\Users\O'Brien"),
+            r"C:\Users\O''Brien"
         );
     }
 

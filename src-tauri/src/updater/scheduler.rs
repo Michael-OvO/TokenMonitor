@@ -64,6 +64,9 @@ pub fn build_updater_for_channel<R: Runtime>(
     app: &AppHandle<R>,
     channel: &str,
 ) -> Result<tauri_plugin_updater::Updater, String> {
+    if !channel.is_empty() && !super::channels::is_valid_channel(channel) {
+        return Err(format!("Invalid update channel: {channel}"));
+    }
     let endpoint = channel_endpoint(channel);
     let url: url::Url = endpoint
         .parse()
@@ -72,11 +75,15 @@ pub fn build_updater_for_channel<R: Runtime>(
     builder = builder.endpoints(vec![url]).map_err(|e| e.to_string())?;
 
     if channel != "main" && !channel.is_empty() {
-        if let Ok(app_data) = app.path().app_data_dir() {
-            if let Some(pubkey) = super::channels::load_cached_pubkey(&app_data, channel) {
-                builder = builder.pubkey(pubkey);
-            }
-        }
+        // A fork's updates are checked against the key the user confirmed for
+        // it, and nothing else.
+        let pubkey = app
+            .path()
+            .app_data_dir()
+            .ok()
+            .and_then(|dir| super::channels::load_cached_pubkey(&dir, channel))
+            .ok_or_else(|| format!("No confirmed signing key for {channel}"))?;
+        builder = builder.pubkey(pubkey.trim());
     }
 
     builder.build().map_err(|e| e.to_string())
@@ -90,8 +97,12 @@ pub async fn run_check<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         let guard = state.updater.read().await;
         guard.update_channel.clone()
     };
-    let updater = build_updater_for_channel(app, &channel)?;
-    let check_result = updater.check().await;
+    // A channel whose updater can't be built is reported like a failed check,
+    // so the popover says why.
+    let check_result = match build_updater_for_channel(app, &channel) {
+        Ok(updater) => updater.check().await.map_err(|e| e.to_string()),
+        Err(e) => Err(e),
+    };
 
     let state = app.state::<AppState>();
     let mut guard = state.updater.write().await;

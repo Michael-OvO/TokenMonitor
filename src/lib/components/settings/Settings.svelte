@@ -21,8 +21,8 @@
     formatExportSummary,
     formatImportSummary,
   } from "../../stores/usageIo.js";
-  import { updaterStore, checkNow, setAutoCheck, setChannel, discoverChannels, fetchChannelPubkey, installUpdate, dismissBanner } from "../../stores/updater.js";
-  import type { ChannelInfo } from "../../stores/updater.js";
+  import { updaterStore, checkNow, setAutoCheck, setChannel, discoverChannels, fetchChannelPubkey, trustChannelPubkey, forgetChannelPubkey, releasePageUrl, installUpdate, dismissBanner } from "../../stores/updater.js";
+  import type { ChannelInfo, ChannelKey } from "../../stores/updater.js";
   import { isMacOS } from "../../utils/platform.js";
   import type { PermissionSurfaceId } from "../../permissions/surfaces.js";
   import { currencySymbol, formatRelativeTimestamp } from "../../utils/format.js";
@@ -62,7 +62,8 @@
   let channelsLoading = $state(false);
 
   async function loadChannels() {
-    if (channels.length > 0 || channelsLoading) return;
+    // A list with only the official channel may be a failed lookup: ask again.
+    if (channels.length > 1 || channelsLoading) return;
     channelsLoading = true;
     try {
       channels = await discoverChannels();
@@ -72,15 +73,88 @@
     channelsLoading = false;
   }
 
-  async function onChannelChange(channelId: string) {
-    if (channelId !== "main") {
-      try {
-        await fetchChannelPubkey(channelId);
-      } catch {
-        // pubkey fetch failed — user is warned by update check later
-      }
+  // A fork picked in the selector whose signing key the user has not confirmed yet.
+  let pendingChannel = $state<{ id: string; key: ChannelKey | null } | null>(null);
+  // The confirmed key of a fork channel, shown while that channel is selected.
+  let confirmedKey = $state<{ id: string; key: ChannelKey } | null>(null);
+  let channelError = $state<string | null>(null);
+  let channelBusy = $state(false);
+  let selectedChannel = $derived(pendingChannel?.id ?? $updaterStore.updateChannel);
+  // The selected channel stays in the list even when the lookup did not return it.
+  let channelOptions = $derived(
+    channels.some((ch) => ch.id === selectedChannel)
+      ? channels.map((ch) => ({ id: ch.id, label: ch.label }))
+      : [
+          ...channels.map((ch) => ({ id: ch.id, label: ch.label })),
+          { id: selectedChannel, label: selectedChannel === "main" ? $tr.settings.official : selectedChannel },
+        ],
+  );
+
+  /** Whether `channelId` can be used now; a fork with an unconfirmed key asks first. */
+  async function channelIsTrusted(channelId: string): Promise<boolean> {
+    if (channelId === "main") {
+      pendingChannel = null;
+      return true;
     }
-    await setChannel(channelId);
+    pendingChannel = { id: channelId, key: null };
+    let key: ChannelKey;
+    try {
+      key = await fetchChannelPubkey(channelId);
+    } catch {
+      if (pendingChannel?.id === channelId) {
+        pendingChannel = null;
+        channelError = $tr.settings.channelKeyUnavailable(channelId);
+      }
+      return false;
+    }
+    if (pendingChannel?.id !== channelId) return false;
+    if (!key.trusted) {
+      pendingChannel = { id: channelId, key };
+      return false;
+    }
+    pendingChannel = null;
+    confirmedKey = { id: channelId, key };
+    return true;
+  }
+
+  async function onChannelChange(channelId: string) {
+    channelError = null;
+    if (!(await channelIsTrusted(channelId))) return;
+    try {
+      await setChannel(channelId);
+    } catch (e) {
+      channelError = String(e);
+    }
+  }
+
+  async function trustPendingChannel() {
+    const pending = pendingChannel;
+    if (!pending?.key || channelBusy) return;
+    channelBusy = true;
+    try {
+      await trustChannelPubkey(pending.id, pending.key.pubkey);
+      await setChannel(pending.id);
+      confirmedKey = { id: pending.id, key: { ...pending.key, trusted: true } };
+    } catch (e) {
+      channelError = String(e);
+    } finally {
+      channelBusy = false;
+      if (pendingChannel?.id === pending.id) pendingChannel = null;
+    }
+  }
+
+  async function forgetChannelKey(channelId: string) {
+    if (channelBusy) return;
+    channelBusy = true;
+    channelError = null;
+    try {
+      await forgetChannelPubkey(channelId);
+      confirmedKey = null;
+    } catch (e) {
+      channelError = String(e);
+    } finally {
+      channelBusy = false;
+    }
   }
 
   let cursorAuthStatus = $state<CursorAuthStatus | null>(null);
@@ -168,6 +242,9 @@
 
 
   onMount(() => {
+    // A fork channel shows its key; one kept from a build that never asked
+    // gets the question now.
+    if ($updaterStore.updateChannel !== "main") void channelIsTrusted($updaterStore.updateChannel);
     getVersion().then((v) => { appVersion = v; }).catch((e) => logger.debug("settings", `getVersion failed: ${e}`));
     refreshCursorAuthStatus();
     refreshOtelStatus();
@@ -553,9 +630,7 @@
     const s = $updaterStore;
     if (!s.available) return;
     if (updateManualInstall) {
-      await openUrl(
-        `https://github.com/Michael-OvO/TokenMonitor/releases/tag/v${s.available.version}`,
-      );
+      await openUrl(releasePageUrl(s.updateChannel, s.available.version));
       await dismissBanner();
       return;
     }
@@ -1044,24 +1119,42 @@
           <span class="label">{$tr.settings.channel}</span>
           <select
             class="channel-select"
-            value={$updaterStore.updateChannel}
+            value={selectedChannel}
+            disabled={channelBusy}
             onfocus={loadChannels}
             onchange={(e) => onChannelChange((e.target as HTMLSelectElement).value)}
           >
-            {#if channels.length === 0}
-              <option value={$updaterStore.updateChannel}>
-                {$updaterStore.updateChannel === "main" ? $tr.settings.official : $updaterStore.updateChannel}
-              </option>
-            {:else}
-              {#each channels as ch (ch.id)}
-                <option value={ch.id}>{ch.label}</option>
-              {/each}
-            {/if}
+            {#each channelOptions as ch (ch.id)}
+              <option value={ch.id} selected={ch.id === selectedChannel}>{ch.label}</option>
+            {/each}
           </select>
-          {#if channelsLoading}
+          {#if channelsLoading || (pendingChannel && !pendingChannel.key)}
             <span class="channel-loading">...</span>
           {/if}
         </div>
+        {#if pendingChannel?.key}
+          <div class="channel-key border">
+            <div class="cursor-message">{$tr.settings.channelKeyPrompt(pendingChannel.id)}</div>
+            <code class="channel-fingerprint">{pendingChannel.key.fingerprint}</code>
+            <div class="channel-key-actions">
+              <button type="button" class="btn secondary-btn" disabled={channelBusy} onclick={() => (pendingChannel = null)}>{$tr.common.cancel}</button>
+              <button type="button" class="btn secondary-btn" disabled={channelBusy} onclick={trustPendingChannel}>{$tr.settings.channelKeyTrust}</button>
+            </div>
+          </div>
+        {:else if confirmedKey && !pendingChannel && confirmedKey.id === $updaterStore.updateChannel}
+          <div class="channel-key border">
+            <span class="label">{$tr.settings.channelKeyLabel}</span>
+            <code class="channel-fingerprint">{confirmedKey.key.fingerprint}</code>
+            <div class="channel-key-actions">
+              <button type="button" class="btn secondary-btn" disabled={channelBusy} onclick={() => forgetChannelKey($updaterStore.updateChannel)}>{$tr.settings.channelKeyForget}</button>
+            </div>
+          </div>
+        {/if}
+        {#if channelError}
+          <div class="channel-key border">
+            <div class="cursor-message">{channelError}</div>
+          </div>
+        {/if}
         <div class="row border">
           <span class="label">{$tr.settings.lastChecked}</span>
           <div class="value-group">
@@ -1377,6 +1470,23 @@
   }
   .channel-select:focus {
     border-color: var(--t3);
+  }
+  .channel-key {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 12px;
+  }
+  .channel-fingerprint {
+    font: 400 var(--fs-small)/1.5 ui-monospace, monospace;
+    color: var(--t1);
+    word-break: break-all;
+    user-select: text;
+  }
+  .channel-key-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
   }
   .channel-loading {
     font: 400 var(--fs-fine)/1 var(--font-ui);

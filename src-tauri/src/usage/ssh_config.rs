@@ -234,8 +234,10 @@ fn split_directive(line: &str) -> Option<(&str, &str)> {
 
 /// Expand `~` in a path to the home directory.
 fn expand_tilde(path: &str, home: &Path) -> PathBuf {
-    if path.starts_with("~/") || path == "~" {
-        home.join(&path[2..])
+    if path == "~" {
+        home.to_path_buf()
+    } else if let Some(rest) = path.strip_prefix("~/") {
+        home.join(rest)
     } else {
         PathBuf::from(path)
     }
@@ -246,8 +248,10 @@ fn resolve_include_path(value: &str, config_dir: &Path, home: &Path) -> Vec<Stri
     value
         .split_whitespace()
         .map(|token| {
-            let expanded = if token.starts_with("~/") || token == "~" {
-                home.join(&token[2..]).to_string_lossy().to_string()
+            let expanded = if token == "~" {
+                home.to_string_lossy().to_string()
+            } else if let Some(rest) = token.strip_prefix("~/") {
+                home.join(rest).to_string_lossy().to_string()
             } else if !Path::new(token).is_absolute() {
                 config_dir.join(token).to_string_lossy().to_string()
             } else {
@@ -488,5 +492,22 @@ Host myhost
         assert_eq!(hosts.len(), 1);
         assert_eq!(hosts[0].hostname, "first.example.com");
         assert_eq!(hosts[0].port, 2222);
+    }
+}
+
+#[cfg(test)]
+mod tilde_tests {
+    use super::expand_tilde;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_bare_tilde_is_the_home_directory() {
+        let home = Path::new("/home/u");
+        assert_eq!(expand_tilde("~", home), PathBuf::from("/home/u"));
+        assert_eq!(
+            expand_tilde("~/.ssh/x", home),
+            PathBuf::from("/home/u/.ssh/x")
+        );
+        assert_eq!(expand_tilde("/etc/x", home), PathBuf::from("/etc/x"));
     }
 }

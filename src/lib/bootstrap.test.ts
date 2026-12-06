@@ -50,6 +50,7 @@ function makeSettings(overrides: Partial<Settings> = {}): Settings {
       percentageFormat: 'compact',
       showCost: true,
       costPrecision: 'full',
+      showIcon: true,
     },
     glassEffect: true,
     showCardDetails: true,

@@ -195,6 +195,7 @@ const DEFAULTS: Settings = {
     percentageFormat: 'compact',
     showCost: true,
     costPrecision: 'full',
+    showIcon: true,
   },
   glassEffect: false,
   showCardDetails: true,
@@ -457,6 +458,7 @@ function normalizeTrayConfig(trayConfig?: Partial<TrayConfig> | null): TrayConfi
       DEFAULTS.trayConfig.percentageFormat,
     ),
     showCost: normalizeBoolean(trayConfig?.showCost, DEFAULTS.trayConfig.showCost),
+    showIcon: normalizeBoolean(trayConfig?.showIcon, DEFAULTS.trayConfig.showIcon),
     costPrecision: normalizeStringChoice(
       trayConfig?.costPrecision,
       SUPPORTED_COST_PRECISIONS,

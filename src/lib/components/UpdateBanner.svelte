@@ -5,6 +5,7 @@
     installUpdate,
     skipVersion,
     dismissBanner,
+    releasePageUrl,
   } from "../stores/updater.js";
   import { openUrl } from "@tauri-apps/plugin-opener";
 
@@ -24,9 +25,7 @@
 
   async function onUpdate() {
     if (manualInstall && available) {
-      await openUrl(
-        `https://github.com/Michael-OvO/TokenMonitor/releases/tag/v${available.version}`,
-      );
+      await openUrl(releasePageUrl(snapshot.updateChannel, available.version));
       await dismissBanner();
       return;
     }

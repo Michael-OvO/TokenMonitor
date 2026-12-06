@@ -79,7 +79,6 @@ recompiles dependencies; subsequent builds retain their incremental cache.
 │       ├── platform/              OS-specific window behavior
 │       ├── rate_limits/           Provider rate-limit integrations
 │       ├── secrets/               Keyring-backed credential access
-│       ├── single_instance/       Process ownership and focus protocol
 │       ├── stats/                 Change and subagent aggregation
 │       ├── statusline/            Claude statusline installation
 │       ├── tray/                  Native tray rendering
