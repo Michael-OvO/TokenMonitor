@@ -1125,7 +1125,7 @@
             onchange={(e) => onChannelChange((e.target as HTMLSelectElement).value)}
           >
             {#each channelOptions as ch (ch.id)}
-              <option value={ch.id}>{ch.label}</option>
+              <option value={ch.id} selected={ch.id === selectedChannel}>{ch.label}</option>
             {/each}
           </select>
           {#if channelsLoading || (pendingChannel && !pendingChannel.key)}
