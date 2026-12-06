@@ -88,6 +88,7 @@
   let otelStatus = $state<ClaudeOtelStatus | null>(null);
   let otelSetup = $state<ClaudeOtelSetupState | null>(null);
   let otelExpanded = $state(false);
+  let resetWatchExpanded = $state(false);
   let otelScriptsExpanded = $state(false);
   let otelBusy = $state(false);
   let otelError = $state<string | null>(null);
@@ -899,17 +900,35 @@
             </SettingsDisclosure>
           </div>
         </SettingsDisclosure>
-        <div class="row border">
-          <span class="label">{$tr.settings.codexResetWatch}</span>
-          <ToggleSwitch
-            label={$tr.settings.codexResetWatch}
-            checked={current.codexResetWatch}
-            onChange={(checked) => updateSetting("codexResetWatch", checked)}
-          />
-        </div>
-        <div class="hint reset-watch-hint">
-          {$tr.settings.codexResetWatchHint}
-        </div>
+        <button
+          class="row collapsible-toggle"
+          type="button"
+          aria-expanded={resetWatchExpanded}
+          onclick={() => (resetWatchExpanded = !resetWatchExpanded)}
+        >
+          <span class="label label-nowrap"><ProviderLogo kind="codex" size={13} class="cursor-icon" />{$tr.settings.codexResetWatch}</span>
+          <div class="collapsible-right">
+            <span class="status status-{current.codexResetWatch ? 'ok' : 'neutral'}">
+              <span class="status-dot"></span>{current.codexResetWatch ? $tr.permissions.status.on : $tr.permissions.status.off}
+            </span>
+            <svg class="collapsible-chevron" class:open={resetWatchExpanded} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </div>
+        </button>
+        <SettingsDisclosure open={resetWatchExpanded}>
+          <div class="cursor-section">
+            <div class="hint" style="margin-top: 0;">{$tr.settings.codexResetWatchHint}</div>
+            <div class="row reset-watch-switch">
+              <span class="label">{$tr.permissions.status.enabled}</span>
+              <ToggleSwitch
+                label={$tr.settings.codexResetWatch}
+                checked={current.codexResetWatch}
+                onChange={(checked) => updateSetting("codexResetWatch", checked)}
+              />
+            </div>
+          </div>
+        </SettingsDisclosure>
       </div>
     </div>
 
@@ -1286,7 +1305,7 @@
     font: 400 var(--fs-small)/1.35 var(--font-ui);
     color: var(--t4);
   }
-  .reset-watch-hint { margin-top: 0; padding: 0 12px 8px; }
+  .reset-watch-switch { padding: 6px 0 0; }
   .cursor-actions {
     display: flex;
     flex-wrap: wrap;
