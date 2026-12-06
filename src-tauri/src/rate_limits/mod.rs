@@ -434,12 +434,21 @@ fn keep_probed_resets(
 /// Deliberately does *not* gate the CLI path: the 429 belongs to the API
 /// endpoint we call directly, and Claude Code asking on its own behalf is
 /// unaffected by it.
+///
+/// The held reading is stamped with this attempt, as a failed API call is:
+/// the CLI has just been tried, and with the old timestamp it never looked
+/// fresh again, so every refresh of the cooldown spawned the CLI anew (two
+/// processes each 30 s tick, for up to an hour).
 fn oauth_cooldown_hold(
     cached: Option<&ProviderRateLimits>,
     now: DateTime<Utc>,
 ) -> Option<ProviderRateLimits> {
     let cached = cached?;
-    provider_cooldown_is_active(cached, now).then(|| mark_rate_limits_stale(cached.clone()))
+    provider_cooldown_is_active(cached, now).then(|| {
+        let mut held = mark_rate_limits_stale(cached.clone());
+        held.fetched_at = now.to_rfc3339();
+        held
+    })
 }
 
 /// The two sources that know every Claude window: `claude -p "/usage"`
@@ -1377,6 +1386,51 @@ mod tests {
 
         let held = oauth_cooldown_hold(Some(&cached), now).expect("OAuth must be held back");
         assert!(held.stale);
+    }
+
+    #[test]
+    fn a_held_reading_holds_off_the_next_cli_probe() {
+        let now = Utc::now();
+        let mut cached = make_provider_with_windows(
+            &(now - Duration::minutes(10)).to_rfc3339(),
+            vec![sample_window()],
+        );
+        cached.error = Some("Usage API returned 429 Too Many Requests".to_string());
+        cached.cooldown_until = Some((now + Duration::minutes(50)).to_rfc3339());
+        assert!(!is_fresh(
+            Some(&cached),
+            CLAUDE_MIN_REFETCH_SECS,
+            now,
+            false
+        ));
+
+        // The CLI failed and the API is cooling down: the next refresh, 30 s
+        // on, must find the reading fresh instead of spawning the CLI again.
+        let held = oauth_cooldown_hold(Some(&cached), now).expect("OAuth must be held back");
+        let next_tick = now + Duration::seconds(30);
+        assert!(is_fresh(
+            Some(&held),
+            CLAUDE_MIN_REFETCH_SECS,
+            next_tick,
+            false
+        ));
+
+        // With no windows left it is an error-only payload, retried sooner.
+        cached.windows.clear();
+        let held = oauth_cooldown_hold(Some(&cached), now).expect("OAuth must be held back");
+        assert!(is_fresh(
+            Some(&held),
+            CLAUDE_MIN_REFETCH_SECS,
+            next_tick,
+            false
+        ));
+        let later = now + Duration::seconds(ERROR_RETRY_SECS);
+        assert!(!is_fresh(
+            Some(&held),
+            CLAUDE_MIN_REFETCH_SECS,
+            later,
+            false
+        ));
     }
 
     #[test]
