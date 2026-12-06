@@ -833,6 +833,11 @@ impl ArchiveManager {
         // Merge imported records and track the latest completed imported hour.
         let mut max_completed: Option<ArchiveFrontier> = None;
         for r in records {
+            // `d` names the month file on disk; an imported row with anything
+            // but a real day could point that path outside the archive.
+            if !is_archive_day(&r.d) || r.h > 23 {
+                continue;
+            }
             stats.seen += 1;
             let key = r.bucket_key();
             match buckets.get_mut(&key) {
@@ -863,7 +868,7 @@ impl ArchiveManager {
         stats.new_buckets = buckets.len().saturating_sub(existing_keys.len());
         stats.deduped = stats.seen.saturating_sub(stats.new_buckets);
 
-        if !records.is_empty() {
+        if stats.seen > 0 {
             self.rewrite_source(source_key, buckets.values());
         }
 
@@ -887,7 +892,10 @@ impl ArchiveManager {
         }
         let mut by_month: HashMap<String, String> = HashMap::new();
         for r in records {
-            let month = r.d.get(..7).unwrap_or(&r.d).to_string();
+            if !is_archive_day(&r.d) {
+                continue;
+            }
+            let month = r.d[..7].to_string();
             match serde_json::to_string(r) {
                 Ok(line) => {
                     let buf = by_month.entry(month).or_default();
@@ -1163,12 +1171,35 @@ impl ArchiveManager {
     }
 
     fn source_dir(&self, source_key: &str) -> PathBuf {
+        // Callers validate the key; a name that is not one plain directory
+        // still must not leave the archive.
+        let plain = |name: &str| {
+            !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
+        };
         match source_key.split_once(':') {
-            Some(("local", provider)) => self.base_dir.join("local").join(provider),
-            Some(("device", alias)) => self.base_dir.join("devices").join(alias),
-            _ => self.base_dir.join("other").join(source_key),
+            Some(("local", provider)) if plain(provider) => {
+                self.base_dir.join("local").join(provider)
+            }
+            Some(("device", alias)) if plain(alias) => self.base_dir.join("devices").join(alias),
+            None if plain(source_key) => self.base_dir.join("other").join(source_key),
+            _ => self.base_dir.join("other").join("invalid"),
         }
     }
+}
+
+/// Whether `d` is a plain `YYYY-MM-DD` day, the only shape a record's date may
+/// have before it is used to name a month file.
+fn is_archive_day(d: &str) -> bool {
+    let b = d.as_bytes();
+    b.len() == 10
+        && b.iter().enumerate().all(|(i, c)| {
+            if i == 4 || i == 7 {
+                *c == b'-'
+            } else {
+                c.is_ascii_digit()
+            }
+        })
+        && NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2036,5 +2067,27 @@ mod tests {
         assert!(local_cursor
             .iter()
             .any(|r| r.h == 10 && r.input_tokens == 50));
+    }
+}
+
+#[cfg(test)]
+mod day_tests {
+    use super::is_archive_day;
+
+    #[test]
+    fn only_a_real_day_names_a_month_file() {
+        assert!(is_archive_day("2026-04-09"));
+        for bad in [
+            "-202-01-01",
+            "000001-1-1",
+            "../pwn",
+            "/tmp/a你/../../evil",
+            "2026-13-01",
+            "2026-04-9",
+            "2026/04/09",
+            "",
+        ] {
+            assert!(!is_archive_day(bad), "{bad}");
+        }
     }
 }

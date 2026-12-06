@@ -2312,13 +2312,12 @@ impl UsageParser {
         // A listing is kept only for a root that existed when it was walked;
         // frozen, the sweep revalidates it, so the root needs no stat here.
         let frozen = self.listings_frozen.load(Ordering::SeqCst);
-        if !(frozen
+        let listed = frozen
             && self
                 .root_file_lists
                 .lock()
-                .is_ok_and(|cache| cache.contains_key(&cache_key)))
-            && !dir.exists()
-        {
+                .is_ok_and(|cache| cache.contains_key(&cache_key));
+        if !listed && !dir.exists() {
             return (Arc::from(Vec::<PathBuf>::new()), None, false);
         }
 

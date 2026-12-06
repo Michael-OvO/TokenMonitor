@@ -450,6 +450,42 @@ describe("createResizeOrchestrator", () => {
     orchestrator.destroy();
   });
 
+  it("keeps a pinned window's height while the chart detail panel is open", async () => {
+    const windowStub = installWindowStub(320);
+    const { runNextFrame } = installRafStub();
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const popEl = createPopEl(320);
+    const invoke = vi.fn((_cmd: string, args: Record<string, unknown>) => {
+      windowStub.innerHeight = args.height as number;
+      return Promise.resolve();
+    });
+    const orchestrator = createTestOrchestrator({
+      invoke,
+      popEl: popEl.element,
+    });
+
+    orchestrator.markInitialContentReady();
+    orchestrator.setChartHoverPinned(true);
+    await flushMicrotasks();
+
+    // A bottom-anchored window growing would move the bar under the pointer:
+    // the panel opens into the scrolling content and the window stays.
+    orchestrator.setChartHoverActive(true, 80);
+    // No follow loop is started for the unroll...
+    expect(() => runNextFrame(0)).toThrow();
+    // ...and the taller content does not grow the window either.
+    for (const [at, height] of [[32, 362], [80, 384], [144, 384]]) {
+      popEl.setHeight(height);
+      now = at;
+      orchestrator.resizeToContent("observer");
+      await flushMicrotasks();
+    }
+    expect(invoke).not.toHaveBeenCalled();
+
+    orchestrator.destroy();
+  });
+
   it("follows the chart detail panel as it rolls up instead of snapping after it vanishes", async () => {
     const windowStub = installWindowStub(384);
     const { runNextFrame } = installRafStub();

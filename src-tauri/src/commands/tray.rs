@@ -44,6 +44,10 @@ pub struct TrayConfig {
     pub percentage_format: PercentageFormat,
     pub show_cost: bool,
     pub cost_precision: CostPrecision,
+    /// The face in the tray icon. Off, the icon is the bars alone, and on
+    /// macOS the title alone when there are no bars.
+    #[serde(default = "crate::usage::ssh_remote::default_true")]
+    pub show_icon: bool,
 }
 
 impl Default for TrayConfig {
@@ -65,6 +69,7 @@ impl Default for TrayConfig {
             percentage_format: PercentageFormat::Compact,
             show_cost: true,
             cost_precision: CostPrecision::Full,
+            show_icon: true,
         }
     }
 }
@@ -370,8 +375,12 @@ fn apply_tray_presentation(
     update_available: bool,
 ) {
     let title = format_tray_title(config, total_cost, utilization);
-    let scene = should_update_tray_icon(config, utilization)
-        .then(|| crate::tray::scene::TrayScene::new(config, utilization, update_available));
+    // Only macOS draws the title beside the icon; elsewhere the icon is all
+    // there is, so the face stays unless bars take its place.
+    let beside_text = cfg!(target_os = "macos") && !title.is_empty();
+    let scene = should_update_tray_icon(config, utilization).then(|| {
+        crate::tray::scene::TrayScene::new(config, utilization, update_available, beside_text)
+    });
     crate::tray::present::present(app, title, scene);
 }
 

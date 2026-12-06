@@ -1438,8 +1438,10 @@ mod tests {
     /// Count this machine's own Cursor and Kimi logs as scanned for an
     /// archive whose horizon is `at`.
     fn skip_other_sources(archive: &ArchiveManager, at: DateTime<Local>) {
-        for source in ["local:codex", "local:cursor", "local:kimi", "local:gemini"] {
-            archive.should_scan(source, at.date_naive(), at.hour() as u8, 0);
+        for provider in ["codex", "cursor", "kimi", "gemini"] {
+            let at = crate::archive_horizon(provider, at);
+            let source = format!("local:{provider}");
+            archive.should_scan(&source, at.date_naive(), at.hour() as u8, 0);
         }
     }
 

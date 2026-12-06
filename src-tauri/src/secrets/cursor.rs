@@ -137,17 +137,15 @@ fn try_clear_keyring() -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 fn try_set_keyring(value: &str) -> Result<(), String> {
-    crate::platform::macos::keychain::upsert_generic_password(
-        KEYRING_SERVICE,
-        KEYRING_ACCOUNT,
-        value,
-    )?;
+    use crate::platform::macos::keychain::upsert_generic_password;
+    if upsert_generic_password(KEYRING_SERVICE, KEYRING_ACCOUNT, value).is_ok() {
+        return Ok(());
+    }
     // A pre-`security` item may still be sitting there under the same
-    // service/account with an ACL pinned to an old build. `upsert` uses
-    // `-U`, which updates in place, so this is normally a no-op — but if the
-    // two ever coexist, drop the unreadable one.
+    // service/account with an ACL pinned to an old build, which `upsert`
+    // cannot update. Drop it and write again.
     discard_unreadable_legacy_item();
-    Ok(())
+    upsert_generic_password(KEYRING_SERVICE, KEYRING_ACCOUNT, value)
 }
 
 #[cfg(target_os = "macos")]
@@ -263,11 +261,23 @@ fn fallback_path(app_data: &Path) -> PathBuf {
 fn write_fallback_file(app_data: &Path, value: &str) -> Result<(), String> {
     fs::create_dir_all(app_data).map_err(|e| format!("create app data dir: {e}"))?;
     let path = fallback_path(app_data);
-    let mut file = fs::File::create(&path).map_err(|e| format!("create secret file: {e}"))?;
+    // Owner-only from the first byte: a file made with the default mode is
+    // readable by others until the chmod below.
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(&path)
+        .map_err(|e| format!("create secret file: {e}"))?;
+    // An older file keeps its mode through `open`, so narrow it before writing.
+    set_owner_only_perms(&path)?;
     file.write_all(value.as_bytes())
         .map_err(|e| format!("write secret file: {e}"))?;
     file.sync_all().ok();
-    set_owner_only_perms(&path)?;
     Ok(())
 }
 

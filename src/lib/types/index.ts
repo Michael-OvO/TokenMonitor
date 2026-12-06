@@ -311,6 +311,8 @@ export interface TrayConfig {
   percentageFormat: PercentageFormat;
   showCost: boolean;
   costPrecision: CostPrecision;
+  /** The face in the tray icon; off leaves the bars, or on macOS the title, alone. */
+  showIcon: boolean;
 }
 
 export interface StatusWidgetSummary {
