@@ -16,7 +16,7 @@
 </script>
 
 <div class="tabbar tabs">
-  <div class="tabbar-thumb" style="width: calc((100% - 2 * var(--control-inset)) / {tabs.length}); transform: translateX({activeIdx * 100}%)"></div>
+  <div class="tabbar-thumb" style="width: calc((100% - 2 * var(--tabbar-inset)) / {tabs.length}); transform: translateX({activeIdx * 100}%)"></div>
   {#each tabs as tab}
     <button
       class:on={active === tab.value}
@@ -34,4 +34,5 @@
     margin: 6px 12px 0;
     animation: fadeUp var(--t-slow) var(--ease-out) both .05s;
   }
+  .tabs > button { padding: 6px 4px; }
 </style>

@@ -24,39 +24,51 @@
 </button>
 
 <style>
-  /* Look comes from the --control-* tokens in app.css. */
+  /* Look comes from the --switch-* tokens in app.css. */
   .toggle {
-    --knob: calc(var(--control-h) - 2 * var(--control-inset));
-    --travel: calc(var(--control-h) * 0.6);
-    width: calc(var(--control-h) * 1.6);
-    height: var(--control-h);
-    border-radius: var(--control-radius);
-    background: var(--control-track);
+    --knob: calc(var(--switch-h) - 2 * var(--switch-inset));
+    --travel: calc(var(--switch-w) - var(--switch-h));
+    width: var(--switch-w);
+    height: var(--switch-h);
+    border-radius: calc(var(--switch-h) / 2);
+    background: var(--switch-track);
     border: none;
     cursor: pointer;
     position: relative;
     transition: background var(--t-normal) ease, box-shadow var(--t-normal) ease;
     flex-shrink: 0;
+    box-shadow: var(--switch-edge);
+    backdrop-filter: var(--control-blur);
+    -webkit-backdrop-filter: var(--control-blur);
   }
   .toggle.on {
-    background: var(--control-on);
+    background: color-mix(in srgb, var(--control-on) var(--switch-on-mix), transparent);
   }
   .toggle:hover {
-    box-shadow: 0 0 0 2px var(--control-hover);
+    box-shadow: var(--switch-edge), 0 0 0 2px var(--switch-hover);
   }
   .toggle.on:hover {
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--control-on) 25%, transparent);
+    box-shadow: var(--switch-edge), 0 0 0 2px color-mix(in srgb, var(--control-on) 25%, transparent);
+  }
+  .toggle:hover .knob {
+    transform: scale(1.05);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  }
+  .toggle.on:hover .knob {
+    transform: translateX(var(--travel)) scale(1.05);
   }
   .knob {
     width: var(--knob);
     height: var(--knob);
     border-radius: 50%;
-    background: var(--control-knob);
+    background: var(--switch-knob);
     position: absolute;
-    top: var(--control-inset);
-    left: var(--control-inset);
-    transition: transform var(--t-normal) var(--ease-out);
-    box-shadow: var(--control-shadow);
+    top: var(--switch-inset);
+    left: var(--switch-inset);
+    transition: transform var(--t-normal) var(--ease-out),
+                background var(--t-normal) ease,
+                box-shadow var(--t-normal) ease;
+    box-shadow: var(--switch-knob-shadow);
   }
   .toggle.on .knob {
     transform: translateX(var(--travel));
