@@ -427,12 +427,41 @@ fn attach_local_stats(
     } else {
         None
     };
-    // Every row, archived hours included (as "No project"), so the bars sum
-    // to the same local total as the model chart.
-    payload.project_chart_buckets = payload
-        .project_stats
-        .is_some()
-        .then(|| crate::stats::project::project_chart_buckets(&entries, period));
+    // Every row, archived hours included, so the bars sum to the same local
+    // total as the model chart. An archived hour whose log rows are still on
+    // disk is charted from them by project; the rest of it is "No project".
+    payload.project_chart_buckets = payload.project_stats.is_some().then(|| {
+        use crate::stats::project::{archived_hour_chart_rows, ChartRow};
+        use crate::usage::archive::is_archive_session_key;
+        let keep = &keep;
+        let in_period = move |all: bool, e: &ParsedEntry| {
+            keep(all, e) && bounds.contains_timestamp(e.timestamp)
+        };
+        let mut archived = Vec::new();
+        for (part, all) in &parts {
+            if !part.archived_live_entries.is_empty() {
+                archived_hour_chart_rows(
+                    part.entries
+                        .iter()
+                        .filter(|e| in_period(*all, e) && is_archive_session_key(&e.session_key)),
+                    part.archived_live_entries.iter().filter(|e| keep(*all, e)),
+                    &mut archived,
+                );
+            }
+        }
+        // Integrations with log rows behind their archive rows chart those
+        // instead (in `archived`); the rest chart their rows as they are.
+        let rows = parts.iter().flat_map(|(part, all)| {
+            let swapped = !part.archived_live_entries.is_empty();
+            part.entries
+                .iter()
+                .filter(move |e| {
+                    in_period(*all, e) && !(swapped && is_archive_session_key(&e.session_key))
+                })
+                .map(ChartRow::from)
+        });
+        crate::stats::project::project_chart_buckets(rows.chain(archived), period)
+    });
 
     payload.subagent_stats = crate::stats::subagent::aggregate_subagent_stats(
         session_entries,
@@ -476,9 +505,10 @@ fn usage_cache_tags_for_mode(
         .map(|b| b.start.format("%Y%m%d").to_string())
         .unwrap_or_default();
     if period != "5h" {
-        // Separate the new semantics from old persisted views. Rolling windows
-        // move even with unchanged logs, including while browsing history.
-        date_tag.push_str(":period-v2");
+        // Separate the new semantics from old persisted views (v3: the project
+        // chart splits archived hours by project). Rolling windows move even
+        // with unchanged logs, including while browsing history.
+        date_tag.push_str(":period-v3");
         if rolling {
             return format!("{date_tag}:rolling:g{generation}");
         }
@@ -2177,6 +2207,240 @@ mod tests {
             key.contains(USAGE_PAYLOAD_CACHE_VERSION),
             "disk cache key must include pricing version, got {key}"
         );
+    }
+
+    #[test]
+    fn view_keys_carry_the_chart_semantics_tag() {
+        // Bumped when a view's content changes for unchanged logs (v3: the
+        // project chart splits archived hours by project), so persisted
+        // views built before it are not served.
+        let key = final_usage_cache_key("claude", "month", -1, 0);
+        assert!(key.contains(":period-v3"), "got {key}");
+        let (ids, period, _) = parse_view_key(&key).expect("parses");
+        assert_eq!(period, "month");
+        assert_eq!(ids, vec![UsageIntegrationId::Claude]);
+        assert!(!final_usage_cache_key("claude", "5h", 0, 0).contains(":period-v"));
+    }
+
+    fn claude_entry_in_project(cwd: &str, ts: &str, request: &str, input_tokens: u64) -> String {
+        format!(
+            r#"{{"type":"assistant","cwd":"{cwd}","sessionId":"s-{request}","timestamp":"{ts}","requestId":"{request}","message":{{"id":"{request}","model":"claude-sonnet-4-5","role":"assistant","content":[],"usage":{{"input_tokens":{input_tokens},"output_tokens":10}}}}}}"#
+        )
+    }
+
+    #[test]
+    fn project_chart_matches_the_model_chart_across_the_archive_frontier() {
+        // Yesterday, whole: no midnight, month-start or time-zone edge.
+        let day = Local::now().date_naive() - chrono::Duration::days(1);
+        let logs = TempDir::new().unwrap();
+        let app_data = TempDir::new().unwrap();
+        let alpha = logs.path().join("alpha.jsonl");
+        let beta = logs.path().join("beta.jsonl");
+        let line = |cwd: &str, hour: u32, request: &str, tokens: u64| {
+            claude_entry_in_project(cwd, &local_timestamp(day, hour), request, tokens)
+        };
+        write_file(
+            &alpha,
+            &[
+                line("/nonexistent/alpha", 10, "a10", 1000),
+                line("/nonexistent/alpha", 11, "a11", 2000),
+                line("/nonexistent/alpha", 12, "a12", 3000),
+            ]
+            .join("\n"),
+        );
+        let beta_10 = line("/nonexistent/beta", 10, "b10", 4000);
+        write_file(
+            &beta,
+            &[beta_10.clone(), line("/nonexistent/beta", 11, "b11", 5000)].join("\n"),
+        );
+
+        // Archive hours 10 and 11 from the logs as they are, then delete
+        // beta's 11:00 row: that share of hour 11 is left only in the archive.
+        let parser = UsageParser::with_claude_dir(logs.path().to_path_buf());
+        let entries: Vec<ParsedEntry> = parser
+            .load_entry_parts("claude", None)
+            .iter()
+            .flat_map(|(part, _)| part.entries.iter().cloned())
+            .collect();
+        let archive = crate::usage::archive::ArchiveManager::new(app_data.path());
+        assert!(archive.archive_completed_hours(&entries, "local:claude", "claude", day, 12) > 0);
+        write_file(&beta, &beta_10);
+
+        let parser = UsageParser::with_claude_dir(logs.path().to_path_buf());
+        parser.set_archive(crate::usage::archive::ArchiveManager::new(app_data.path()));
+        let payload = get_provider_data(&parser, "claude", "day", -1).unwrap();
+        let projects = payload
+            .project_chart_buckets
+            .as_ref()
+            .expect("logs carry a working directory");
+
+        // Bar by bar, the project chart adds up to the model chart (which
+        // also pads the empty hours).
+        let mut drawn = 0;
+        for bar in &payload.chart_buckets {
+            let tokens: u64 = bar.segments.iter().map(|s| s.tokens).sum();
+            match projects.iter().find(|p| p.sort_key == bar.sort_key) {
+                Some(project) => {
+                    drawn += 1;
+                    let project_tokens: u64 = project.segments.iter().map(|s| s.tokens).sum();
+                    assert!((project.total - bar.total).abs() < 1e-9, "{}", bar.sort_key);
+                    assert_eq!(project_tokens, tokens, "{}", bar.sort_key);
+                }
+                None => assert_eq!((bar.total, tokens), (0.0, 0), "{}", bar.sort_key),
+            }
+        }
+        assert_eq!(drawn, projects.len());
+        assert_eq!(drawn, 3);
+        let project_total: f64 = projects.iter().map(|p| p.total).sum();
+        let project_tokens: u64 = projects
+            .iter()
+            .flat_map(|p| &p.segments)
+            .map(|s| s.tokens)
+            .sum();
+        assert!((project_total - payload.total_cost).abs() < 1e-9);
+        assert_eq!(project_tokens, payload.total_tokens);
+
+        // The archived hours are split by project; only the deleted row is
+        // "No project".
+        let hour = |h: u32| -> HashMap<&str, u64> {
+            let key = crate::usage::device_aggregation::bucket_key_for_local(
+                &day.and_hms_opt(h, 0, 0)
+                    .unwrap()
+                    .and_local_timezone(Local)
+                    .unwrap(),
+                "day",
+            );
+            projects
+                .iter()
+                .find(|p| p.sort_key == key)
+                .map(|p| {
+                    p.segments
+                        .iter()
+                        .map(|s| (s.model.as_str(), s.tokens))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        assert_eq!(hour(10), HashMap::from([("alpha", 1010), ("beta", 4010)]));
+        assert_eq!(
+            hour(11),
+            HashMap::from([("alpha", 2010), ("No project", 5010)])
+        );
+        assert_eq!(hour(12), HashMap::from([("alpha", 3010)]));
+    }
+
+    #[test]
+    fn project_chart_keeps_each_integrations_archive_inside_a_mid_hour_period() {
+        // Claude keeps its logs behind its archive rows; Codex's logs are
+        // gone, so its archive rows stand alone. The period starts and ends
+        // inside archived hours.
+        let day = Local::now().date_naive() - chrono::Duration::days(1);
+        let at = |h: u32, m: u32| {
+            day.and_hms_opt(h, m, 0)
+                .unwrap()
+                .and_local_timezone(Local)
+                .unwrap()
+        };
+        let claude = TempDir::new().unwrap();
+        let codex = TempDir::new().unwrap();
+        let app_data = TempDir::new().unwrap();
+        let alpha = |h: u32, m: u32, request: &str, tokens: u64| {
+            claude_entry_in_project(
+                "/nonexistent/alpha",
+                &at(h, m).to_rfc3339(),
+                request,
+                tokens,
+            )
+        };
+        write_file(
+            &claude.path().join("alpha.jsonl"),
+            &[
+                alpha(10, 10, "a1", 1000),
+                alpha(10, 50, "a2", 2000),
+                alpha(11, 10, "a3", 3000),
+                alpha(11, 50, "a4", 4000),
+                alpha(12, 10, "a5", 5000),
+            ]
+            .join("\n"),
+        );
+        let codex_log = codex
+            .path()
+            .join(day.format("%Y").to_string())
+            .join(day.format("%m").to_string())
+            .join(day.format("%d").to_string())
+            .join("session.jsonl");
+        write_file(
+            &codex_log,
+            &[
+                codex_token_count_entry(&at(10, 20).to_rfc3339(), "gpt-5.4", 600, 0),
+                codex_token_count_entry(&at(11, 20).to_rfc3339(), "gpt-5.4", 700, 0),
+            ]
+            .join("\n"),
+        );
+
+        let parser =
+            UsageParser::with_dirs(claude.path().to_path_buf(), codex.path().to_path_buf());
+        let archive = crate::usage::archive::ArchiveManager::new(app_data.path());
+        for (provider, source) in [("claude", "local:claude"), ("codex", "local:codex")] {
+            let entries: Vec<ParsedEntry> = parser
+                .load_entry_parts(provider, None)
+                .iter()
+                .flat_map(|(part, _)| part.entries.iter().cloned())
+                .collect();
+            assert!(archive.archive_completed_hours(&entries, source, provider, day, 12) > 0);
+        }
+        fs::remove_file(&codex_log).unwrap();
+
+        let parser =
+            UsageParser::with_dirs(claude.path().to_path_buf(), codex.path().to_path_buf());
+        parser.set_archive(crate::usage::archive::ArchiveManager::new(app_data.path()));
+        let bounds = PeriodBounds::from_range(at(10, 30), at(11, 30), String::new());
+        let mut payload = UsagePayload::default();
+        attach_local_stats(&parser, &mut payload, "claude+codex", "day", &bounds);
+
+        // What the model chart counts: the rows in the period, the 11:00
+        // archive rows whole and the 10:00 ones not at all.
+        let in_period: Vec<ParsedEntry> = parser
+            .load_entry_parts("claude+codex", Some(bounds.start))
+            .iter()
+            .flat_map(|(part, _)| part.entries.iter().cloned())
+            .filter(|e| bounds.contains_timestamp(e.timestamp))
+            .collect();
+        let codex_tokens: u64 = in_period
+            .iter()
+            .filter(|e| e.model.starts_with("gpt"))
+            .map(|e| e.total_tokens())
+            .sum();
+        assert!(
+            codex_tokens > 0,
+            "Codex's 11:00 archive row is in the period"
+        );
+        let segments: Vec<_> = payload
+            .project_chart_buckets
+            .as_ref()
+            .expect("Claude logs carry a working directory")
+            .iter()
+            .flat_map(|b| &b.segments)
+            .collect();
+        let cost: f64 = segments.iter().map(|s| s.cost).sum();
+        let tokens: u64 = segments.iter().map(|s| s.tokens).sum();
+        let model_cost: f64 = in_period.iter().map(|e| e.cost_usd()).sum();
+        assert!((cost - model_cost).abs() < 1e-9);
+        assert_eq!(
+            tokens,
+            in_period.iter().map(|e| e.total_tokens()).sum::<u64>()
+        );
+        // Claude's whole 11:00 hour comes from its logs, the half after the
+        // period's end included; Codex's archive row stays "No project".
+        let tokens_of = |name: &str| -> u64 {
+            segments
+                .iter()
+                .filter(|s| s.model == name)
+                .map(|s| s.tokens)
+                .sum()
+        };
+        assert_eq!(tokens_of("alpha"), 3010 + 4010);
+        assert_eq!(tokens_of("No project"), codex_tokens);
     }
 
     #[test]
