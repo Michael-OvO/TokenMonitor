@@ -1,5 +1,49 @@
 # CHANGELOG
 
+## v0.24.0 — Steadier Claude meters, much faster launches, multi-monitor float ball / 更稳的 Claude 限额、更快的启动、多显示器悬浮球
+
+### English
+
+#### Added
+- **Shrink Instantly (Windows)**: new switch in Settings → Appearance, off by default. The Windows popover sits on the taskbar and used to keep its height while the pointer was over it, leaving an empty area under short tabs. With this on, it shrinks as soon as the content does (thanks TzJ2006, #58)
+- **Float ball across monitors**: the ball now lays itself out on the monitor under it, so it can be dragged between displays. It docks fully inside an edge shared with another monitor and only hangs half off an outer edge. Plugging, unplugging, rearranging or rescaling monitors moves it back into place; on Windows, drags stay smooth across monitors with different DPI (thanks TzJ2006, #58)
+- **Project chart for past hours**: completed hours used to show as "No project" because their archive rows carry no session. Where the hour's log rows are still on disk, they are now charted by project, and only the share whose logs are gone stays under "No project" (on one machine: 99.4% → 0.7% of the year). The project chart's total matches the model chart (thanks zzy-swimming, #60)
+- Settings, Calendar and Devices now keep the popover's size instead of jumping to a fixed 460 px
+
+#### Performance
+- **Parsed logs are kept between launches**: quiet Claude and Codex logs are stored in `parse-store.sqlite` once parsed, so a launch reads only logs written since. The first Year view after launch drops from ~2.1 s (up to ~8 s from a cold disk) to about 0.2 s (#56)
+- **View recompute 4.5–7× faster**: Year 192 → 27 ms, Week 17 → 2.6 ms, Month 11 → 1.7 ms; after a log append only the new Claude rows are merged (80 → 7.5 ms), and plan budgets recompute in a third of the time (#55)
+- **Fewer Claude CLI probes**: while the usage API was cooling down, every refresh spawned two `claude -p /usage` processes (about 2.2% of a core). The held reading now waits for the normal interval, and a signed-out CLI is probed once every 10 minutes with one spawn instead of two. Retry and Sign in still probe at once (thanks TzJ2006, #61)
+
+#### Fixed
+- **Claude meter jumping between values**: Claude Code re-renders the statusline of an idle session about once an hour with that session's last meters, which can be days old. Those re-renders counted as fresh readings, so the weekly meter jumped between the real value and each idle session's old one (e.g. 53% → 15% → 7%). A statusline reading is now dated by the session's last API call; stale ones fall back to Claude Code's cache or the CLI probe (#63)
+- **Security hardening**: imported archive rows with an invalid date can no longer write outside the archive folder; an export from another machine with the same name is no longer treated as this machine's; SSH host aliases and statusline paths are checked and escaped; the Cursor fallback secret file is created `0600` (thanks TzJ2006, #59)
+- **Updater fork channels**: a fork channel is used only after you confirm the SHA-256 fingerprint of its `updater-pubkey.txt`. If you already follow a fork, Settings asks once; update checks report an error until then. Confirmed keys can be forgotten from Settings (#59)
+- **Single instance**: now uses Tauri's single-instance plugin. A second launch shows the running popover and exits; the "replace the old instance" dialog and `TM_LOCK_PORT` are gone (#59)
+- **Gemini / Antigravity**: `-tiered-<effort>` model ids merge into the public model; hours are archived two hours late so late Antigravity rows are counted; `gemini-3.8-flash-n` and `gemini-pro-default` are now priced as `gemini-3.8-flash` and `gemini-pro-latest` instead of $0, including archived hours (#59 #62)
+- **Chinese UI**: the remaining English strings are translated (`21% used`, device status, refresh errors, chart times, `No project`), wording is consistent, and 16 switches are announced to screen readers by their setting name instead of "Toggle" (thanks zzy-swimming, #54)
+
+### 中文
+
+#### 新增
+- **立即缩小窗口（Windows）**：设置 → 外观 新增开关，默认关闭。Windows 上弹窗贴着任务栏，指针停在上面时会保持高度，短的标签页下方因此留出一块空白；开启后内容变短时窗口立即收缩（感谢 TzJ2006，#58）
+- **悬浮球支持多显示器**：悬浮球按它所在的显示器布局，可以在显示器之间拖动；在两块显示器相接的边上完全收进屏幕内，只在外侧边缘露出一半。插拔、重新排列或改变缩放后自动回到正确位置；Windows 上跨不同 DPI 的显示器拖动也保持流畅（感谢 TzJ2006，#58）
+- **项目图表覆盖已归档的小时**：已结束的小时此前都显示为「无项目」，因为归档记录没有会话信息。现在只要当时的日志还在，就按项目绘制，只有日志已删除的部分仍归入「无项目」（一台机器上全年占比从 99.4% 降到 0.7%），项目图表合计与模型图表一致（感谢 zzy-swimming，#60）
+- 设置、日历与设备页保持弹窗当前大小，不再跳到固定的 460 px
+
+#### 性能
+- **解析结果跨启动保留**：不再写入的 Claude 与 Codex 日志解析后存入 `parse-store.sqlite`，下次启动只读之后写过的日志。启动后第一次打开年视图从约 2.1 秒（磁盘冷启动时可达约 8 秒）降到约 0.2 秒（#56）
+- **视图重算快 4.5–7 倍**：年 192 → 27 ms、周 17 → 2.6 ms、月 11 → 1.7 ms；日志追加后只合并新增的 Claude 记录（80 → 7.5 ms），套餐预算重算耗时降到原来的三分之一（#55）
+- **更少的 Claude CLI 探测**：用量 API 冷却期间，此前每次刷新都会启动两个 `claude -p /usage` 进程（约占 2.2% 的单核）。现在沿用的读数会等到正常间隔再探测；已退出登录的 CLI 每 10 分钟只探测一次、只启动一个进程。弹窗中的重试与 Sign in 仍立即探测（感谢 TzJ2006，#61）
+
+#### 修复
+- **Claude 限额数字来回跳**：Claude Code 大约每小时会重绘一次闲置会话的状态栏，带着该会话最后一次的限额读数，可能已是几天前的。这些重绘被当成最新读数，导致每周限额在真实值与各闲置会话的旧值之间跳动（例如 53% → 15% → 7%）。现在状态栏读数按会话最后一次调用 API 的时间判断新旧，过期的改用 Claude Code 缓存或 CLI 探测（#63）
+- **安全加固**：日期无效的导入归档记录不再能写到归档目录之外；其他机器上同名设备的导出不再被当作本机数据；SSH 主机别名与状态栏路径会校验并转义；Cursor 备用密钥文件以 `0600` 权限创建（感谢 TzJ2006，#59）
+- **更新器的 Fork 渠道**：需要先确认该 Fork 的 `updater-pubkey.txt` 的 SHA-256 指纹才会使用。已在使用 Fork 渠道的用户打开设置时会被询问一次，确认前检查更新会报错；已确认的密钥可在设置中移除（#59）
+- **单实例**：改用 Tauri 的单实例插件。再次启动会显示正在运行的弹窗并退出；「替换旧实例」对话框与 `TM_LOCK_PORT` 已移除（#59）
+- **Gemini / Antigravity**：`-tiered-<effort>` 模型 ID 合并到公开模型名下；按小时归档推迟两小时，晚写入的 Antigravity 记录也会被计入；`gemini-3.8-flash-n` 与 `gemini-pro-default` 改按 `gemini-3.8-flash` 与 `gemini-pro-latest` 计价，不再显示 $0，已归档的小时同样修正（#59 #62）
+- **中文界面**：剩余的英文文字已翻译（「21% used」、设备状态、刷新失败提示、图表时间、「No project」），用词统一；16 个开关在读屏软件中读出各自的设置名，不再只是「Toggle」（感谢 zzy-swimming，#54）
+
 ## v0.23.0 — 完整中文界面、更简洁的用量卡片、Antigravity 5 小时与总额度
 
 ### 新增
