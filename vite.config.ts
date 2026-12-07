@@ -28,8 +28,8 @@ export default defineConfig(async () => ({
   build: {
     rollupOptions: {
       input: {
-        main: resolve(__dirname, "index.html"),
-        "float-ball": resolve(__dirname, "float-ball.html"),
+        main: resolve(import.meta.dirname, "index.html"),
+        "float-ball": resolve(import.meta.dirname, "float-ball.html"),
       },
     },
   },

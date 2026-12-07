@@ -68,6 +68,10 @@
     updateSetting("showCardDetails", checked);
   }
 
+  function handleShrinkImmediately(checked: boolean) {
+    updateSetting("shrinkImmediately", checked);
+  }
+
   async function handleGlassEffect(checked: boolean) {
     logger.info("settings", `Glass effect: ${checked}`);
     updateSetting("glassEffect", checked);
@@ -121,9 +125,20 @@
         onChange={handleDisplayScale}
       />
     </div>
+    {#if isWindows()}
+    <div class="row border">
+      <span class="label">{$tr.settings.shrinkImmediately}</span>
+      <ToggleSwitch
+        label={$tr.settings.shrinkImmediately}
+        checked={current.shrinkImmediately}
+        onChange={handleShrinkImmediately}
+      />
+    </div>
+    {/if}
     <div class="row border">
       <span class="label">{$tr.settings.brandTheming}</span>
       <ToggleSwitch
+        label={$tr.settings.brandTheming}
         checked={current.brandTheming}
         onChange={handleBrandTheming}
       />
@@ -131,6 +146,7 @@
     <div class="row border">
       <span class="label">{$tr.settings.cardDetails}</span>
       <ToggleSwitch
+        label={$tr.settings.cardDetails}
         checked={current.showCardDetails}
         onChange={handleCardDetails}
       />
@@ -139,6 +155,7 @@
     <div class="row">
       <span class="label">{$tr.settings.glassEffect}</span>
       <ToggleSwitch
+        label={$tr.settings.glassEffect}
         checked={current.glassEffect}
         onChange={handleGlassEffect}
       />
@@ -148,31 +165,5 @@
 </div>
 
 <style>
-  .group {
-    margin-bottom: 8px;
-  }
   /* `.group-label` is defined globally in `src/app.css`. */
-  .card {
-    background: var(--surface-2);
-    border-radius: 8px;
-    overflow: hidden;
-  }
-  .row {
-    padding: 7px 10px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 6px 10px;
-    flex-wrap: wrap;
-    min-width: 0;
-  }
-  .row.border {
-    border-bottom: 1px solid var(--border-subtle);
-  }
-  .label {
-    flex: 1 1 110px;
-    min-width: 0;
-    font: 400 var(--fs-label)/1 var(--font-ui);
-    color: var(--t1);
-  }
 </style>

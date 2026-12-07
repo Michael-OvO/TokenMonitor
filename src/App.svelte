@@ -110,7 +110,7 @@
   let data = $state($usageData);
   let loading = $state(false);
   let placeholderLoading = $state(false);
-  let refreshError = $state<string | null>(null);
+  let refreshError = $state(false);
   let showRefresh = $state(false);
   let rateLimits = $state<RateLimitsPayload | null>(null);
   let rateLimitsRequest = $state({
@@ -166,6 +166,10 @@
   // without it the window silently stops growing and the overflow is invisible,
   // because `.pop-scroll` also hides the native scrollbar.
   let isScrollLocked = $state(false);
+  // Height the popover content is held at while the chart's detail panel is
+  // open on a bottom-anchored window: the panel opens into the scroll instead
+  // of growing the window upward and moving the bar under the pointer.
+  let chartPinH = $state<number | null>(null);
   let dismissedWarningText = $state<string | null>(null);
   let initialDataLoad: Promise<void> | null = null;
 
@@ -650,6 +654,20 @@
       void refreshDisplayScale("display-scale-setting");
     });
 
+    // Only a bottom-anchored window holds shrinks while the pointer is over it
+    // (see resizeOrchestrator); "Shrink Instantly" turns that hold off.
+    let windowBottomAnchored = false;
+    function applyShrinkMode() {
+      const hold = windowBottomAnchored && !get(settings).shrinkImmediately;
+      resizeOrch?.setAnchorEdge(hold ? "bottom" : "top");
+    }
+    let lastShrinkImmediately = get(settings).shrinkImmediately;
+    const unsubShrinkMode = settings.subscribe((s) => {
+      if (s.shrinkImmediately === lastShrinkImmediately) return;
+      lastShrinkImmediately = s.shrinkImmediately;
+      applyShrinkMode();
+    });
+
     async function recalibrateWindowGeometry(source: string) {
       if (!resizeOrch) return;
       try {
@@ -828,7 +846,9 @@
         const edge = await anchorEdge;
         if (edge) {
           document.documentElement.setAttribute("data-anchor", edge);
-          resizeOrch?.setAnchorEdge(edge === "bottom" ? "bottom" : "top");
+          windowBottomAnchored = edge === "bottom";
+          resizeOrch?.setChartHoverPinned(windowBottomAnchored);
+          applyShrinkMode();
         }
       } else {
         // The macOS tray popover and the Linux top-right window shrink from
@@ -929,6 +949,11 @@
 
     function onChartHover(e: Event) {
       const { active, durationMs } = (e as CustomEvent<ChartHoverDetail>).detail;
+      if (!active) {
+        chartPinH = null;
+      } else if (windowBottomAnchored && chartPinH === null && popEl) {
+        chartPinH = popEl.clientHeight;
+      }
       resizeOrch?.setChartHoverActive(active, durationMs);
     }
     window.addEventListener("chart-hover", onChartHover);
@@ -952,6 +977,7 @@
       resizeOrch?.destroy();
       resizeOrch = null;
       unsubDisplayScale();
+      unsubShrinkMode();
       cleanupListeners();
     };
   });
@@ -962,8 +988,8 @@
     class="pop-content"
     class:is-scroll-locked={isScrollLocked}
     bind:this={popEl}
-    style:max-height="{scrollThresholdH}px"
-    style:overflow-y={isScrollLocked || scrollThresholdH < DEFAULT_MAX_WINDOW_HEIGHT ? 'auto' : 'visible'}
+    style:max-height="{chartPinH ?? scrollThresholdH}px"
+    style:overflow-y={chartPinH !== null || isScrollLocked || scrollThresholdH < DEFAULT_MAX_WINDOW_HEIGHT ? 'auto' : 'visible'}
   >
       {#if !showSettings}<UpdateBanner />{/if}
       {#if showSplash}
@@ -1033,11 +1059,11 @@
                 <div class="usage-warning-title">{$tr.popover.refreshFailedTitle}</div>
                 <button
                   class="usage-warning-dismiss"
-                  onclick={() => usageRefreshError.set(null)}
+                  onclick={() => usageRefreshError.set(false)}
                   aria-label={$tr.popover.dismissRefreshErrorAria}
                 >&times;</button>
               </div>
-              <div class="usage-warning-text">{refreshError}</div>
+              <div class="usage-warning-text">{$tr.popover.refreshFailedText}</div>
               <button
                 class="usage-warning-retry"
                 onclick={() => fetchData(provider, period, offset, { silent: true })}

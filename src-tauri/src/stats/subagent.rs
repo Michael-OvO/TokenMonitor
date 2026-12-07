@@ -1,7 +1,7 @@
 // src-tauri/src/subagent_stats.rs
 
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AgentScope {
@@ -85,8 +85,9 @@ struct ScopeSummaryBuilder {
     cache_write_5m_tokens: u64,
     cache_write_1h_tokens: u64,
     cache_read_tokens: u64,
-    sessions: HashSet<String>,
-    model_stats: HashMap<String, ModelAccum>,
+    sessions: rustc_hash::FxHashSet<Arc<str>>,
+    last_session: Option<Arc<str>>,
+    model_stats: rustc_hash::FxHashMap<Arc<str>, ModelAccum>,
     added_lines: u64,
     removed_lines: u64,
 }
@@ -100,16 +101,16 @@ impl ScopeSummaryBuilder {
             cache_write_5m_tokens: 0,
             cache_write_1h_tokens: 0,
             cache_read_tokens: 0,
-            sessions: HashSet::new(),
-            model_stats: HashMap::new(),
+            sessions: Default::default(),
+            last_session: None,
+            model_stats: Default::default(),
             added_lines: 0,
             removed_lines: 0,
         }
     }
 
     fn add_entry(&mut self, entry: &crate::usage::parser::ParsedEntry) {
-        let pricing_available = entry.pricing_available();
-        let entry_cost = entry.cost_usd();
+        let (entry_cost, pricing_available) = entry.priced();
         self.cost += entry_cost;
         self.input_tokens += entry.input_tokens;
         self.output_tokens += entry.output_tokens;
@@ -117,7 +118,13 @@ impl ScopeSummaryBuilder {
         self.cache_write_1h_tokens += entry.cache_creation_1h_tokens;
         self.cache_read_tokens += entry.cache_read_tokens;
 
-        if !entry.session_key.is_empty() {
+        // A log's rows share one key: count it once per run.
+        let new_run = !self
+            .last_session
+            .as_ref()
+            .is_some_and(|last| Arc::ptr_eq(last, &entry.session_key));
+        if new_run && !entry.session_key.is_empty() {
+            self.last_session = Some(entry.session_key.clone());
             self.sessions.insert(entry.session_key.clone());
         }
 
@@ -153,7 +160,7 @@ impl ScopeSummaryBuilder {
         };
 
         // Build top models: sort by cost desc, take top 2
-        let mut model_list: Vec<(String, ModelAccum)> = self.model_stats.into_iter().collect();
+        let mut model_list: Vec<(Arc<str>, ModelAccum)> = self.model_stats.into_iter().collect();
         model_list.sort_by(|a, b| {
             b.1.cost
                 .partial_cmp(&a.1.cost)
@@ -197,15 +204,15 @@ impl ScopeSummaryBuilder {
 
 // ── Public functions ────────────────────────────────────────────────────────
 
-pub fn aggregate_subagent_stats(
-    entries: &[crate::usage::parser::ParsedEntry],
+pub fn aggregate_subagent_stats<'a>(
+    entries: impl super::Rows<'a>,
     change_events: &[crate::stats::change::ParsedChangeEvent],
     total_cost: f64,
 ) -> Option<SubagentStats> {
     // Changes alone never produce a subagent card. Most sessions contain
     // only main-agent rows: don't price and group them just to discard it.
     if !entries
-        .iter()
+        .rows()
         .any(|entry| entry.agent_scope == AgentScope::Subagent)
     {
         return None;
@@ -213,7 +220,7 @@ pub fn aggregate_subagent_stats(
     let mut main_builder = ScopeSummaryBuilder::new();
     let mut sub_builder = ScopeSummaryBuilder::new();
 
-    for entry in entries {
+    for entry in entries.rows() {
         match entry.agent_scope {
             AgentScope::Main => main_builder.add_entry(entry),
             AgentScope::Subagent => sub_builder.add_entry(entry),
@@ -254,7 +261,7 @@ mod tests {
     ) -> crate::usage::parser::ParsedEntry {
         crate::usage::parser::ParsedEntry {
             timestamp: Local.with_ymd_and_hms(2026, 3, 21, 10, 0, 0).unwrap(),
-            model: model.to_string(),
+            model: model.to_string().into(),
             input_tokens: input,
             output_tokens: output,
             cache_creation_5m_tokens: 0,
@@ -263,7 +270,7 @@ mod tests {
             web_search_requests: 0,
             billed_cost: None,
             unique_hash: None,
-            session_key: session.to_string(),
+            session_key: session.to_string().into(),
             agent_scope: scope,
             session_meta: None,
         }

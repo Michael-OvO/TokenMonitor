@@ -11,7 +11,6 @@ mod rate_limits;
 mod refresh;
 mod reset_watch;
 mod secrets;
-mod single_instance;
 mod stats;
 #[allow(dead_code)]
 mod statusline;
@@ -197,8 +196,8 @@ fn notify_dev_server_quit(app: &tauri::AppHandle) {
 }
 
 /// Thread-safe entry point to surface the main window. Dispatches the actual
-/// show to the main thread, so it is safe to call from the single-instance
-/// accept loop (a non-main thread) on FOCUS.
+/// show to the main thread, so it is safe to call from any thread (a second
+/// launch reports in through the single-instance plugin's callback).
 pub(crate) fn show_main_window(app: &tauri::AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -219,14 +218,6 @@ pub fn run() {
         std::env::set_var("GDK_BACKEND", "x11");
     }
 
-    // Single-instance guard: detect an already-running TokenMonitor (or a
-    // foreign process squatting the loopback lock port) and act on the user's
-    // choice — all BEFORE building any tray/window, so a declined launch exits
-    // cleanly without ever showing UI. See `single_instance` module.
-    if single_instance::acquire_or_exit() == single_instance::Acquire::Exit {
-        return;
-    }
-
     // Parse on at most half the cores, so even a cold parse never saturates
     // the machine.
     let _ = rayon::ThreadPoolBuilder::new()
@@ -237,7 +228,16 @@ pub fn run() {
         )
         .build_global();
 
-    tauri::Builder::default()
+    // One TokenMonitor per user: a second launch shows the running one's
+    // popover and exits. Registered first, so that launch builds no tray or
+    // window. `TM_DISABLE_SINGLE_INSTANCE` lets a dev build run beside it.
+    let mut builder = tauri::Builder::default();
+    if std::env::var_os("TM_DISABLE_SINGLE_INSTANCE").is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }));
+    }
+    builder
         .plugin(tauri_plugin_positioner::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_autostart::init(
@@ -263,11 +263,6 @@ pub fn run() {
             // it. Key stays the alias so pricing and chart colors are
             // unaffected.
             models::set_model_display_overrides(usage::kimi_parser::kimi_model_display_names());
-
-            // Owner instance: start the lock-port accept loop now that the
-            // AppHandle exists. It answers PROBE / QUIT / FOCUS from any future
-            // launch attempt. No-op when the guard is bypassed or not held.
-            single_instance::spawn_accept_loop(app.handle().clone());
 
             // Local OTLP endpoint for Claude Code `api_request` events, so headless
             // `claude -p --no-session-persistence` calls (no session log) are priced.
@@ -435,6 +430,9 @@ pub fn run() {
                 // Initialize usage archive for data loss prevention.
                 let archive = usage::archive::ArchiveManager::new(&app_data);
                 state.parser.set_archive(archive);
+                if let Some(store) = paths::parse_store_file() {
+                    state.parser.set_parse_store(&store);
+                }
                 tracing::info!(
                     "Usage archive initialized at {:?}",
                     app_data.join("usage-archive")
@@ -572,6 +570,8 @@ pub fn run() {
             commands::updater::updater_set_channel,
             commands::updater::updater_discover_channels,
             commands::updater::updater_fetch_channel_pubkey,
+            commands::updater::updater_trust_channel_pubkey,
+            commands::updater::updater_forget_channel_pubkey,
             commands::updater::updater_skip_version,
             commands::updater::updater_dismiss,
             commands::config::get_exchange_rates,
@@ -625,6 +625,24 @@ pub(crate) fn secs_until_next_refresh(
     ((next_secs_of_day - secs_of_day) as f64 - subsec).max(0.001)
 }
 
+/// Antigravity stamps a call with the time its step began but writes it when
+/// the call ends, so a call running past the top of the hour lands in an hour
+/// that is already over. Gemini hours are archived this much later; until then
+/// the views read them from the live logs.
+const GEMINI_ARCHIVE_DELAY: chrono::TimeDelta = chrono::TimeDelta::hours(2);
+
+/// The time before whose hour `provider`'s hours may be archived.
+pub(crate) fn archive_horizon(
+    provider: &str,
+    horizon: chrono::DateTime<chrono::Local>,
+) -> chrono::DateTime<chrono::Local> {
+    if provider == "gemini" {
+        horizon - GEMINI_ARCHIVE_DELAY
+    } else {
+        horizon
+    }
+}
+
 /// Archive completed hours for all local providers: those before the hour of
 /// `horizon`, the time of the sweep the file cache was revalidated by. What
 /// was logged after it is not in the cache yet, so its hour stays open.
@@ -633,9 +651,6 @@ pub(crate) fn archive_local_usage(state: &AppState, horizon: chrono::DateTime<ch
     let Some(archive) = state.parser.archive() else {
         return;
     };
-
-    let current_date = horizon.date_naive();
-    let current_hour = horizon.hour() as u8;
 
     // Archive each local provider independently.
     for (provider, integration_id) in [
@@ -646,6 +661,9 @@ pub(crate) fn archive_local_usage(state: &AppState, horizon: chrono::DateTime<ch
         ("gemini", usage::integrations::UsageIntegrationId::Gemini),
     ] {
         let source_key = format!("local:{provider}");
+        let closes_at = archive_horizon(provider, horizon);
+        let current_date = closes_at.date_naive();
+        let current_hour = closes_at.hour() as u8;
 
         // Quick check: skip if frontier is already up to date.
         let frontier = archive.frontier(&source_key);
@@ -757,7 +775,7 @@ pub(crate) async fn archive_ssh_device_usage(state: &AppState) {
                 };
                 Some(usage::parser::ParsedEntry {
                     timestamp: *local,
-                    model: r.billing_model(),
+                    model: r.billing_model().into(),
                     input_tokens: r.input_tokens,
                     output_tokens: r.output_tokens,
                     cache_creation_5m_tokens: r.cache_5m,
@@ -766,7 +784,7 @@ pub(crate) async fn archive_ssh_device_usage(state: &AppState) {
                     web_search_requests: 0,
                     billed_cost: None,
                     unique_hash: None,
-                    session_key: format!("ssh:{alias}"),
+                    session_key: format!("ssh:{alias}").into(),
                     agent_scope: crate::stats::subagent::AgentScope::Main,
                     session_meta: None,
                 })
@@ -1019,5 +1037,19 @@ mod ssh_archive_tests {
         assert!(mgr.revalidate_records_memo());
         archive_ssh_device_usage(&state).await;
         assert_eq!(frontier_hour(&state), hour_of(first));
+    }
+}
+
+#[cfg(test)]
+mod archive_horizon_tests {
+    use super::*;
+    use chrono::{Local, TimeZone};
+
+    #[test]
+    fn gemini_hours_close_two_hours_late() {
+        let at = Local.with_ymd_and_hms(2026, 11, 15, 1, 5, 0).unwrap();
+        // 00:59 call written at 01:01: its hour 00 must still be open at 01:05.
+        assert_eq!(archive_horizon("gemini", at).hour(), 23);
+        assert_eq!(archive_horizon("claude", at), at);
     }
 }

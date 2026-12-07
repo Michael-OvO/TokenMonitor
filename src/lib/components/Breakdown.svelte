@@ -152,7 +152,7 @@
             <div class="sub-info">
               <div class="sub-name-row">
                 <span class="sub-name">{m.display_name}</span>
-                <span class="sub-cost">{formatModelCost(m.cost, m.pricing_available, m.model_key)}</span>
+                <span class="sub-cost">{formatModelCost(m.cost, m.pricing_available, m.model_key, $tr)}</span>
               </div>
               <div class="sub-tokens"><span>{$tr.breakdown.tokensIn(formatTokens(m.input_tokens))}</span><span>{$tr.breakdown.tokensOut(formatTokens(m.output_tokens))}</span>{#if m.cache_read_tokens > 0}<span>{$tr.breakdown.tokensCache(formatTokens(m.cache_read_tokens))}</span>{/if}</div>
             </div>
@@ -190,7 +190,7 @@
             <div class="sub-info">
               <div class="sub-name-row">
                 <span class="sub-name">{m.display_name}</span>
-                <span class="sub-cost">{formatModelCost(m.cost, m.pricing_available, m.model_key)}</span>
+                <span class="sub-cost">{formatModelCost(m.cost, m.pricing_available, m.model_key, $tr)}</span>
               </div>
               <div class="sub-tokens"><span>{$tr.breakdown.tokensIn(formatTokens(m.input_tokens))}</span><span>{$tr.breakdown.tokensOut(formatTokens(m.output_tokens))}</span>{#if m.cache_read_tokens > 0}<span>{$tr.breakdown.tokensCache(formatTokens(m.cache_read_tokens))}</span>{/if}</div>
             </div>
@@ -263,7 +263,7 @@
       <div class="model-row">
         <span class="model-bar" style="background:{modelColor(row.model_key)}"></span>
         <span class="model-name">{row.display_name}</span>
-        <span class="model-cost">{formatModelCost(row.cost, row.pricing_available, row.model_key)}</span>
+        <span class="model-cost">{formatModelCost(row.cost, row.pricing_available, row.model_key, $tr)}</span>
         <span class="model-tokens">{formatTokens(row.tokens)}</span>
       </div>
     {/each}
@@ -369,7 +369,7 @@
   /* ── Model dots (collapsed) ── */
   .agent-dots {
     display: flex; gap: 3px; margin-right: 4px;
-    transition: opacity 0.25s ease, transform 0.25s ease;
+    transition: opacity var(--t-slow) ease, transform var(--t-slow) ease;
   }
   .agent-dots.hidden {
     opacity: 0;
@@ -379,7 +379,7 @@
   .agent-dot {
     width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0;
     opacity: 0.8;
-    transition: opacity 0.15s ease;
+    transition: opacity var(--t-fast) ease;
   }
   .agent-row:hover .agent-dot { opacity: 1; }
 
@@ -465,7 +465,7 @@
     display: flex; align-items: center;
     min-height: 24px; padding: 6px 7px 6px 21px; gap: 7px;
     border-radius: 6px;
-    transition: background .15s;
+    transition: background var(--t-fast);
   }
   .model-row:hover { background: var(--surface-2); }
   .model-bar { width: 2.5px; height: 14px; border-radius: 1.5px; flex-shrink: 0; }

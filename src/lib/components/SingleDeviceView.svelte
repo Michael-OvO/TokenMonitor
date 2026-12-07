@@ -103,7 +103,7 @@
       </svg>
       <div class="error-title">{$tr.devices.dataLoadFailed}</div>
       <div class="error-text">{error}</div>
-      <button class="retry-btn" type="button" onclick={fetchDeviceUsage}>{$tr.common.retry}</button>
+      <button class="btn retry-btn" type="button" onclick={fetchDeviceUsage}>{$tr.common.retry}</button>
     </div>
   {:else if data}
     <div class="scroll">
@@ -121,7 +121,7 @@
               <div class="model-row">
                 <div class="model-bar" style:background={modelColor(model.model_key)}></div>
                 <span class="model-name">{model.display_name}</span>
-                <span class="model-cost">{formatModelCost(model.cost, model.pricing_available, model.model_key)}</span>
+                <span class="model-cost">{formatModelCost(model.cost, model.pricing_available, model.model_key, $tr)}</span>
                 <span class="model-tokens">{formatTokens(model.tokens)}</span>
               </div>
             {/each}
@@ -200,18 +200,6 @@
   }
   .retry-btn {
     margin-top: 8px;
-    padding: 5px 12px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 5px;
-    background: transparent;
-    color: var(--t2);
-    font: 500 var(--fs-small)/1 var(--font-ui);
-    cursor: pointer;
-    transition: background var(--t-fast) ease, color var(--t-fast) ease;
-  }
-  .retry-btn:hover {
-    background: var(--surface-hover);
-    color: var(--t1);
   }
 
   .models-section {

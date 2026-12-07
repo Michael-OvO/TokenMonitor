@@ -299,7 +299,7 @@ impl KimiSessionState {
 
         self.entries.push(ParsedEntry {
             timestamp,
-            model,
+            model: model.into(),
             input_tokens,
             output_tokens,
             // Kimi reports a single cache-creation bucket; the app models 5m/1h
@@ -311,7 +311,7 @@ impl KimiSessionState {
             web_search_requests: 0,
             billed_cost: None,
             unique_hash: None,
-            session_key: self.session_key.clone(),
+            session_key: self.session_key.as_str().into(),
             agent_scope: crate::stats::subagent::AgentScope::Main,
             session_meta: None,
         });
@@ -357,7 +357,7 @@ mod tests {
         assert!(opened);
         assert_eq!(entries.len(), 1);
         let e = &entries[0];
-        assert_eq!(e.model, "kimi-for-coding");
+        assert_eq!(e.model, "kimi-for-coding".into());
         assert_eq!(e.input_tokens, 1163);
         assert_eq!(e.output_tokens, 352);
         assert_eq!(e.cache_read_tokens, 22272);

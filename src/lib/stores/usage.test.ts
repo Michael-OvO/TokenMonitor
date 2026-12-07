@@ -239,7 +239,7 @@ describe("fetchData", () => {
     await fetchData("claude", "day");
 
     await vi.waitFor(() => {
-      expect(get(usageRefreshError)).toBe("Couldn't refresh usage. Showing last known data.");
+      expect(get(usageRefreshError)).toBe(true);
     });
     expect(get(usageData)).toEqual(cached);
     expect(mockLogger.error).toHaveBeenCalled();

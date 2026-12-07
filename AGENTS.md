@@ -44,9 +44,9 @@ src-tauri/src/           Rust backend
   rate_limits/             claude + claude_cli (`claude -p /usage` probe), codex + codex_cli, cursor, kimi, gemini, antigravity
   statusline/              installs a shell/PowerShell statusline script into Claude Code; reads its JSONL events
   stats/  secrets/         change/subagent aggregation; keyring-backed credential access
-  single_instance/         process ownership + focus protocol
   tray/  platform/         tray figure as vector scene (drawn by AppKit on macOS, rasterized elsewhere); OS-specific window behavior
   updater/  paths.rs       update scheduling/state/channels; central registry of every filesystem path the app reads
+  lib.rs                   app setup; one instance per user via tauri-plugin-single-instance (a second launch shows the running popover)
   refresh.rs               the refresh loop: owns all periodic work (sample → publish, then spaced slot jobs)
   plan_budget.rs           $ per rate-limit window, learned from meter readings vs all-device spend per model
   ops.rs / ops.json        vendor-facing constants (API hosts, plan budgets, LiteLLM cache TTL)
@@ -92,7 +92,9 @@ source, `gemini` (one Google account): logs share its tab and archive, and the t
 list (`merge_gemini_sources`), with Antigravity's grouped 5h/weekly windows (busiest group first, 5h before
 weekly) followed by Gemini CLI's per-model windows; the tray shows the first. The Usage tab covers the
 official 5h reset window from cached rate limits, or a rolling five hours when none is cached. Completed hours
-are persisted to the usage archive so history survives log deletion. Models missing from the static pricing
+are persisted to the usage archive so history survives log deletion. Quiet Claude and Codex logs' parses
+are kept between launches in `<app data>/parse-store.sqlite` (`usage/parse_store.rs`), keyed by path, size and
+mtime (bump `FORMAT_VERSION` when a parser's output changes), so a launch re-reads only logs written since. Models missing from the static pricing
 table (`usage/pricing.rs`, bump `PRICING_VERSION` when editing) resolve via LiteLLM/OpenRouter with 24h TTL.
 
 Refresh: `refresh.rs` owns all periodic work. Each refresh (launch, then every aligned interval tick) runs its

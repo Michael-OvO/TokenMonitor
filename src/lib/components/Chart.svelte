@@ -16,16 +16,6 @@
   import { scrollFade } from "../utils/scrollFade.js";
   import { createStickyHover } from "../utils/stickyHover.js";
 
-  import { isWindows } from "../utils/platform.js";
-  import { invoke } from "@tauri-apps/api/core";
-
-  let detailAbove = $state(false);
-
-  if (isWindows()) {
-    invoke<string>("get_window_anchor_edge").then((edge) => {
-      detailAbove = edge === "bottom";
-    }).catch(() => {});
-  }
   const DETAIL_CONFIG = {
     HOVER_DELAY_MS: 50,
     /** Grace period after the pointer leaves the chart before the panel rolls
@@ -109,7 +99,7 @@
       const segs = $chartSegmentMode === "model"
         ? b.segments.filter((s) => !hiddenModels.includes(s.model_key))
         : b.segments;
-      return { ...b, segments: segs, total: segs.reduce((sum, s) => sum + val(s), 0) };
+      return { ...b, label: $tr.chart.bucketLabel(b.label, b.sort_key), segments: segs, total: segs.reduce((sum, s) => sum + val(s), 0) };
     })
   );
   let visibleBuckets = $derived(filterVisibleChartBuckets(filteredBuckets, $activePeriod, $activeOffset));
@@ -258,6 +248,8 @@
     return deviceDisplayNames(keys);
   });
   function segDisplayName(modelKey: string, modelName: string): string {
+    if (modelKey === "project:none") return $tr.breakdown.noProject;
+    if (modelKey === "project:other") return $tr.chart.otherProjects;
     return deviceNameMap ? (deviceNameMap.get(modelKey) ?? modelName) : modelName;
   }
 
@@ -544,7 +536,6 @@
 
 <div
   class="ch"
-  class:detail-above={detailAbove}
   bind:this={chartContainerEl}
   onmouseleave={onLeave}
   role="region"
@@ -661,7 +652,7 @@
               <div class="detail-row">
                 <span class="detail-dot" style="background:{segmentColorFn(seg.model_key)}"></span>
                 <span class="detail-name">{segDisplayName(seg.model_key, seg.model)}</span>
-                <span class="detail-cost">{byTokens ? formatTokens(seg.tokens) : formatModelCost(seg.cost, seg.pricing_available, seg.model_key)}</span>
+                <span class="detail-cost">{byTokens ? formatTokens(seg.tokens) : formatModelCost(seg.cost, seg.pricing_available, seg.model_key, $tr)}</span>
               </div>
             {/each}
           </div>
@@ -836,7 +827,7 @@
                   cx={pt.x} cy={pt.y} r={hoveredIdx === i ? 3 : 1.5}
                   fill={segmentColorFn(ld.key)}
                   class="dot"
-                  style="transition: r .15s ease"
+                  style="transition: r var(--t-fast) ease"
                 />
               {/each}
             {/each}
@@ -859,7 +850,7 @@
                   <circle
                     cx={pt.x} cy={pt.y} r={hoveredIdx === i ? 3 : 1.5}
                     class="dot"
-                    style="fill: var(--t2); transition: r .15s ease"
+                    style="fill: var(--t2); transition: r var(--t-fast) ease"
                   />
                 {/each}
               </g>
@@ -920,9 +911,6 @@
   .chart-body { order: 2; }
   .xa { order: 3; }
   .detail { order: 4; }
-  .ch.detail-above .detail { order: 2; }
-  .ch.detail-above .chart-body { order: 3; }
-  .ch.detail-above .xa { order: 4; }
 
   .ch-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; }
   .ch-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -1041,8 +1029,7 @@
     height: 0;
     overflow: hidden;
   }
-  .ch.detail-above .detail { margin-bottom: 10px; }
-  .ch:not(.detail-above) .detail { margin-top: 10px; }
+  .detail { margin-top: 10px; }
 
   /* Chart body: y-axis + chart area side by side */
   .chart-body { display: flex; align-items: stretch; gap: 4px; }
@@ -1252,7 +1239,7 @@
     animation: fadeIn .8s ease both;
   }
   .dot {
-    transition: all .15s ease;
+    transition: all var(--t-fast) ease;
   }
   @keyframes drawLine {
     to { stroke-dashoffset: 0; }

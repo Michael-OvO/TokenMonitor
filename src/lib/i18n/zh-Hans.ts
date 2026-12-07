@@ -13,16 +13,24 @@ function zhDurations(text: string): string {
 /** Rust names limit windows in English; keep model names, word the rest. */
 function zhWindowLabel(label: string): string {
   if (/^Session \(5\s*hr\)$/i.test(label)) return "5小时会话";
+  if (label === "Usage") return "用量";
+  if (label === "Weekly OAuth Apps") return "OAuth 应用额度";
+  const api = /^API \((.+) included\)$/.exec(label);
+  if (api) return `API（含 ${api[1]}）`;
   // The weekly window is the plan's overall allowance: "总额度", not "每周".
   if (/^Weekly(?: limit)?(?: \(7\s*day\))?$/i.test(label)) return "总额度";
   // A model's own weekly window ("Weekly Fable", "Weekly · Opus"): "Fable 额度".
   const model = /^Weekly\s*(?:·\s*)?(.+)$/.exec(label);
   if (model && !model[1].startsWith("(")) return `${model[1]} 额度`;
+  // `claude -p /usage` windows without a known name: "Seven Day Sonnet 4 5".
+  const sevenDay = /^Seven Day (?!Overage Included$)(.+)$/.exec(label);
+  if (sevenDay) return `${sevenDay[1]} 额度`;
   return zhDurations(
     label
       .replace(/\bFive Hour Limit\b/gi, "5小时限额")
       .replace(/\bWeekly limit\b/gi, "总额度")
       .replace(/\bWeekly\b/g, "总额度")
+      .replace(/\bDaily\b/g, "每日")
       .replace(/\bSession\b/g, "会话")
       .replace(/\bBonus Pool\b/g, "奖励额度")
       .replace(/\bBonus\b/g, "奖励")
@@ -39,7 +47,24 @@ function zhUnit(unit: string): string {
   if (unit === "wk") return "周";
   if (unit === "mo") return "月";
   if (unit === "day") return "天";
+  if (unit === "hr") return "小时";
   return zhDurations(unit);
+}
+
+/** Chart bucket times: "15时", "12月1日", "12月". */
+function zhBucketLabel(label: string, sortKey: string | undefined): string {
+  // Device buckets carry the device name in both fields.
+  if (!sortKey || sortKey === label) return label;
+  const hour = /^(?:\d{4}-\d{2}-\d{2}T)?(\d{2})(?::|$)/.exec(sortKey);
+  if (hour) return `${Number(hour[1])}时`;
+  const date = /^\d{4}-(\d{2})(?:-(\d{2}))?$/.exec(sortKey);
+  if (!date) return label;
+  return `${Number(date[1])}月${date[2] ? `${Number(date[2])}日` : ""}`;
+}
+
+/** Forecast confidence as codex-reset.com words it. */
+function zhConfidence(value: string): string {
+  return { low: "低", medium: "中", high: "高" }[value.toLowerCase()] ?? value;
 }
 
 export const zhHans = {
@@ -49,6 +74,7 @@ export const zhHans = {
     cancel: "取消",
     copy: "复制",
     copied: "已复制",
+    free: "免费",
   },
 
   time: {
@@ -120,6 +146,7 @@ export const zhHans = {
     usageWarningTitle: "用量警告",
     dismissWarningAria: "关闭警告",
     refreshFailedTitle: "刷新失败",
+    refreshFailedText: "无法刷新用量，正在显示上次的数据。",
     dismissRefreshErrorAria: "关闭刷新失败提示",
   },
 
@@ -136,17 +163,17 @@ export const zhHans = {
     },
     usageLogs: {
       title: "会话日志",
-      why: "读取 Claude Code 和 Codex 的会话日志，计算 token、花费、模型和本机活动；并按会话所在的 git 仓库把会话归入项目。",
+      why: "读取 Claude Code 和 Codex 的会话日志，计算 Token、费用、模型和本机活动；并按会话所在的 git 仓库把会话归入项目。",
       requestCopy: "只读取主目录内的文件；TokenMonitor 不会为这些路径弹出系统权限提示。",
     },
     claudeStatusline: {
-      title: "Claude 状态行",
-      why: "让 TokenMonitor 知道当前活跃的是哪个 Claude Code 会话，从而显示 5 小时限额和总额度的实时用量。脚本是普通 shell 脚本，以你的身份运行，每次提示只写入一行 JSON。",
+      title: "Claude 状态栏",
+      why: "让 TokenMonitor 知道当前活跃的是哪个 Claude Code 会话，从而显示5小时限额和总额度的实时用量。脚本是普通 shell 脚本，以你的身份运行，每次提示只写入一行 JSON。",
       requestCopy: "安装时会在 TokenMonitor 的数据目录下写入一个小脚本，并在 ~/.claude/settings.json 中添加 `statusLine` 项。不会弹出钥匙串提示，也不会发起网络请求。",
     },
     claudeOtel: {
       title: "无头 Claude Code",
-      why: "记录不写会话日志的 claude -p 运行。Claude Code 会把每次请求的模型和 token 数发给 127.0.0.1 上的 TokenMonitor；不保存提示词和账号信息。",
+      why: "记录不写会话日志的 claude -p 运行。Claude Code 会把每次请求的模型和 Token 数发给 127.0.0.1 上的 TokenMonitor；不保存提示词和账号信息。",
       requestCopy: "在“设置 → 集成”中开启。开启后会向 ~/.claude/settings.json 的 env 写入四个 OpenTelemetry 变量（修改前先备份）；关闭时删除这些变量。",
     },
     loginItem: {
@@ -161,8 +188,8 @@ export const zhHans = {
     },
     codexResetWatch: {
       title: "Codex 重置预测",
-      why: "读取 codex-reset.com 提供的第三方 24h/48h 重置预测，显示其概率和来源，并据此调整 Codex 每日建议用量。预测不可用或过期时使用常规计划。",
-      requestCopy: "默认关闭，需在设置中开启。弹窗显示期间最多每 10 分钟发起一次 GET 请求；请求会标明来自 TokenMonitor，但不发送任何账号或用量数据。",
+      why: "读取 codex-reset.com 提供的第三方24小时/48小时重置预测，显示其概率和来源，并据此调整 Codex 每日建议用量。预测不可用或过期时使用常规计划。",
+      requestCopy: "默认关闭，需在设置中开启。弹窗显示期间最多每10分钟发起一次 GET 请求；请求会标明来自 TokenMonitor，但不发送任何账号或用量数据。",
     },
     updates: {
       title: "版本更新",
@@ -207,6 +234,7 @@ export const zhHans = {
     brandTheming: "品牌配色",
     glassEffect: "玻璃效果",
     cardDetails: "卡片详情",
+    shrinkImmediately: "立即缩小窗口",
 
     // Display
     display: "显示",
@@ -225,7 +253,7 @@ export const zhHans = {
     dailyCap: "每日上限",
     dailyCapTooltip: "一天的计划最多占总额度的比例（周末 ×0.75）",
     currency: "显示货币",
-    costAlert: "花费提醒",
+    costAlert: "费用提醒",
 
     // Visibility
     visibility: "显示内容",
@@ -243,7 +271,7 @@ export const zhHans = {
     // Remote Devices (SSH / Auto Sync)
     remoteDevices: "远程设备",
     syncAll: "全部同步",
-    syncing: "同步中…",
+    syncing: "正在同步…",
     sshHosts: "SSH 主机",
     sshHostsAria: "SSH 主机列表",
     sshHostsDesc: "同步所选远程主机并将其用量纳入统计。",
@@ -264,7 +292,7 @@ export const zhHans = {
     syncedAgo: (relative) => `${relative}同步`,
     sshConnectedProgress: (connected, total) => `已连接 ${connected}/${total} 台 SSH 主机`,
     syncFailedSummary: (hosts, elapsed) => `同步失败：${hosts}（${elapsed}秒）`,
-    syncFinishedSummary: (elapsed) => `同步完成，耗时 ${elapsed} 秒`,
+    syncFinishedSummary: (elapsed) => `同步完成，耗时${elapsed}秒`,
     devicesEnabled: (n) => `已启用 ${n} 台设备`,
     testAll: "全部测试",
 
@@ -277,7 +305,8 @@ export const zhHans = {
     floatingBallBars: "悬浮球限额条",
     showPercentages: "显示百分比",
     format: "显示格式",
-    showCostOption: "显示花费",
+    showCostOption: "显示费用",
+    showIconOption: "显示图标",
     precision: "小数精度",
 
     // Integrations
@@ -303,7 +332,7 @@ export const zhHans = {
     scriptsIsolateHintAfter: "，请改为向子进程传入以下环境变量：",
     codexResetWatch: "Codex 重置预测",
     codexResetWatchHint:
-      "参考 codex-reset.com 的 24h/48h 重置概率调整 Codex 每日建议用量（显示时最多每 10 分钟检查一次，预测不可用或过期时回退至默认计划；仅社区估算，不上传任何用量或账号数据）。",
+      "参考 codex-reset.com 的24小时/48小时重置预测调整 Codex 每日建议用量（显示时最多每10分钟检查一次，预测不可用或过期时回退至常规计划；仅社区估算，不上传任何用量或账号数据）。",
 
     // System
     system: "系统",
@@ -332,6 +361,12 @@ export const zhHans = {
     upToDate: "已是最新",
     notCheckedYet: "尚未检查",
     channel: "更新通道",
+    channelKeyPrompt: (channel) =>
+      `${channel} 用自己的密钥签名更新。只有当该 fork 所有者公布的 updater-pubkey.txt 的 SHA-256（shasum -a 256 updater-pubkey.txt）与下面一致时，才信任此密钥：`,
+    channelKeyTrust: "信任此密钥",
+    channelKeyLabel: "签名密钥（SHA-256）",
+    channelKeyForget: "忘记此密钥",
+    channelKeyUnavailable: (channel) => `${channel} 没有发布签名密钥，无法验证它的更新。`,
     official: "官方",
     lastChecked: "上次检查",
     checkForUpdates: "立即检查更新",
@@ -365,7 +400,7 @@ export const zhHans = {
     otelTurnOn: "开启记录",
     otelTurnOff: "关闭记录",
     otelConflictMessage: (key, value) =>
-      `Claude 的 settings.json 中已将 ${key} 设为 "${value}"，TokenMonitor 未覆盖它。如需记录无头调用请先移除该项。`,
+      `Claude 的 settings.json 中已将 ${key} 设为 "${value}"，TokenMonitor 未覆盖它。如需记录无头运行请先移除该项。`,
   },
 
   metrics: {
@@ -379,7 +414,7 @@ export const zhHans = {
     perHour: "/小时",
     cache: "缓存",
     burnRateTitle: "当前消耗速度",
-    projectedTitle: "按当前速度，这个 5 小时窗口的预计费用",
+    projectedTitle: "按当前速度，这个5小时窗口的预计费用",
     modelsTitle: "本时段用过的模型",
     perMillionTitle: "每百万 Token 的平均费用",
     linesAddedTitle: (n) => `新增行数：${n}`,
@@ -399,7 +434,7 @@ export const zhHans = {
     scopeLabel: (edit, total, share) => `来自 ${total} 个会话中的 ${edit} 个，占费用 ${share}`,
     scopeTitle: "有文件编辑的会话。其费用包含这些会话中的全部工作。",
     compositionAria: (shares, scope) => `文件编辑，新增和删除行数占比：${shares}${scope ? `，${scope}` : ""}`,
-    noEditsAria: "没有观察到文件编辑",
+    noEditsAria: "没有文件编辑记录",
   },
 
   breakdown: {
@@ -444,6 +479,8 @@ export const zhHans = {
     showTotalLine: "显示合计线",
     hideTotalLine: "隐藏合计线",
     noData: "暂无数据",
+    otherProjects: "其他项目",
+    bucketLabel: (label, sortKey) => zhBucketLabel(label, sortKey),
     costShareAria: (noun) => `按${noun}的费用占比`,
   },
 
@@ -453,23 +490,24 @@ export const zhHans = {
     weekdays: { mon: "一", tue: "二", wed: "三", thu: "四", fri: "五", sat: "六", sun: "日" },
     mixedSources: "用量来源混合",
     legacyCalculation: "正在使用旧版用量计算",
-    dismissWarningAria: "关闭提示",
+    dismissWarningAria: "关闭警告",
     monthlyUsage: "本月用量",
     remaining: (amount) => `剩余 ${amount}`,
-    loadFailed: "无法载入本月用量。",
+    loadFailed: "无法加载本月用量。",
   },
 
   devices: {
     title: "设备",
-    loadingAria: "正在载入设备",
-    loadFailed: "无法载入设备",
-    dataLoadFailed: "无法载入数据",
+    loadingAria: "正在加载设备",
+    loadFailed: "无法加载设备",
+    dataLoadFailed: "无法加载数据",
     synced: (ago) => `${ago}同步`,
     noData: "暂无设备数据",
     noDataHint: "在设置中配置 SSH 主机后，可查看远程设备的费用。",
     settings: "设置",
     syncing: "正在同步…",
     syncAll: "全部同步",
+    status: { online: "在线", offline: "离线", syncing: "正在同步", error: "出错", unknown: "未知" },
   },
 
   update: {
@@ -489,6 +527,7 @@ export const zhHans = {
 
   rateLimits: {
     windowLabel: (label) => zhWindowLabel(label),
+    percentUsed: (pct) => `已用 ${pct}%`,
     budgetUnit: (unit) => zhUnit(unit),
     statuslineAttention: "状态栏需要处理",
     statuslineBody: "重新安装状态栏以恢复实时更新。",
@@ -499,8 +538,8 @@ export const zhHans = {
     offBodyLocal: "TokenMonitor 在本机向 Claude Code 读取，不弹窗，也不额外调用 API。",
     enable: "开启限额",
     unavailable: "限额暂不可用",
-    unableToLoadData: "暂时无法载入限额数据。",
-    unableToLoad: "暂时无法载入限额。",
+    unableToLoadData: "暂时无法加载限额数据。",
+    unableToLoad: "暂时无法加载限额。",
     rateLimited: "请求过于频繁",
     noCurrentUsage: "当前没有用量",
     noData: "没有限额数据",
@@ -513,18 +552,18 @@ export const zhHans = {
       kimi: "没有 Kimi 限额数据。请确认本机的 Kimi Code CLI 已登录。",
       gemini: "没有 Gemini 配额数据。请用 Google 账号登录 Gemini CLI，或保持 Antigravity 运行。",
     },
-    estimateTitle: "没有实时读数。每条限额按上一次真实读数加上此后的花费估算，花费按 TokenMonitor 为每个模型学到的预算折算。",
-    estimatedFromSpend: "按已记录的花费估算",
+    estimateTitle: "没有实时读数。每条限额按上一次真实读数加上此后的费用估算，费用按 TokenMonitor 为每个模型学到的预算折算。",
+    estimatedFromSpend: "按已记录的费用估算",
     estimateSignedOut: "估算值：Claude Code 已退出登录",
     estimateNoReading: "估算值：没有实时读数",
     signIn: "登录",
     signInToClaude: "登录 Claude Code",
     waitingForBrowser: "等待浏览器…",
     signInTitle: "在浏览器中打开 Claude Code 的登录页，与运行 `claude auth login` 相同；只在桌面应用中使用 Claude Code 时也可用。",
-    resetForecast: (p24, p48, confidence) => `重置预测：24 小时 ${p24}%，48 小时 ${p48}%，${confidence}`,
+    resetForecast: (p24, p48, confidence) => `重置预测：24小时 ${p24}%，48小时 ${p48}%，可信度${zhConfidence(confidence)}`,
     resetForecastSource: "数据：codex-reset.com",
     resetForecastTitle: (p24, p48, observed, confidence) =>
-      `社区重置预测：自 ${observed} 起 24 小时内 ${p24}%，48 小时内 ${p48}%。可信度：${confidence}。这是估计，不是官方公告。每日建议会参考这项预测；预测不可用或已过期时按常规计划。`,
+      `社区重置预测：自 ${observed} 起24小时内 ${p24}%，48小时内 ${p48}%。可信度：${zhConfidence(confidence)}。这是估计，不是官方公告。每日建议会参考这项预测；预测不可用或已过期时按常规计划。`,
     today: "今日",
     ofTarget: (target) => ` / ${target}%`,
     planTitle: (target, used) => `今日建议用量：此限额的 ${target}。今日已用：${used}。`,
@@ -536,13 +575,13 @@ export const zhHans = {
     awaitingRefresh: "等待刷新",
     includedInPlan: "已包含在套餐中",
     roughBudget: "按 API 价格折算的套餐预算（记录更多用量后会更准确）",
-    unlimitedCredits: "无限额度",
-    credits: (amount) => `${amount} 额度`,
+    unlimitedCredits: "额度不限",
+    credits: (amount) => `额度 ${amount}`,
     creditsAvailable: "有可用额度",
     noCredits: "没有额度",
     untrackedLabel: (pct) => `此窗口约 ${pct}% 的用量不在本地日志中`,
     untrackedTitle: (points, hint) =>
-      `读数比已记录的花费多上涨了约 ${points} 个百分点。可能原因：不写会话日志的调用、其他电脑或云端会话。${hint ? "如需记录 claude -p 调用，请在 设置 → Integrations → Headless Claude Code 中开启。" : ""}`,
+      `读数比已记录的费用多上涨了约 ${points} 个百分点。可能原因：不写会话日志的运行、其他电脑或云端会话。${hint ? "如需记录 claude -p 运行，请在“设置 → 集成 → 无头 Claude Code”中开启。" : ""}`,
     onDemand: "按需用量",
     extraUsage: "额外用量",
     onDemandNote: "按需消费上限",
@@ -563,7 +602,7 @@ export const zhHans = {
     liveCost: "实时费用与 Token",
     liveCostBody: "从本地会话日志持续更新。",
     liveLimits: "实时限额窗口",
-    liveLimitsBody: "通过一个很小的本地状态栏脚本读取 5 小时限额与总额度。",
+    liveLimitsBody: "通过一个很小的本地状态栏脚本读取5小时限额与总额度。",
     staysLocal: "数据只留在本机",
     staysLocalBody: "无需账号，不同步云端，不收集遥测。",
     whatsNew: "新功能",
@@ -579,7 +618,7 @@ export const zhHans = {
     appDataBullet2: "记录 Claude Code 与 Codex 的 Token 用量",
     appDataBullet3: "计算费用、模型与时间窗口",
     statusline: "Claude 状态栏",
-    statuslineBullet1: "实时 5 小时限额与总额度",
+    statuslineBullet1: "实时5小时限额与总额度",
     statuslineBullet2: "在 ~/.claude/settings.json 中添加一个小条目",
     statuslineBullet3: "运行本地脚本，不读钥匙串，不联网",
     cursor: "Cursor IDE",
@@ -591,7 +630,7 @@ export const zhHans = {
     notConnected: "未连接",
     notConnectedSetup: "未连接，可在设置中配置",
     allowed: "已允许",
-    off: "关闭",
+    off: "未开启",
     allowAccess: "允许访问",
     openSystemSettings: "打开系统设置",
     openingSettings: "正在打开设置…",
@@ -604,7 +643,7 @@ export const zhHans = {
     getStarted: "开始",
     continue: "继续",
     back: "返回",
-    loading: "载入中…",
+    loading: "加载中…",
     openApp: "打开 TokenMonitor",
   },
 } satisfies Messages;

@@ -4,7 +4,7 @@ use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-use crate::usage::parser::ParsedEntry;
+use crate::stats::Rows;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FileCategory {
@@ -228,10 +228,39 @@ pub struct ModelChangeSummary {
 /// (`<conversation>:subagent:<id>`) and Claude's `:main` suffix collapse onto
 /// their parent, so work a main session delegates stays attributed to it.
 pub fn conversation_key(session_key: &str) -> &str {
-    let key = session_key
-        .split_once(":subagent:")
-        .map_or(session_key, |(conversation, _)| conversation);
+    // Called for every row of a view. A key has a few colons: checking each
+    // beats `split_once`, which sets up a substring searcher per call.
+    let bytes = session_key.as_bytes();
+    let cut = bytes
+        .iter()
+        .enumerate()
+        .filter(|&(_, &b)| b == b':')
+        .find(|&(at, _)| bytes[at..].starts_with(b":subagent:"))
+        .map_or(session_key.len(), |(at, _)| at);
+    let key = &session_key[..cut];
     key.strip_suffix(":main").unwrap_or(key)
+}
+
+/// [`conversation_key`] row by row, worked out once per run of rows with one
+/// session key: a log's rows share its key's `Arc`, so a run is told by the
+/// pointer alone, which no other key can reuse while the rows are borrowed.
+#[derive(Default)]
+pub(crate) struct ConversationKeys<'a> {
+    last: Option<(&'a str, &'a str)>,
+}
+
+impl<'a> ConversationKeys<'a> {
+    /// The row's conversation, and whether it starts a new run.
+    pub(crate) fn get(&mut self, session_key: &'a str) -> (&'a str, bool) {
+        if let Some((key, conversation)) = self.last {
+            if std::ptr::eq(key, session_key) {
+                return (conversation, false);
+            }
+        }
+        let conversation = conversation_key(session_key);
+        self.last = Some((session_key, conversation));
+        (conversation, true)
+    }
 }
 
 /// Cost, token and count totals for the conversations that edited files,
@@ -243,8 +272,8 @@ struct EditScope {
     token_share: f64,
 }
 
-fn edit_scope(events: &[ParsedChangeEvent], entries: &[ParsedEntry]) -> Option<EditScope> {
-    let editing: HashSet<&str> = events
+fn edit_scope<'a>(events: &[ParsedChangeEvent], entries: impl Rows<'a>) -> Option<EditScope> {
+    let editing: rustc_hash::FxHashSet<&str> = events
         .iter()
         .filter(|ev| !ev.session_key.is_empty() && (ev.added_lines > 0 || ev.removed_lines > 0))
         .map(|ev| conversation_key(&ev.session_key))
@@ -253,19 +282,26 @@ fn edit_scope(events: &[ParsedChangeEvent], entries: &[ParsedEntry]) -> Option<E
         return None;
     }
 
-    let mut sessions = HashSet::new();
-    let mut edit_sessions = HashSet::new();
+    let mut sessions = rustc_hash::FxHashSet::default();
+    let mut edit_sessions = rustc_hash::FxHashSet::default();
     let (mut all_cost, mut edit_cost) = (0.0, 0.0);
     let (mut all_tokens, mut edit_tokens) = (0_u64, 0_u64);
-    for entry in entries {
-        let conversation = conversation_key(&entry.session_key);
+    let mut keys = ConversationKeys::default();
+    let mut edited = false;
+    for entry in entries.rows() {
+        let (conversation, new_run) = keys.get(&entry.session_key);
+        if new_run {
+            sessions.insert(conversation);
+            edited = editing.contains(conversation);
+            if edited {
+                edit_sessions.insert(conversation);
+            }
+        }
         let cost = entry.cost_usd();
         let tokens = entry.total_tokens();
-        sessions.insert(conversation);
         all_cost += cost;
         all_tokens += tokens;
-        if editing.contains(conversation) {
-            edit_sessions.insert(conversation);
+        if edited {
             edit_cost += cost;
             edit_tokens += tokens;
         }
@@ -289,9 +325,9 @@ fn edit_scope(events: &[ParsedChangeEvent], entries: &[ParsedEntry]) -> Option<E
 /// `entries` are the period's usage rows; they scope the efficiency figures to
 /// the conversations that actually edited files, so a day of research that
 /// happens to include one small script isn't billed entirely to that script.
-pub fn aggregate_change_stats(
+pub fn aggregate_change_stats<'a>(
     events: &[ParsedChangeEvent],
-    entries: &[ParsedEntry],
+    entries: impl Rows<'a>,
     total_cost: f64,
     total_tokens: u64,
 ) -> Option<ChangeStats> {
@@ -412,6 +448,7 @@ pub fn aggregate_model_change_summary(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::usage::parser::ParsedEntry;
 
     #[test]
     fn classify_rust_file() {
@@ -655,7 +692,7 @@ mod tests {
     fn make_entry(session_key: &str, input_tokens: u64) -> ParsedEntry {
         ParsedEntry {
             timestamp: Local.with_ymd_and_hms(2026, 3, 21, 10, 0, 0).unwrap(),
-            model: "claude-opus-4-6".to_string(),
+            model: "claude-opus-4-6".to_string().into(),
             input_tokens,
             output_tokens: 0,
             cache_creation_5m_tokens: 0,
@@ -664,7 +701,7 @@ mod tests {
             web_search_requests: 0,
             billed_cost: None,
             unique_hash: None,
-            session_key: session_key.to_string(),
+            session_key: session_key.to_string().into(),
             agent_scope: crate::stats::subagent::AgentScope::Main,
             session_meta: None,
         }

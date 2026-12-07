@@ -357,11 +357,17 @@ const PROBE_SLACK_SECS: i64 = 15;
 /// How long an error-only payload holds off the next probe, so a broken
 /// provider is retried soon but cannot spawn a process on every refresh.
 const ERROR_RETRY_SECS: i64 = 120;
+/// The same for a signed-out Claude Code. Only the user can end that, and the
+/// popover's Sign in and Retry both probe at once, so the background check
+/// (a CLI probe, the usage API and `claude auth status`) need not run every
+/// two minutes.
+const SIGNED_OUT_RETRY_SECS: i64 = 600;
 
 /// Returns `true` when the cached provider data was fetched recently enough
 /// that we should skip a new probe. A reading with windows stays fresh for
 /// its floor less [`PROBE_SLACK_SECS`]; an error-only payload for
-/// [`ERROR_RETRY_SECS`]. An explicit user retry (`retry_errors`) probes a
+/// [`ERROR_RETRY_SECS`], a signed-out Claude Code for
+/// [`SIGNED_OUT_RETRY_SECS`]. An explicit user retry (`retry_errors`) probes a
 /// provider whose last probe failed at once, even when the failure kept the
 /// previous reading's windows.
 fn is_fresh(
@@ -375,7 +381,9 @@ fn is_fresh(
             if retry_errors && (rl.error.is_some() || rl.windows.is_empty()) {
                 return None;
             }
-            let max_age_secs = if rl.windows.is_empty() {
+            let max_age_secs = if rl.error.as_deref() == Some(CLAUDE_SIGNED_OUT) {
+                SIGNED_OUT_RETRY_SECS
+            } else if rl.windows.is_empty() {
                 ERROR_RETRY_SECS
             } else {
                 min_age_secs - PROBE_SLACK_SECS
@@ -435,12 +443,21 @@ fn keep_probed_resets(
 /// Deliberately does *not* gate the CLI path: the 429 belongs to the API
 /// endpoint we call directly, and Claude Code asking on its own behalf is
 /// unaffected by it.
+///
+/// The held reading is stamped with this attempt, as a failed API call is:
+/// the CLI has just been tried, and with the old timestamp it never looked
+/// fresh again, so every refresh of the cooldown spawned the CLI anew (two
+/// processes each 30 s tick, for up to an hour).
 fn oauth_cooldown_hold(
     cached: Option<&ProviderRateLimits>,
     now: DateTime<Utc>,
 ) -> Option<ProviderRateLimits> {
     let cached = cached?;
-    provider_cooldown_is_active(cached, now).then(|| mark_rate_limits_stale(cached.clone()))
+    provider_cooldown_is_active(cached, now).then(|| {
+        let mut held = mark_rate_limits_stale(cached.clone());
+        held.fetched_at = now.to_rfc3339();
+        held
+    })
 }
 
 /// The two sources that know every Claude window: `claude -p "/usage"`
@@ -1097,6 +1114,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_signed_out_claude_code_is_checked_every_ten_minutes_not_two() {
+        let now = Utc::now();
+        for windows in [vec![], vec![sample_window()]] {
+            let mut signed_out = failed_claude(windows);
+            signed_out.fetched_at = now.to_rfc3339();
+            let at = |secs| now + Duration::seconds(secs);
+            assert!(is_fresh(
+                Some(&signed_out),
+                CLAUDE_MIN_REFETCH_SECS,
+                at(SIGNED_OUT_RETRY_SECS - 1),
+                false
+            ));
+            assert!(!is_fresh(
+                Some(&signed_out),
+                CLAUDE_MIN_REFETCH_SECS,
+                at(SIGNED_OUT_RETRY_SECS),
+                false
+            ));
+            // Retry and Sign in in the popover still probe at once.
+            assert!(!is_fresh(
+                Some(&signed_out),
+                CLAUDE_MIN_REFETCH_SECS,
+                at(1),
+                true
+            ));
+        }
+    }
+
     fn failed_claude(windows: Vec<RateLimitWindow>) -> ProviderRateLimits {
         ProviderRateLimits {
             provider: "claude".into(),
@@ -1378,6 +1424,51 @@ mod tests {
 
         let held = oauth_cooldown_hold(Some(&cached), now).expect("OAuth must be held back");
         assert!(held.stale);
+    }
+
+    #[test]
+    fn a_held_reading_holds_off_the_next_cli_probe() {
+        let now = Utc::now();
+        let mut cached = make_provider_with_windows(
+            &(now - Duration::minutes(10)).to_rfc3339(),
+            vec![sample_window()],
+        );
+        cached.error = Some("Usage API returned 429 Too Many Requests".to_string());
+        cached.cooldown_until = Some((now + Duration::minutes(50)).to_rfc3339());
+        assert!(!is_fresh(
+            Some(&cached),
+            CLAUDE_MIN_REFETCH_SECS,
+            now,
+            false
+        ));
+
+        // The CLI failed and the API is cooling down: the next refresh, 30 s
+        // on, must find the reading fresh instead of spawning the CLI again.
+        let held = oauth_cooldown_hold(Some(&cached), now).expect("OAuth must be held back");
+        let next_tick = now + Duration::seconds(30);
+        assert!(is_fresh(
+            Some(&held),
+            CLAUDE_MIN_REFETCH_SECS,
+            next_tick,
+            false
+        ));
+
+        // With no windows left it is an error-only payload, retried sooner.
+        cached.windows.clear();
+        let held = oauth_cooldown_hold(Some(&cached), now).expect("OAuth must be held back");
+        assert!(is_fresh(
+            Some(&held),
+            CLAUDE_MIN_REFETCH_SECS,
+            next_tick,
+            false
+        ));
+        let later = now + Duration::seconds(ERROR_RETRY_SECS);
+        assert!(!is_fresh(
+            Some(&held),
+            CLAUDE_MIN_REFETCH_SECS,
+            later,
+            false
+        ));
     }
 
     #[test]

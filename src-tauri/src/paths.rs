@@ -300,6 +300,21 @@ pub fn claude_otel_ledger_dir() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join(APP_IDENTIFIER).join("claude-otel"))
 }
 
+/// TokenMonitor's own store of parsed session logs (`usage::parse_store`):
+/// the rows of every quiet Claude and Codex log, so a launch reads only the
+/// logs written since instead of every log again.
+pub fn parse_store_file() -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join(APP_IDENTIFIER).join("parse-store.sqlite"))
+}
+
+/// Directory name, under the app data directory, of the fork update channels'
+/// signing keys the user confirmed (`updater::channels`).
+pub const UPDATER_CHANNEL_KEYS_DIR: &str = "channel-keys";
+
+pub fn updater_channel_keys_dir() -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join(APP_IDENTIFIER).join(UPDATER_CHANNEL_KEYS_DIR))
+}
+
 /// Which OTel env keys TokenMonitor itself added to Claude's settings, so
 /// turning capture off never removes a key the user had set before.
 pub fn claude_otel_setup_file() -> Option<PathBuf> {
@@ -350,6 +365,20 @@ pub fn accessed_paths() -> Vec<AccessedPath> {
     if let Some(p) = claude_otel_ledger_dir() {
         out.push(AccessedPath {
             purpose: "Claude Code API requests received over local OpenTelemetry",
+            path: p,
+            env_override: None,
+        });
+    }
+    if let Some(p) = updater_channel_keys_dir() {
+        out.push(AccessedPath {
+            purpose: "Signing keys confirmed for fork update channels",
+            path: p,
+            env_override: None,
+        });
+    }
+    if let Some(p) = parse_store_file() {
+        out.push(AccessedPath {
+            purpose: "Parsed Claude and Codex session logs kept between launches",
             path: p,
             env_override: None,
         });

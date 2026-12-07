@@ -73,6 +73,7 @@ describe("loadSettings", () => {
         percentageFormat: 'compact',
         showCost: false,
         costPrecision: 'full',
+        showIcon: true,
       },
     });
     mockLoad.mockResolvedValueOnce(store);
@@ -107,9 +108,11 @@ describe("loadSettings", () => {
         percentageFormat: 'compact',
         showCost: false,
         costPrecision: 'full',
+        showIcon: true,
       },
       glassEffect: false,
       showCardDetails: true,
+      shrinkImmediately: false,
       displayScale: "auto",
       floatBall: false,
       sshHosts: [],
@@ -180,9 +183,11 @@ describe("loadSettings", () => {
         percentageFormat: 'compact',
         showCost: true,
         costPrecision: 'full',
+        showIcon: true,
       },
       glassEffect: false,
       showCardDetails: true,
+      shrinkImmediately: false,
       displayScale: "auto",
       floatBall: false,
       sshHosts: [],
@@ -385,6 +390,7 @@ describe("loadSettings migration", () => {
         percentageFormat: "long" as Settings["trayConfig"]["percentageFormat"],
         showCost: "no" as unknown as Settings["trayConfig"]["showCost"],
         costPrecision: "many" as Settings["trayConfig"]["costPrecision"],
+        showIcon: true,
       },
       glassEffect: "no" as unknown as Settings["glassEffect"],
     });
@@ -411,6 +417,7 @@ describe("loadSettings migration", () => {
         percentageFormat: "compact",
         showCost: true,
         costPrecision: "full",
+        showIcon: true,
       },
       glassEffect: false,
     });

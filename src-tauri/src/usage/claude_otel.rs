@@ -39,7 +39,7 @@ use serde_json::{json, Value};
 
 use super::claude_parser::OTEL_MESSAGE_ID;
 
-/// Next to the single-instance lock port (53217).
+/// A fixed loopback port.
 pub const OTEL_PORT: u16 = 53218;
 
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;

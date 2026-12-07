@@ -62,6 +62,10 @@
   });
 
   let previewBarProviders = $derived(current.trayConfig.barProviders ?? []);
+  // Like the tray itself: a hidden face comes back when nothing else would show.
+  let previewShowsIcon = $derived(
+    current.trayConfig.showIcon || (previewBarProviders.length === 0 && !titlePreview),
+  );
   let previewFloatBallBarProviders = $derived(current.trayConfig.floatBallBarProviders ?? []);
 
   // Both format previews show the same two providers so the options stay
@@ -167,11 +171,13 @@
           <span class="preview-label">{$tr.settings.menuBar}</span>
           <div class="tray-preview">
             <div class="tp-inner">
-              <svg class="tp-icon" width="14" height="14" viewBox="0 0 44 44" fill="none">
-                <circle cx="22" cy="22" r="20" fill="currentColor"/>
-                <circle cx="16" cy="23" r="3" fill="#262628"/>
-                <path d="M28 20l-4 3.5 4 3.5" stroke="#262628" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-              </svg>
+              {#if previewShowsIcon}
+                <svg class="tp-icon" width="14" height="14" viewBox="0 0 44 44" fill="none">
+                  <circle cx="22" cy="22" r="20" fill="currentColor"/>
+                  <circle cx="16" cy="23" r="3" fill="#262628"/>
+                  <path d="M28 20l-4 3.5 4 3.5" stroke="#262628" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+                </svg>
+              {/if}
               {#if previewBarProviders.length > 0}
                 <div class="tp-bars">
                   {#if previewBarProviders.length === 1}
@@ -228,6 +234,7 @@
         <div class="row">
           <span class="label">{$tr.settings.floatingBall}</span>
           <ToggleSwitch
+            label={$tr.settings.floatingBall}
             checked={current.floatBall}
             onChange={handleFloatBall}
           />
@@ -282,6 +289,7 @@
       <div class="row border">
         <span class="label">{$tr.settings.showPercentages}</span>
         <ToggleSwitch
+          label={$tr.settings.showPercentages}
           checked={current.trayConfig.showPercentages}
           onChange={(checked) => handleTrayConfig("showPercentages", checked)}
         />
@@ -299,11 +307,20 @@
       </div>
     </div>
 
-    <!-- Cost card -->
+    <!-- Icon and cost card -->
     <div class="section border-top">
+      <div class="row border">
+        <span class="label">{$tr.settings.showIconOption}</span>
+        <ToggleSwitch
+          label={$tr.settings.showIconOption}
+          checked={current.trayConfig.showIcon}
+          onChange={(checked) => handleTrayConfig("showIcon", checked)}
+        />
+      </div>
       <div class="row border">
         <span class="label">{$tr.settings.showCostOption}</span>
         <ToggleSwitch
+          label={$tr.settings.showCostOption}
           checked={current.trayConfig.showCost}
           onChange={(checked) => handleTrayConfig("showCost", checked)}
         />
@@ -324,42 +341,16 @@
 </div>
 
 <style>
-  .group {
-    margin-bottom: 8px;
-  }
-  .card {
-    background: var(--surface-2);
-    border-radius: 8px;
-    overflow: hidden;
-  }
   .section {
     overflow: hidden;
   }
   .border-top {
     border-top: 1px solid var(--border-subtle);
   }
-  .row {
-    padding: 7px 10px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 6px 10px;
-    flex-wrap: wrap;
-    min-width: 0;
-  }
-  .row.border {
-    border-bottom: 1px solid var(--border-subtle);
-  }
   .row.dim {
     opacity: 0.25;
     pointer-events: none;
-    transition: opacity 0.15s ease;
-  }
-  .label {
-    flex: 1 1 110px;
-    min-width: 0;
-    font: 400 var(--fs-label)/1 var(--font-ui);
-    color: var(--t1);
+    transition: opacity var(--t-fast) ease;
   }
 
   /* Combined preview card */
@@ -397,7 +388,7 @@
     background: var(--surface-3);
     color: var(--t3);
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: all var(--t-fast) ease;
   }
   .chip:hover {
     border-color: var(--t4);

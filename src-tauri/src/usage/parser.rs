@@ -35,7 +35,7 @@ use super::kimi_parser::parse_kimi_session_file;
 #[derive(Clone)]
 pub struct ParsedEntry {
     pub timestamp: DateTime<Local>,
-    pub model: String,
+    pub model: Arc<str>,
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cache_creation_5m_tokens: u64,
@@ -44,36 +44,54 @@ pub struct ParsedEntry {
     pub web_search_requests: u64,
     /// Provider-reported USD amount; absent means estimate with the billing key.
     pub billed_cost: Option<f64>,
-    pub unique_hash: Option<String>,
-    pub session_key: String,
+    pub unique_hash: Option<Arc<str>>,
+    pub session_key: Arc<str>,
     pub agent_scope: crate::stats::subagent::AgentScope,
     /// Working directory and title of the session (Claude and Codex only).
     pub session_meta: Option<Arc<crate::stats::project::SessionMeta>>,
 }
 
+/// One shared copy per distinct string, so a file's rows share their model
+/// and session names: a row clone then copies no text.
+#[derive(Clone, Default)]
+pub(crate) struct Interner(Vec<Arc<str>>);
+
+impl Interner {
+    pub(crate) fn get(&mut self, s: &str) -> Arc<str> {
+        if let Some(found) = self.0.iter().rev().find(|a| &***a == s) {
+            return found.clone();
+        }
+        let shared: Arc<str> = s.into();
+        self.0.push(shared.clone());
+        shared
+    }
+}
+
 impl ParsedEntry {
     pub fn pricing_available(&self) -> bool {
         self.billed_cost.is_some()
-            || crate::usage::pricing::pricing_available_for_key(&crate::models::pricing_model_key(
-                &self.model,
-            ))
+            || crate::usage::pricing::pricing_available_for_raw_model(&self.model)
     }
 
     /// Provider-reported cost, or a speed-specific estimate in USD.
     pub fn cost_usd(&self) -> f64 {
+        self.priced().0
+    }
+
+    /// [`Self::cost_usd`] and [`Self::pricing_available`] from one lookup.
+    pub fn priced(&self) -> (f64, bool) {
         if let Some(cost) = self.billed_cost {
-            return cost;
+            return (cost, true);
         }
-        let model_key = crate::models::pricing_model_key(&self.model);
-        crate::usage::pricing::calculate_cost_for_key(
-            &model_key,
+        crate::usage::pricing::price_row(
+            &self.model,
             self.input_tokens,
             self.output_tokens,
             self.cache_creation_5m_tokens,
             self.cache_creation_1h_tokens,
             self.cache_read_tokens,
             self.web_search_requests,
-        ) * crate::usage::pricing::provider_multiplier(&self.model)
+        )
     }
 
     pub fn total_tokens(&self) -> u64 {
@@ -224,6 +242,13 @@ enum ProviderFileKind {
 }
 
 impl ProviderFileKind {
+    /// Whether this kind's parses are kept between launches. Only for plain
+    /// logs, whose size and modification time move with every write: a
+    /// SQLite file can change through its WAL with its own stamp unchanged.
+    fn stored(self) -> bool {
+        matches!(self, Self::Claude | Self::Codex)
+    }
+
     fn parse(self, path: &Path) -> SessionParseResult {
         match self {
             Self::Claude => parse_claude_session_file(path),
@@ -318,7 +343,111 @@ impl UsageIntegrationConfig {
     }
 }
 
+/// One integration's merged live rows for one `since`, and what they were
+/// merged from. A load whose files are the same ones, each grown only by
+/// rows appended after those merged, merges just the new rows into it.
+struct MergeState {
+    files: rustc_hash::FxHashMap<String, MergedFile>,
+    index: super::claude_parser::ClaudeDedupeIndex,
+    entries: Vec<ParsedEntry>,
+    /// The report (root) each row in `entries` came from.
+    entry_report_indices: Vec<usize>,
+    /// Rows in `entries` per report.
+    emitted: Vec<usize>,
+    used_at: Instant,
+}
+
+/// How many of a file's rows a [`MergeState`] merged, and marks of the
+/// first and last of them.
+struct MergedFile {
+    rows: usize,
+    first: Option<RowMark>,
+    last: Option<RowMark>,
+}
+
+/// What tells one parsed row from another, for checking that a file's rows
+/// still begin with those merged before. The session meta is the file's: a
+/// parse attaches it to every row, so a changed one changes merged rows too.
+#[derive(PartialEq)]
+struct RowMark {
+    timestamp: DateTime<Local>,
+    unique_hash: Option<Arc<str>>,
+    model: Arc<str>,
+    tokens: [u64; 6],
+    session_meta: Option<Arc<crate::stats::project::SessionMeta>>,
+}
+
+impl RowMark {
+    fn of(entry: &ParsedEntry) -> Self {
+        Self {
+            timestamp: entry.timestamp,
+            unique_hash: entry.unique_hash.clone(),
+            model: entry.model.clone(),
+            tokens: [
+                entry.input_tokens,
+                entry.output_tokens,
+                entry.cache_creation_5m_tokens,
+                entry.cache_creation_1h_tokens,
+                entry.cache_read_tokens,
+                entry.web_search_requests,
+            ],
+            session_meta: entry.session_meta.clone(),
+        }
+    }
+}
+
+impl MergedFile {
+    fn of(rows: &[ParsedEntry]) -> Self {
+        Self {
+            rows: rows.len(),
+            first: rows.first().map(RowMark::of),
+            last: rows.last().map(RowMark::of),
+        }
+    }
+
+    /// Whether `rows` begin with the rows merged before.
+    fn extended_by(&self, rows: &[ParsedEntry]) -> bool {
+        rows.len() >= self.rows
+            && self.first == rows.first().filter(|_| self.rows > 0).map(RowMark::of)
+            && self.last == self.rows.checked_sub(1).map(|i| RowMark::of(&rows[i]))
+    }
+}
+
+impl MergeState {
+    fn new(reports: usize) -> Self {
+        Self {
+            files: Default::default(),
+            index: Default::default(),
+            entries: Vec::new(),
+            entry_report_indices: Vec::new(),
+            emitted: vec![0; reports],
+            used_at: Instant::now(),
+        }
+    }
+
+    /// Whether `loads` (the files a load read, with their reports) are the
+    /// files merged here, each the same or grown by appended rows.
+    fn extends_to(&self, loads: &[&(usize, CachedFileLoad)], reports: usize) -> bool {
+        if self.emitted.len() != reports {
+            return false;
+        }
+        let mut seen = 0;
+        for (_, load) in loads {
+            if let Some(merged) = self.files.get(&load.key) {
+                if !merged.extended_by(&load.entries) {
+                    return false;
+                }
+                seen += 1;
+            }
+        }
+        // A merged file that is gone (or no longer read) takes its rows with it.
+        seen == self.files.len()
+    }
+}
+
 struct CachedFileLoad {
+    /// The file's `file_cache` key.
+    key: String,
     entries: Arc<[ParsedEntry]>,
     change_events: Arc<[ParsedChangeEvent]>,
     earliest_date: Option<NaiveDate>,
@@ -809,26 +938,63 @@ struct SegmentAgg {
 /// Aggregate (display_name, cost, tokens, pricing_available) keyed by model_key
 /// for a slice of entries.
 /// (display_name, model_key, USD cost) of one entry.
-fn price_entry(e: &ParsedEntry) -> (String, String, f64) {
-    let (name, key) = normalize_model(&e.model);
-    let cost = e.cost_usd();
-    (name, key, cost)
-}
-
 fn build_segment_map(entries: &[&ParsedEntry]) -> HashMap<String, SegmentAgg> {
     let mut map: HashMap<String, SegmentAgg> = HashMap::new();
+    // Each raw model's display name and key, normalized once.
+    let mut names: rustc_hash::FxHashMap<&str, (String, String)> = Default::default();
+    // Rows come in runs of one model: sum a run, then add it to its segment.
+    let mut run: Option<(&Arc<str>, SegmentAgg)> = None;
+    fn flush<'a>(
+        map: &mut HashMap<String, SegmentAgg>,
+        names: &mut rustc_hash::FxHashMap<&'a str, (String, String)>,
+        model: &'a str,
+        sum: SegmentAgg,
+    ) {
+        let (name, key) = names.entry(model).or_insert_with(|| normalize_model(model));
+        if !map.contains_key(key.as_str()) {
+            map.insert(
+                key.clone(),
+                SegmentAgg {
+                    display_name: name.clone(),
+                    cost: 0.0,
+                    tokens: 0,
+                    pricing_available: true,
+                },
+            );
+        }
+        let entry = map.get_mut(key.as_str()).expect("inserted above");
+        entry.cost += sum.cost;
+        entry.tokens += sum.tokens;
+        entry.pricing_available &= sum.pricing_available;
+    }
     for e in entries {
-        let (name, key, cost) = price_entry(e);
-        let pricing_available = e.pricing_available();
-        let entry = map.entry(key).or_insert(SegmentAgg {
-            display_name: name,
-            cost: 0.0,
-            tokens: 0,
-            pricing_available: true,
-        });
-        entry.cost += cost;
-        entry.tokens += entry_total_tokens(e);
-        entry.pricing_available &= pricing_available;
+        let (cost, pricing_available) = e.priced();
+        match &mut run {
+            // By name, not pointer: an incremental parse gives appended rows
+            // their own `Arc`, and the sums must not depend on it.
+            Some((model, sum)) if Arc::ptr_eq(model, &e.model) || ***model == *e.model => {
+                sum.cost += cost;
+                sum.tokens += entry_total_tokens(e);
+                sum.pricing_available &= pricing_available;
+            }
+            _ => {
+                if let Some((model, sum)) = run.take() {
+                    flush(&mut map, &mut names, model, sum);
+                }
+                run = Some((
+                    &e.model,
+                    SegmentAgg {
+                        display_name: String::new(),
+                        cost,
+                        tokens: entry_total_tokens(e),
+                        pricing_available,
+                    },
+                ));
+            }
+        }
+    }
+    if let Some((model, sum)) = run {
+        flush(&mut map, &mut names, model, sum);
     }
     map
 }
@@ -841,7 +1007,7 @@ fn entry_total_tokens(entry: &ParsedEntry) -> u64 {
         + entry.cache_read_tokens
 }
 
-fn entry_archive_hour(entry: &ParsedEntry) -> (NaiveDate, u8) {
+pub(crate) fn entry_archive_hour(entry: &ParsedEntry) -> (NaiveDate, u8) {
     (entry.timestamp.date_naive(), entry.timestamp.hour() as u8)
 }
 
@@ -960,10 +1126,16 @@ pub struct UsageParser {
     integrations: Vec<UsageIntegrationConfig>,
     cache: Mutex<HashMap<String, PayloadCacheEntry>>,
     file_cache: Mutex<HashMap<String, CachedFileEntries>>,
+    /// Quiet files' parses kept between launches (Claude and Codex logs).
+    parse_store: Mutex<Option<super::parse_store::ParseStore>>,
     append_cache: super::append_cache::AppendCache,
     root_file_lists: Mutex<HashMap<String, CachedRootFileList>>,
     last_query_debug: Mutex<Option<UsageQueryDebugReport>>,
     archive: Mutex<Option<super::archive::ArchiveManager>>,
+    /// Merged loads by [`entries_cache_key`], with when each was last used.
+    /// Kept across queries; a log change drops only the loads of the
+    /// integrations it touched ([`UsageParser::clear_entries_for`]), and
+    /// [`UsageParser::evict_idle_entries`] bounds what idle loads hold.
     entries_cache: Mutex<HashMap<String, (Instant, Arc<LoadedEntries>)>>,
     cursor_remote_cache: Mutex<Option<CachedCursorRemote>>,
     /// When the last background Cursor remote fetch failed. Gates
@@ -997,6 +1169,9 @@ pub struct UsageParser {
     /// Bumped per integration at each sweep that finds its logs changed; the
     /// first listing or a cache clear bumps them all.
     log_changes: Mutex<HashMap<UsageIntegrationId, u64>>,
+    /// Each integration's merged live rows by `since`, kept so the load after
+    /// an append merges only the rows each file gained ([`MergeState`]).
+    merge_states: Mutex<HashMap<(UsageIntegrationId, Option<NaiveDate>), MergeState>>,
 }
 
 /// Payload cache TTL for a refresh interval: it outlives the interval, so a
@@ -1008,6 +1183,37 @@ pub(crate) fn payload_ttl_for(interval_secs: u64) -> u64 {
     } else {
         CACHE_TTL_SECS.max(interval_secs.saturating_mul(2))
     }
+}
+
+/// Whether every row of `part` matches `provider`'s model filter. Consecutive
+/// turns often use one model: it is classified once per run.
+fn part_matches(provider: &str, part: &LoadedEntries) -> bool {
+    let all_match = |rows: &[ParsedEntry]| {
+        rows.chunk_by(|a, b| a.model == b.model)
+            .all(|run| provider_matches_model(provider, &run[0].model))
+    };
+    all_match(&part.entries) && all_match(&part.archived_live_entries)
+}
+
+/// One request as [`UsageParser::priced_entries_since`] gives it: time,
+/// display name, model key and USD cost.
+pub type PricedRequest = (DateTime<Local>, Arc<str>, Arc<str>, f64);
+
+/// Loads [`UsageParser::evict_idle_entries`] keeps at most.
+const MAX_ENTRIES_CACHE_LOADS: usize = 16;
+
+/// Whether the load at `entries_cache` key `key` reads any of `changed`.
+/// A key it cannot parse counts as reading them.
+fn entries_key_reads(key: &str, changed: &[UsageIntegrationId]) -> bool {
+    let key = key.strip_prefix("live:").unwrap_or(key);
+    let key = key.strip_prefix("raw:").unwrap_or(key);
+    let provider = key.rsplit_once(':').map_or(key, |(provider, _)| provider);
+    UsageIntegrationSelection::parse(provider).is_none_or(|selection| {
+        selection
+            .integration_ids()
+            .iter()
+            .any(|id| changed.contains(id))
+    })
 }
 
 /// The `entries_cache` key of a load; the loads from the logs alone apart.
@@ -1231,6 +1437,7 @@ impl UsageParser {
             integrations,
             cache: Mutex::new(HashMap::new()),
             file_cache: Mutex::new(HashMap::new()),
+            parse_store: Mutex::new(None),
             append_cache: Default::default(),
             root_file_lists: Mutex::new(HashMap::new()),
             last_query_debug: Mutex::new(None),
@@ -1246,6 +1453,7 @@ impl UsageParser {
             known_models: Mutex::new(HashMap::new()),
             listings_frozen: AtomicBool::new(false),
             log_changes: Mutex::new(HashMap::new()),
+            merge_states: Mutex::new(HashMap::new()),
         }
     }
 
@@ -1259,6 +1467,16 @@ impl UsageParser {
 
     /// Set the archive manager for persistent hourly data storage.
     /// Once set, `load_entries()` merges archived data with live source data.
+    /// Keeps quiet files' parses at `path` between launches.
+    pub fn set_parse_store(&self, path: &Path) {
+        *self.parse_store.lock().unwrap() = super::parse_store::ParseStore::open(path);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_parse_store_for_test(&self, store: super::parse_store::ParseStore) {
+        *self.parse_store.lock().unwrap() = Some(store);
+    }
+
     pub fn set_archive(&self, archive: super::archive::ArchiveManager) {
         *self.archive.lock().unwrap() = Some(archive);
     }
@@ -1566,6 +1784,9 @@ impl UsageParser {
         if let Ok(mut c) = self.file_cache.lock() {
             c.clear();
         }
+        if let Some(store) = self.parse_store.lock().ok().and_then(|s| s.clone()) {
+            store.clear();
+        }
         self.append_cache.clear();
         if let Ok(mut c) = self.earliest_date_cache.lock() {
             c.clear();
@@ -1586,6 +1807,9 @@ impl UsageParser {
         }
         if let Ok(mut c) = self.entries_cache.lock() {
             c.clear();
+        }
+        if let Ok(mut states) = self.merge_states.lock() {
+            states.clear();
         }
         self.note_log_change(None);
     }
@@ -1618,13 +1842,18 @@ impl UsageParser {
         }
     }
 
-    /// [`Self::clear_payload_cache`] of only the payloads `stale` picks by key.
-    pub(crate) fn clear_payload_cache_where(&self, stale: impl Fn(&str) -> bool) {
+    /// [`Self::clear_payload_cache`] of only the payloads `stale` picks by
+    /// key, and of the loads of the integrations whose entries changed.
+    pub(crate) fn clear_payload_cache_where(
+        &self,
+        stale: impl Fn(&str) -> bool,
+        changed: &[UsageIntegrationId],
+    ) {
         if let Ok(mut c) = self.cache.lock() {
             c.retain(|key, _| !stale(key));
         }
         self.clear_known_models();
-        self.clear_entries_cache();
+        self.clear_entries_for(changed);
     }
 
     pub(crate) fn load_entries_cached(
@@ -1660,29 +1889,10 @@ impl UsageParser {
             return Arc::default();
         };
         self.cached_load(entries_cache_key(provider, since, with_archive), || {
-            // Each integration's load is cached apart, before the tab's model
-            // filter, so an `all` view reuses its per-provider charts' loads.
-            let parts: Vec<Arc<LoadedEntries>> = selection
-                .integration_ids()
-                .into_iter()
-                .map(|id| {
-                    let key =
-                        entries_cache_key(&format!("raw:{}", id.as_str()), since, with_archive);
-                    self.cached_load(key, || {
-                        Arc::new(self.load_integration(id, since, with_archive))
-                    })
-                })
-                .collect();
+            let parts = self.integration_loads(&selection, since, with_archive);
             let keep = |entry: &ParsedEntry| provider_matches_model(provider, &entry.model);
-            // Consecutive turns often use one model. Classify it once per run.
-            let all_match = |rows: &[ParsedEntry]| {
-                rows.chunk_by(|a, b| a.model == b.model)
-                    .all(|run| keep(&run[0]))
-            };
             match parts.as_slice() {
-                [part] if all_match(&part.entries) && all_match(&part.archived_live_entries) => {
-                    part.clone()
-                }
+                [part] if part_matches(provider, part) => part.clone(),
                 _ => Arc::new(LoadedEntries {
                     entries: parts
                         .iter()
@@ -1710,6 +1920,47 @@ impl UsageParser {
         })
     }
 
+    /// Each integration's load behind `selection`, cached apart and before the
+    /// tab's model filter, so an `all` view reuses its per-provider charts'.
+    fn integration_loads(
+        &self,
+        selection: &UsageIntegrationSelection,
+        since: Option<NaiveDate>,
+        with_archive: bool,
+    ) -> Vec<Arc<LoadedEntries>> {
+        selection
+            .integration_ids()
+            .into_iter()
+            .map(|id| {
+                let key = entries_cache_key(&format!("raw:{}", id.as_str()), since, with_archive);
+                self.cached_load(key, || {
+                    Arc::new(self.load_integration(id, since, with_archive))
+                })
+            })
+            .collect()
+    }
+
+    /// The per-integration loads that [`Self::load_entries_cached`] combines,
+    /// for a caller that only reads the rows and can walk them in place: each
+    /// with whether every row matches `provider`, else the caller keeps only
+    /// the rows [`provider_matches_model`] does.
+    pub(crate) fn load_entry_parts(
+        &self,
+        provider: &str,
+        since: Option<NaiveDate>,
+    ) -> Vec<(Arc<LoadedEntries>, bool)> {
+        let Some(selection) = UsageIntegrationSelection::parse(provider) else {
+            return Vec::new();
+        };
+        self.integration_loads(&selection, since, true)
+            .into_iter()
+            .map(|part| {
+                let all = part_matches(provider, &part);
+                (part, all)
+            })
+            .collect()
+    }
+
     /// The `entries_cache` entry at `key`, from `load` on a miss. Not stored
     /// when the Cursor remote data changed mid-load: the snapshot is
     /// superseded, and a later compute that trusts the new generation must
@@ -1719,7 +1970,8 @@ impl UsageParser {
         key: String,
         load: impl FnOnce() -> Arc<LoadedEntries>,
     ) -> Arc<LoadedEntries> {
-        if let Some((_stored_at, cached)) = self.entries_cache.lock().unwrap().get(&key) {
+        if let Some((used_at, cached)) = self.entries_cache.lock().unwrap().get_mut(&key) {
+            *used_at = Instant::now();
             return cached.clone();
         }
         let cursor_generation = self.cursor_remote_generation();
@@ -1734,6 +1986,49 @@ impl UsageParser {
     pub(crate) fn clear_entries_cache(&self) {
         if let Ok(mut c) = self.entries_cache.lock() {
             c.clear();
+        }
+    }
+
+    /// Drop the loads that read any of `changed`: its own and every
+    /// selection that includes it. The others stay valid.
+    pub(crate) fn clear_entries_for(&self, changed: &[UsageIntegrationId]) {
+        if changed.is_empty() {
+            return;
+        }
+        if let Ok(mut c) = self.entries_cache.lock() {
+            c.retain(|key, _| !entries_key_reads(key, changed));
+        }
+    }
+
+    /// Drop the loads unused for `max_idle`, then the least recently used
+    /// past [`MAX_ENTRIES_CACHE_LOADS`]: a year's rows are tens of MB.
+    pub(crate) fn evict_idle_entries(&self, max_idle: std::time::Duration) {
+        if let Ok(mut states) = self.merge_states.lock() {
+            states.retain(|_, state| state.used_at.elapsed() < max_idle);
+            while states.len() > MAX_ENTRIES_CACHE_LOADS {
+                let Some(oldest) = states
+                    .iter()
+                    .min_by_key(|(_, state)| state.used_at)
+                    .map(|(key, _)| *key)
+                else {
+                    break;
+                };
+                states.remove(&oldest);
+            }
+        }
+        let Ok(mut c) = self.entries_cache.lock() else {
+            return;
+        };
+        c.retain(|_, (used_at, _)| used_at.elapsed() < max_idle);
+        while c.len() > MAX_ENTRIES_CACHE_LOADS {
+            let Some(oldest) = c
+                .iter()
+                .min_by_key(|(_, (used_at, _))| *used_at)
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            c.remove(&oldest);
         }
     }
     pub fn clear_payload_cache_prefix(&self, prefix: &str) {
@@ -1867,7 +2162,10 @@ impl UsageParser {
             }),
             None => return LogChanges::None,
         };
-        self.clear_entries_cache();
+        match &changes {
+            LogChanges::Appended(appends) => self.clear_entries_for(&appends.integrations),
+            _ => self.clear_entries_cache(),
+        }
         changes
     }
 
@@ -2010,11 +2308,19 @@ impl UsageParser {
         dir: &Path,
         kind: ProviderFileKind,
     ) -> (Arc<[PathBuf]>, Option<Arc<[FileListStamp]>>, bool) {
-        if !dir.exists() {
+        let cache_key = path_to_string(dir);
+        // A listing is kept only for a root that existed when it was walked;
+        // frozen, the sweep revalidates it, so the root needs no stat here.
+        let frozen = self.listings_frozen.load(Ordering::SeqCst);
+        let listed = frozen
+            && self
+                .root_file_lists
+                .lock()
+                .is_ok_and(|cache| cache.contains_key(&cache_key));
+        if !listed && !dir.exists() {
             return (Arc::from(Vec::<PathBuf>::new()), None, false);
         }
 
-        let cache_key = path_to_string(dir);
         if let Ok(mut cache) = self.root_file_lists.lock() {
             if let Some(entry) = cache.get_mut(&cache_key) {
                 // Frozen, a listing is revalidated only by the sweep: a re-walk
@@ -2101,12 +2407,11 @@ impl UsageParser {
         Vec<ParsedChangeEvent>,
         Vec<ProviderReadDebug>,
     ) {
-        let mut entries = Vec::new();
         let mut change_events = Vec::new();
         let mut reports = Vec::new();
-        let mut entry_report_indices = Vec::new();
-        let mut processed_hashes = HashMap::new();
         let mut processed_change_keys = HashMap::new();
+        // Every root's file loads, merged after the last root.
+        let mut gathered: Vec<(usize, CachedFileLoad)> = Vec::new();
         let kind = config.file_kind();
         let _prof_t0 = std::time::Instant::now();
 
@@ -2116,7 +2421,7 @@ impl UsageParser {
             reports.push(ProviderReadDebug {
                 provider: String::from(config.id.as_str()),
                 root_dir: path_to_string(root_dir),
-                root_exists: root_dir.exists(),
+                root_exists: listing_cache_hit || root_dir.exists(),
                 since: since.map(|date| date.format("%Y-%m-%d").to_string()),
                 strategy: String::from(config.scan_strategy()),
                 listing_cache_hit,
@@ -2127,9 +2432,13 @@ impl UsageParser {
 
             // Phase 1: Build mtime-filter stamps from cache (fast, no stat) and
             // prepare to get fresh stamps only for files that pass the filter.
-            let cached_stamp_map: Option<HashMap<&Path, &FileStamp>> = cached_stamps
-                .as_ref()
-                .map(|cs| cs.iter().map(|fs| (fs.path.as_path(), &fs.stamp)).collect());
+            // Keyed by the path's bytes: hashing a `Path` walks its components.
+            let cached_stamp_map: Option<rustc_hash::FxHashMap<&std::ffi::OsStr, &FileStamp>> =
+                cached_stamps.as_ref().map(|cs| {
+                    cs.iter()
+                        .map(|fs| (fs.path.as_os_str(), &fs.stamp))
+                        .collect()
+                });
 
             // Phase 2a: Mtime filter using cached stamps (zero stat cost).
             let mut candidate_indices: Vec<usize> = Vec::new();
@@ -2137,7 +2446,7 @@ impl UsageParser {
                 if let Some(since_date) = since {
                     let cached_stamp = cached_stamp_map
                         .as_ref()
-                        .and_then(|m| m.get(path.as_path()).copied());
+                        .and_then(|m| m.get(path.as_os_str()).copied());
                     let dominated = cached_stamp.is_some_and(|s| {
                         let dt: DateTime<Local> = s.modified.into();
                         dt.date_naive() < since_date
@@ -2181,12 +2490,13 @@ impl UsageParser {
                     if listing_cache_hit {
                         let listed = cached_stamp_map
                             .as_ref()
-                            .and_then(|m| m.get(path.as_path()).copied());
+                            .and_then(|m| m.get(path.as_os_str()).copied());
                         let cached = cache.get_mut(&cache_key);
                         if let Some(cached) = cached.filter(|c| Some(&c.stamp) == listed) {
                             cached.last_accessed_at = now;
                             reports[report_idx].cache_hits += 1;
                             cache_hits.push(CachedFileLoad {
+                                key: cache_key.clone(),
                                 entries: cached.entries.clone(),
                                 change_events: cached.change_events.clone(),
                                 earliest_date: cached.earliest_date,
@@ -2223,6 +2533,7 @@ impl UsageParser {
                             if &cached.stamp == s {
                                 cached.last_accessed_at = now;
                                 Some(CachedFileLoad {
+                                    key: cache_key.clone(),
                                     entries: cached.entries.clone(),
                                     change_events: cached.change_events.clone(),
                                     earliest_date: cached.earliest_date,
@@ -2254,14 +2565,75 @@ impl UsageParser {
                 to_parse.len(),
             );
 
-            // Phase 3: Parallel parse of cache-miss files.
-            let parsed: Vec<(PathBuf, Option<FileStamp>, CachedFileLoad)> = to_parse
+            // Phase 3a: Files parsed at an earlier launch, unchanged since.
+            let store = kind
+                .stored()
+                .then(|| self.parse_store.lock().ok().and_then(|s| s.clone()))
+                .flatten();
+            let mut parsed: Vec<(PathBuf, Option<FileStamp>, CachedFileLoad)> = Vec::new();
+            if let Some(store) = &store {
+                let wanted: Vec<(usize, (&Path, super::parse_store::Stamp))> = to_parse
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(at, (_, path, stamp))| {
+                        let stamp = stamp.as_ref()?;
+                        Some((
+                            at,
+                            (
+                                path.as_path(),
+                                super::parse_store::Stamp {
+                                    len: stamp.len,
+                                    modified: stamp.modified,
+                                },
+                            ),
+                        ))
+                    })
+                    .collect();
+                let lookups: Vec<(&Path, super::parse_store::Stamp)> =
+                    wanted.iter().map(|(_, file)| *file).collect();
+                let bodies = store.lookup(&lookups);
+                let restored: Vec<(usize, CachedFileLoad)> = bodies
+                    .into_par_iter()
+                    .filter_map(|(i, body)| {
+                        let stored = super::parse_store::decode(&body)?;
+                        let at = wanted[i].0;
+                        let earliest_date = earliest_entry_date(&stored.entries);
+                        Some((
+                            at,
+                            CachedFileLoad {
+                                key: path_to_string(&to_parse[at].1),
+                                entries: stored.entries.into(),
+                                change_events: stored.change_events.into(),
+                                earliest_date,
+                                lines_read: 0,
+                                opened: false,
+                                from_cache: true,
+                            },
+                        ))
+                    })
+                    .collect();
+                let mut taken = vec![false; to_parse.len()];
+                for (at, loaded) in restored {
+                    taken[at] = true;
+                    let (_, path, stamp) = &to_parse[at];
+                    parsed.push((path.clone(), stamp.clone(), loaded));
+                }
+                let mut at = 0;
+                to_parse.retain(|_| {
+                    at += 1;
+                    !taken[at - 1]
+                });
+            }
+
+            // Phase 3b: Parallel parse of the rest.
+            let freshly: Vec<(PathBuf, Option<FileStamp>, CachedFileLoad)> = to_parse
                 .par_iter()
                 .map(|(_i, path, stamp)| {
                     let (raw_entries, raw_change_events, lines_read, opened) =
                         self.parse_changed_file(kind, path, stamp.as_ref());
                     let earliest_date = earliest_entry_date(&raw_entries);
                     let loaded = CachedFileLoad {
+                        key: path_to_string(path),
                         entries: raw_entries.into(),
                         change_events: raw_change_events.into(),
                         earliest_date,
@@ -2272,6 +2644,29 @@ impl UsageParser {
                     (path.clone(), stamp.clone(), loaded)
                 })
                 .collect();
+            if let Some(store) = store {
+                // Off the query's path: the next launch is what reads them.
+                let wall_now = SystemTime::now();
+                let quiet: Vec<super::parse_store::ToSave> = freshly
+                    .iter()
+                    .filter_map(|(path, stamp, loaded)| {
+                        let stamp = stamp.as_ref().filter(|_| loaded.opened)?;
+                        super::parse_store::is_quiet(stamp.modified, wall_now).then(|| {
+                            (
+                                path.clone(),
+                                super::parse_store::Stamp {
+                                    len: stamp.len,
+                                    modified: stamp.modified,
+                                },
+                                loaded.entries.clone(),
+                                loaded.change_events.clone(),
+                            )
+                        })
+                    })
+                    .collect();
+                store.save_in_background(quiet);
+            }
+            parsed.extend(freshly);
             tracing::debug!(
                 "[PROFILE] {}: Phase3 parallel_parse elapsed={:?} parsed_files={}",
                 config.id.as_str(),
@@ -2284,7 +2679,7 @@ impl UsageParser {
                 let mut cache = self.file_cache.lock().unwrap();
                 for (path, stamp, loaded) in &parsed {
                     let cache_key = path_to_string(path);
-                    if loaded.opened {
+                    if loaded.opened || loaded.from_cache {
                         if let Some(stamp) = stamp {
                             cache.insert(
                                 cache_key,
@@ -2306,9 +2701,9 @@ impl UsageParser {
                 prune_file_cache(&mut cache, now, SystemTime::now());
             }
 
-            // If files were re-parsed, entries_cache is stale.
+            // If files were re-parsed, this integration's loads are stale.
             if !parsed.is_empty() {
-                self.clear_entries_cache();
+                self.clear_entries_for(&[config.id]);
             }
 
             // Phase 5: Update parse reports.
@@ -2327,75 +2722,106 @@ impl UsageParser {
                 }
             }
 
-            // Phase 6: Merge entries + dedup (sequential, CPU-bound).
-            let all_loaded = cache_hits
-                .iter()
-                .chain(parsed.iter().map(|(_, _, loaded)| loaded));
+            gathered.extend(
+                cache_hits
+                    .into_iter()
+                    .chain(parsed.into_iter().map(|(_, _, loaded)| loaded))
+                    .map(|loaded| (report_idx, loaded)),
+            );
+        }
 
-            for loaded in all_loaded {
-                if !loaded.opened && !loaded.from_cache {
+        // Phase 6: Merge entries + dedup (sequential, CPU-bound), root by root
+        // in listing order. The rows this integration and `since` merged last
+        // time are kept: when the files are the same and each only grew, just
+        // the rows they gained are merged. Otherwise the merge starts over,
+        // with the index sized for every row so it never rehashes.
+        let loads: Vec<&(usize, CachedFileLoad)> = gathered
+            .iter()
+            .filter(|(_, loaded)| loaded.opened || loaded.from_cache)
+            .collect();
+        let state_key = (config.id, since);
+        let kept = self
+            .merge_states
+            .lock()
+            .ok()
+            .and_then(|mut states| states.remove(&state_key));
+        let mut state = kept
+            .filter(|state| state.extends_to(&loads, reports.len()))
+            .unwrap_or_else(|| {
+                let mut state = MergeState::new(reports.len());
+                if config.dedupe_entry_hashes() {
+                    let rows: usize = loads.iter().map(|(_, l)| l.entries.len()).sum();
+                    state.index.reserve(rows + rows / 8);
+                }
+                state
+            });
+        for (report_idx, loaded) in &loads {
+            let report_idx = *report_idx;
+            // Change events are few, and a file's are not append-stable (a
+            // pending edit's estimate is replaced once its result is logged):
+            // they are merged again every time.
+            for cev in loaded.change_events.iter() {
+                if since.is_some_and(|since_date| cev.timestamp.date_naive() < since_date) {
                     continue;
                 }
-
-                for cev in loaded.change_events.iter() {
-                    if since.is_some_and(|since_date| cev.timestamp.date_naive() < since_date) {
-                        continue;
-                    }
-                    if config.dedupe_change_events() {
-                        let _ = upsert_claude_change_event(
-                            &mut change_events,
-                            &mut processed_change_keys,
-                            cev.clone(),
-                        );
-                        continue;
-                    }
-                    change_events.push(cev.clone());
-                }
-
-                // No dedupe and every row passes the date filter: size the output
-                // for this file once and account for its emitted rows in bulk.
-                if !config.dedupe_entry_hashes()
-                    && since.is_none_or(|cutoff| loaded.earliest_date >= Some(cutoff))
-                {
-                    entries.extend_from_slice(&loaded.entries);
-                    reports[report_idx].emitted_entries += loaded.entries.len();
+                if config.dedupe_change_events() {
+                    let _ = upsert_claude_change_event(
+                        &mut change_events,
+                        &mut processed_change_keys,
+                        cev.clone(),
+                    );
                     continue;
                 }
-                for entry in loaded.entries.iter() {
-                    if since.is_some_and(|since_date| entry.timestamp.date_naive() < since_date) {
-                        continue;
+                change_events.push(cev.clone());
+            }
+
+            let merged = state.files.get(&loaded.key).map_or(0, |file| file.rows);
+            let rows = &loaded.entries[merged..];
+            state
+                .files
+                .insert(loaded.key.clone(), MergedFile::of(&loaded.entries));
+            // No dedupe and every row passes the date filter: size the output
+            // for this file once and account for its emitted rows in bulk.
+            if !config.dedupe_entry_hashes()
+                && since.is_none_or(|cutoff| loaded.earliest_date >= Some(cutoff))
+            {
+                state.entries.extend_from_slice(rows);
+                state.emitted[report_idx] += rows.len();
+                continue;
+            }
+            for entry in rows {
+                if since.is_some_and(|since_date| entry.timestamp.date_naive() < since_date) {
+                    continue;
+                }
+                if !config.dedupe_entry_hashes() {
+                    state.emitted[report_idx] += 1;
+                    state.entries.push(entry.clone());
+                    continue;
+                }
+                match upsert_claude_entry(&mut state.entries, &mut state.index, entry) {
+                    ClaudeDedupeAction::Inserted => {
+                        state.entry_report_indices.push(report_idx);
+                        state.emitted[report_idx] += 1;
                     }
-                    if config.dedupe_entry_hashes() {
-                        match upsert_claude_entry(
-                            &mut entries,
-                            &mut processed_hashes,
-                            entry.clone(),
-                        ) {
-                            ClaudeDedupeAction::Inserted => {
-                                entry_report_indices.push(report_idx);
-                                reports[report_idx].emitted_entries += 1;
-                            }
-                            ClaudeDedupeAction::Replaced(existing_idx) => {
-                                let old_report_idx = entry_report_indices
-                                    .get(existing_idx)
-                                    .copied()
-                                    .expect("existing deduped entry should track its origin");
-                                if old_report_idx != report_idx {
-                                    let previous_count =
-                                        reports[old_report_idx].emitted_entries.saturating_sub(1);
-                                    reports[old_report_idx].emitted_entries = previous_count;
-                                    reports[report_idx].emitted_entries += 1;
-                                }
-                                entry_report_indices[existing_idx] = report_idx;
-                            }
-                            ClaudeDedupeAction::Skipped => {}
+                    ClaudeDedupeAction::Replaced(existing_idx) => {
+                        let old_report_idx = state.entry_report_indices[existing_idx];
+                        if old_report_idx != report_idx {
+                            state.emitted[old_report_idx] -= 1;
+                            state.emitted[report_idx] += 1;
                         }
-                        continue;
+                        state.entry_report_indices[existing_idx] = report_idx;
                     }
-                    reports[report_idx].emitted_entries += 1;
-                    entries.push(entry.clone());
+                    ClaudeDedupeAction::Skipped => {}
                 }
             }
+        }
+        for (report, emitted) in reports.iter_mut().zip(&state.emitted) {
+            report.emitted_entries = *emitted;
+        }
+        let entries = state.entries.clone();
+        state.used_at = Instant::now();
+        if let Ok(mut states) = self.merge_states.lock() {
+            states.insert(state_key, state);
         }
         tracing::debug!(
             "[PROFILE] {}: TOTAL={:?} entries={} change_events={}",
@@ -2777,7 +3203,52 @@ impl UsageParser {
                     .ok()
                     .and_then(|mut memo| memo.remove(&root_key))
                     .unwrap_or_default();
-                let dates: FileEarliestDates = stamps?
+                let stamps = stamps?;
+                // A file a load parsed at this stamp, here or at an earlier
+                // launch, already says its earliest date: parse only the rest.
+                let mut parsed: rustc_hash::FxHashMap<&Path, Option<NaiveDate>> =
+                    Default::default();
+                if let Ok(cache) = self.file_cache.lock() {
+                    for file in stamps.iter() {
+                        if let Some(cached) = cache
+                            .get(&path_to_string(&file.path))
+                            .filter(|c| c.stamp == file.stamp)
+                        {
+                            parsed.insert(&file.path, cached.earliest_date);
+                        }
+                    }
+                }
+                let store = kind
+                    .stored()
+                    .then(|| self.parse_store.lock().ok().and_then(|s| s.clone()))
+                    .flatten();
+                if let Some(store) = store {
+                    let wanted: Vec<(&Path, super::parse_store::Stamp)> = stamps
+                        .iter()
+                        .filter(|f| !known.contains_key(&f.path) && !parsed.contains_key(&*f.path))
+                        .map(|f| {
+                            (
+                                f.path.as_path(),
+                                super::parse_store::Stamp {
+                                    len: f.stamp.len,
+                                    modified: f.stamp.modified,
+                                },
+                            )
+                        })
+                        .collect();
+                    let restored: Vec<(usize, Option<NaiveDate>)> = store
+                        .lookup(&wanted)
+                        .into_par_iter()
+                        .filter_map(|(i, body)| {
+                            let stored = super::parse_store::decode(&body)?;
+                            Some((i, earliest_entry_date(&stored.entries)))
+                        })
+                        .collect();
+                    for (i, date) in restored {
+                        parsed.insert(wanted[i].0, date);
+                    }
+                }
+                let dates: FileEarliestDates = stamps
                     .par_iter()
                     .map(|file| {
                         let date = match known.get(&file.path) {
@@ -2785,7 +3256,10 @@ impl UsageParser {
                                 Some(*date)
                             }
                             Some((read_at, None)) if *read_at == file.stamp => None,
-                            _ => earliest_entry_date(&kind.parse(&file.path).0),
+                            _ => match parsed.get(&*file.path) {
+                                Some(date) => *date,
+                                None => earliest_entry_date(&kind.parse(&file.path).0),
+                            },
                         };
                         (file.path.clone(), (file.stamp.clone(), date))
                     })
@@ -3150,15 +3624,20 @@ impl UsageParser {
         &self,
         provider: &str,
         start: DateTime<Local>,
-    ) -> Vec<(DateTime<Local>, String, String, f64)> {
+    ) -> Vec<PricedRequest> {
         let loaded = self.load_live_entries_cached(provider, Some(start.date_naive()));
+        // Each raw model's display name and key, normalized once and shared.
+        let mut names: rustc_hash::FxHashMap<&str, (Arc<str>, Arc<str>)> = Default::default();
         let mut out: Vec<_> = loaded
             .entries
             .iter()
             .filter(|e| e.timestamp >= start)
             .map(|e| {
-                let (name, key, cost) = price_entry(e);
-                (e.timestamp, name, key, cost)
+                let (name, key) = names.entry(&e.model).or_insert_with(|| {
+                    let (name, key) = normalize_model(&e.model);
+                    (name.into(), key.into())
+                });
+                (e.timestamp, name.clone(), key.clone(), e.cost_usd())
             })
             .collect();
         out.sort_by_key(|row| row.0);
@@ -3220,11 +3699,15 @@ impl UsageParser {
 
         let mut buckets: std::collections::BTreeMap<String, Vec<&ParsedEntry>> =
             std::collections::BTreeMap::new();
+        let mut keys = super::device_aggregation::BucketKeys::default();
         for entry in &entries {
-            buckets
-                .entry(bucket_key_for_local(&entry.timestamp, period))
-                .or_default()
-                .push(*entry);
+            let key = keys.get(&entry.timestamp, period);
+            match buckets.get_mut(key) {
+                Some(bucket) => bucket.push(*entry),
+                None => {
+                    buckets.insert(key.to_string(), vec![*entry]);
+                }
+            }
         }
         // Pad only the selected range, at the chart's resolution.
         if matches!(period, "5h" | "day") {
@@ -3556,7 +4039,7 @@ mod tests {
                 .with_ymd_and_hms(2026, 6, 12, hour, 5, 0)
                 .single()
                 .unwrap(),
-            model: model.to_string(),
+            model: model.to_string().into(),
             input_tokens: 100,
             output_tokens: 50,
             cache_creation_5m_tokens: 0,
@@ -3565,7 +4048,7 @@ mod tests {
             web_search_requests: 0,
             billed_cost: None,
             unique_hash: None,
-            session_key: String::from("test"),
+            session_key: String::from("test").into(),
             agent_scope: crate::stats::subagent::AgentScope::Main,
             session_meta: None,
         }
@@ -3584,17 +4067,17 @@ mod tests {
         merge_archived_and_live_entries(&mut merged, archived, live, Some(frontier));
 
         assert_eq!(merged.len(), 1);
-        assert_eq!(merged[0].model, "claude-fable-5");
+        assert_eq!(merged[0].model, "claude-fable-5".into());
     }
 
     #[test]
     fn archive_replaced_live_rows_stay_available_for_session_stats() {
         let mut archived = test_entry("claude-sonnet-4-6", 10);
-        archived.session_key = String::from("archive:local:claude");
+        archived.session_key = String::from("archive:local:claude").into();
         let mut replaced = test_entry("claude-sonnet-4-6", 10);
-        replaced.session_key = String::from("claude:s1:main");
+        replaced.session_key = String::from("claude:s1:main").into();
         let mut current = test_entry("claude-sonnet-4-6", 11);
-        current.session_key = String::from("claude:s2:main");
+        current.session_key = String::from("claude:s2:main").into();
         let frontier = crate::usage::archive::ArchiveFrontier {
             date: archived.timestamp.date_naive(),
             hour: 10,
@@ -3615,16 +4098,9 @@ mod tests {
         };
 
         // Totals keep the archive row; session stats see the live rows instead.
-        let totals: Vec<_> = loaded
-            .entries
-            .iter()
-            .map(|e| e.session_key.as_str())
-            .collect();
+        let totals: Vec<_> = loaded.entries.iter().map(|e| &*e.session_key).collect();
         assert_eq!(totals, ["archive:local:claude", "claude:s2:main"]);
-        let mut sessions: Vec<_> = loaded
-            .session_entries()
-            .map(|e| e.session_key.as_str())
-            .collect();
+        let mut sessions: Vec<_> = loaded.session_entries().map(|e| &*e.session_key).collect();
         sessions.sort_unstable();
         assert_eq!(sessions, ["claude:s1:main", "claude:s2:main"]);
     }
@@ -3864,12 +4340,12 @@ mod tests {
         let entries = parse_cursor_official_usage_events(&data, None, "cursor-admin").unwrap();
 
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].model, "claude-4.5-sonnet");
+        assert_eq!(entries[0].model, "claude-4.5-sonnet".into());
         assert_eq!(entries[0].input_tokens, 126);
         assert_eq!(entries[0].output_tokens, 450);
         assert_eq!(entries[0].cache_creation_1h_tokens, 6112);
         assert_eq!(entries[0].cache_read_tokens, 11964);
-        assert_eq!(entries[0].session_key, "cursor-admin");
+        assert_eq!(entries[0].session_key, "cursor-admin".into());
     }
 
     #[test]
@@ -3897,7 +4373,7 @@ mod tests {
         let entries = parse_cursor_official_usage_events(&data, None, "cursor-dashboard").unwrap();
 
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].session_key, "cursor-dashboard");
+        assert_eq!(entries[0].session_key, "cursor-dashboard".into());
         assert_eq!(entries[0].input_tokens, 200);
         assert_eq!(entries[0].output_tokens, 80);
         assert_eq!(entries[0].cache_read_tokens, 50);
@@ -3936,8 +4412,8 @@ mod tests {
         let entries = parse_cursor_official_usage_events(&data, None, "cursor-ide").unwrap();
 
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].session_key, "cursor-ide");
-        assert_eq!(entries[0].model, "claude-opus-4-7-thinking-max");
+        assert_eq!(entries[0].session_key, "cursor-ide".into());
+        assert_eq!(entries[0].model, "claude-opus-4-7-thinking-max".into());
         assert_eq!(entries[0].input_tokens, 22);
         assert_eq!(entries[0].output_tokens, 20245);
         assert_eq!(entries[0].cache_creation_1h_tokens, 350245);
@@ -4102,7 +4578,7 @@ mod tests {
                 .with_ymd_and_hms(2026, 6, 1, 12, 0, 0)
                 .single()
                 .unwrap(),
-            model: "remote-model".to_string(),
+            model: "remote-model".to_string().into(),
             input_tokens: 7,
             output_tokens: 1,
             cache_creation_5m_tokens: 0,
@@ -4110,8 +4586,8 @@ mod tests {
             cache_read_tokens: 0,
             web_search_requests: 0,
             billed_cost: None,
-            unique_hash: Some("remote-1".to_string()),
-            session_key: "cursor-ide".to_string(),
+            unique_hash: Some("remote-1".to_string().into()),
+            session_key: "cursor-ide".to_string().into(),
             agent_scope: crate::stats::subagent::AgentScope::Main,
             session_meta: None,
         };
@@ -4119,12 +4595,12 @@ mod tests {
 
         let (covered, _, _) = parser.load_cursor_entries_with_debug(Some(jun1));
         assert_eq!(covered.len(), 1);
-        assert_eq!(covered[0].model, "remote-model");
+        assert_eq!(covered[0].model, "remote-model".into());
 
         let jan1 = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
         let (wider, _, _) = parser.load_cursor_entries_with_debug(Some(jan1));
         assert_eq!(wider.len(), 1);
-        assert_eq!(wider[0].model, "local-model");
+        assert_eq!(wider[0].model, "local-model".into());
         assert_eq!(wider[0].input_tokens, 100);
     }
 
@@ -4222,11 +4698,11 @@ mod tests {
             1,
             "GLM-5 row logged via Claude Code CLI should not count in the Claude tab"
         );
-        assert_eq!(claude_entries[0].model, "claude-sonnet-4-6");
+        assert_eq!(claude_entries[0].model, "claude-sonnet-4-6".into());
 
         let (all_entries, _, _) = parser.load_entries("all", parse_since_date("20260301"));
         assert!(
-            all_entries.iter().any(|e| e.model == "glm-5"),
+            all_entries.iter().any(|e| e.model == "glm-5".into()),
             "the 'all' tab should still include the GLM-5 row"
         );
 
@@ -4234,7 +4710,7 @@ mod tests {
         let since = parse_since_date("20260301");
         assert_eq!(parser.load_entries_cached("claude", since).entries.len(), 1);
         let all = parser.load_entries_cached("all", since);
-        assert!(all.entries.iter().any(|e| e.model == "glm-5"));
+        assert!(all.entries.iter().any(|e| e.model == "glm-5".into()));
     }
 
     #[test]
@@ -4280,7 +4756,7 @@ mod tests {
             2,
             "should produce one entry per token_count event"
         );
-        assert_eq!(entries[0].model, "gpt-5.4");
+        assert_eq!(entries[0].model, "gpt-5.4".into());
         assert_eq!(entries[0].input_tokens, 90);
         assert_eq!(entries[0].output_tokens, 50);
         assert_eq!(entries[0].cache_read_tokens, 10);
@@ -4387,8 +4863,8 @@ mod tests {
 
         let entries = read_codex_entries(dir.path(), parse_since_date("20260301"));
         assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].model, "gpt-5.4");
-        assert_eq!(entries[1].model, "gpt-5.4");
+        assert_eq!(entries[0].model, "gpt-5.4".into());
+        assert_eq!(entries[1].model, "gpt-5.4".into());
         assert_eq!(entries[0].input_tokens, 100);
         assert_eq!(entries[1].input_tokens, 25);
     }
@@ -5869,6 +6345,146 @@ mod tests {
         assert_eq!(change_events[0].path, "src/new.rs");
     }
 
+    /// A quiet file's parse is stored, and a later parser (a later launch)
+    /// takes it from the store without opening the log, until the log changes.
+    #[test]
+    fn a_quiet_log_is_read_back_from_the_store_until_it_changes() {
+        use super::super::parse_store::ParseStore;
+        let dir = TempDir::new().unwrap();
+        let log = dir.path().join("a.jsonl");
+        let line = |msg: &str, output: u64| {
+            format!(
+                r#"{{"type":"assistant","timestamp":"2026-03-21T10:00:00+00:00","sessionId":"s","cwd":"/work","requestId":"req_{msg}","message":{{"id":"{msg}","model":"claude-opus-4-6-20260301","role":"assistant","content":[],"usage":{{"input_tokens":100,"output_tokens":{output}}}}}}}"#
+            ) + "\n"
+        };
+        write_file(&log, &(line("msg_1", 10) + &line("msg_2", 20)));
+        let age = |path: &Path| {
+            let old = SystemTime::now() - std::time::Duration::from_secs(3600);
+            filetime::set_file_mtime(path, filetime::FileTime::from_system_time(old)).unwrap();
+        };
+        age(&log);
+        let store = ParseStore::open_in_memory().unwrap();
+        type Row = (String, u64, Option<String>);
+        let load = |parser: &UsageParser| -> (Vec<Row>, usize) {
+            let (entries, _, reports) = parser.load_claude_entries_with_debug(None);
+            let rows = entries
+                .iter()
+                .map(|e| {
+                    (
+                        e.unique_hash.as_deref().unwrap_or_default().to_string(),
+                        e.output_tokens,
+                        e.session_meta.as_ref().and_then(|m| m.cwd.clone()),
+                    )
+                })
+                .collect();
+            (rows, reports.iter().map(|r| r.opened_paths).sum())
+        };
+        let launch = || {
+            let parser = UsageParser::with_claude_dir(dir.path().to_path_buf());
+            parser.set_parse_store_for_test(store.clone());
+            parser
+        };
+        let stamp = |path: &Path| {
+            let m = fs::metadata(path).unwrap();
+            super::super::parse_store::Stamp {
+                len: m.len(),
+                modified: m.modified().unwrap(),
+            }
+        };
+        let stored = |path: &Path| !store.lookup(&[(path, stamp(path))]).is_empty();
+
+        let (first, opened) = load(&launch());
+        assert_eq!(opened, 1);
+        assert_eq!(first.len(), 2);
+        // Saved off the query's path.
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while !stored(&log) {
+            assert!(Instant::now() < deadline, "never stored");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        let (again, opened) = load(&launch());
+        assert_eq!((again.clone(), opened), (first.clone(), 0));
+        assert_eq!(again[0].2.as_deref(), Some("/work"));
+
+        // Changed: parsed again, and not stored while it is being written.
+        let mut text = fs::read_to_string(&log).unwrap();
+        text.push_str(&line("msg_3", 30));
+        write_file(&log, &text);
+        let (grown, opened) = load(&launch());
+        assert_eq!((grown.len(), opened), (3, 1));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!stored(&log));
+    }
+
+    /// A load after an append merges only the new rows into the kept merge;
+    /// it must give what a fresh parser gives, including when a later row
+    /// beats an earlier file's duplicate, when an appended title changes
+    /// every row's session meta, and when a file is rewritten shorter.
+    #[test]
+    fn an_append_merges_into_the_kept_rows_like_a_fresh_load() {
+        use std::io::Write as _;
+        let dir = TempDir::new().unwrap();
+        let line = |msg: &str, minute: u32, output: u64| {
+            format!(
+                r#"{{"type":"assistant","timestamp":"2026-03-21T10:{minute:02}:00+00:00","sessionId":"s","requestId":"req_{msg}","message":{{"id":"{msg}","model":"claude-opus-4-6-20260301","role":"assistant","content":[],"usage":{{"input_tokens":100,"output_tokens":{output}}}}}}}"#
+            ) + "\n"
+        };
+        let a = dir.path().join("a.jsonl");
+        let b = dir.path().join("b.jsonl");
+        write_file(&a, &(line("msg_1", 1, 10) + &line("msg_2", 2, 20)));
+        write_file(
+            &b,
+            &(line("msg_2", 2, 5) + &line("msg_3", 3, 30) + &line("msg_5", 5, 60)),
+        );
+        let append = |path: &Path, text: &str| {
+            let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
+            file.write_all(text.as_bytes()).unwrap();
+        };
+        type Row = (String, u64, Option<String>);
+        let rows = |parser: &UsageParser| -> (Vec<Row>, usize) {
+            let (entries, _, reports) = parser.load_claude_entries_with_debug(None);
+            let mut rows: Vec<Row> = entries
+                .iter()
+                .map(|e| {
+                    (
+                        e.unique_hash.as_deref().unwrap_or_default().to_string(),
+                        e.output_tokens,
+                        e.session_meta.as_ref().and_then(|m| m.title.clone()),
+                    )
+                })
+                .collect();
+            rows.sort();
+            (rows, reports.iter().map(|r| r.emitted_entries).sum())
+        };
+        let parser = UsageParser::with_claude_dir(dir.path().to_path_buf());
+        let fresh = || rows(&UsageParser::with_claude_dir(dir.path().to_path_buf()));
+        assert_eq!(rows(&parser), fresh());
+        assert_eq!(rows(&parser).0.len(), 4);
+
+        // msg_3 again with more output (beats b's), and a new msg_4.
+        append(&a, &(line("msg_3", 3, 50) + &line("msg_4", 4, 40)));
+        assert!(parser.invalidate_if_changed());
+        let (got, emitted) = rows(&parser);
+        assert_eq!((got.clone(), emitted), fresh());
+        assert!(got.contains(&("msg_3:req_msg_3".into(), 50, None)));
+
+        // A title appended to b names every row b produced.
+        append(
+            &b,
+            "{\"type\":\"custom-title\",\"customTitle\":\"Named\"}\n",
+        );
+        assert!(parser.invalidate_if_changed());
+        let (got, emitted) = rows(&parser);
+        assert_eq!((got.clone(), emitted), fresh());
+        assert!(got.contains(&("msg_5:req_msg_5".into(), 60, Some("Named".into()))));
+
+        // Rewritten shorter: the kept merge cannot be extended.
+        write_file(&a, &line("msg_1", 1, 10));
+        assert!(parser.invalidate_if_changed());
+        assert_eq!(rows(&parser), fresh());
+    }
+
     #[test]
     fn load_claude_entries_dedupes_change_events_across_roots() {
         let dir_a = TempDir::new().unwrap();
@@ -6246,8 +6862,11 @@ diff --git a/src/main.rs b/src/main.rs
 
         let (entries, change_events, _, _) =
             parse_codex_session_file(&dir.path().join("session.jsonl"));
-        assert_eq!(entries[0].session_key, "codex:parent-1:subagent:child-1");
-        assert_eq!(change_events[0].session_key, entries[0].session_key);
+        assert_eq!(
+            entries[0].session_key,
+            "codex:parent-1:subagent:child-1".into()
+        );
+        assert_eq!(*change_events[0].session_key, *entries[0].session_key);
     }
 
     #[test]
@@ -6389,7 +7008,7 @@ diff --git a/src/main.rs b/src/main.rs
             entries[0].agent_scope,
             crate::stats::subagent::AgentScope::Subagent
         );
-        assert_eq!(entries[0].session_key, "codex:sess-abc");
+        assert_eq!(entries[0].session_key, "codex:sess-abc".into());
     }
 
     #[test]
@@ -6409,7 +7028,10 @@ diff --git a/src/main.rs b/src/main.rs
             entries[0].agent_scope,
             crate::stats::subagent::AgentScope::Subagent
         );
-        assert_eq!(entries[0].session_key, "codex:parent-1:subagent:sess-xyz");
+        assert_eq!(
+            entries[0].session_key,
+            "codex:parent-1:subagent:sess-xyz".into()
+        );
     }
 
     #[test]
@@ -6428,7 +7050,7 @@ diff --git a/src/main.rs b/src/main.rs
         let (entries, _, _, _) = parse_codex_session_file(&dir.path().join("session.jsonl"));
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].session_key, entries[1].session_key);
-        assert_eq!(entries[0].session_key, "codex:sess-shared");
+        assert_eq!(entries[0].session_key, "codex:sess-shared".into());
     }
 }
 
@@ -6879,7 +7501,8 @@ mod path_a_smoke {
                     eprintln!("  cache_write:  {}", first.cache_creation_1h_tokens);
                     eprintln!("  session_key:  {}", first.session_key);
                     assert_eq!(
-                        first.session_key, "cursor-ide",
+                        first.session_key,
+                        "cursor-ide".into(),
                         "entries should be tagged with the IDE-bearer session key"
                     );
                 } else {
@@ -6909,7 +7532,7 @@ mod cursor_remote_cache_tests {
         let timestamp = Local.from_local_datetime(&naive_dt).single().unwrap();
         ParsedEntry {
             timestamp,
-            model: "cursor-gpt".to_string(),
+            model: "cursor-gpt".to_string().into(),
             input_tokens: 1,
             output_tokens: 1,
             cache_creation_5m_tokens: 0,
@@ -6918,7 +7541,7 @@ mod cursor_remote_cache_tests {
             web_search_requests: 0,
             billed_cost: None,
             unique_hash: None,
-            session_key: "test-cursor".to_string(),
+            session_key: "test-cursor".to_string().into(),
             agent_scope: crate::stats::subagent::AgentScope::Main,
             session_meta: None,
         }

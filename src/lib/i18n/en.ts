@@ -17,6 +17,7 @@ export const en = {
     cancel: "Cancel",
     copy: "Copy",
     copied: "Copied",
+    free: "Free",
   },
 
   time: {
@@ -85,6 +86,7 @@ export const en = {
     usageWarningTitle: "Usage warning",
     dismissWarningAria: "Dismiss warning",
     refreshFailedTitle: "Refresh failed",
+    refreshFailedText: "Couldn't refresh usage. Showing last known data.",
     dismissRefreshErrorAria: "Dismiss refresh error",
   },
 
@@ -172,6 +174,7 @@ export const en = {
     brandTheming: "Brand Theming",
     glassEffect: "Glass Effect",
     cardDetails: "Card Details",
+    shrinkImmediately: "Shrink Instantly",
 
     // Display
     display: "Display",
@@ -243,6 +246,7 @@ export const en = {
     showPercentages: "Show Percentages",
     format: "Format",
     showCostOption: "Show Cost",
+    showIconOption: "Show Icon",
     precision: "Precision",
 
     // Integrations
@@ -297,6 +301,12 @@ export const en = {
     upToDate: "Up to date",
     notCheckedYet: "Not checked yet",
     channel: "Channel",
+    channelKeyPrompt: (channel) =>
+      `${channel} signs its own updates. Trust this key only if the fork's owner published the same SHA-256 for updater-pubkey.txt (shasum -a 256 updater-pubkey.txt):`,
+    channelKeyTrust: "Trust key",
+    channelKeyLabel: "Signing key (SHA-256)",
+    channelKeyForget: "Forget key",
+    channelKeyUnavailable: (channel) => `${channel} publishes no signing key, so its updates can't be verified.`,
     official: "Official",
     lastChecked: "Last Checked",
     checkForUpdates: "Check for updates",
@@ -412,6 +422,8 @@ export const en = {
     showTotalLine: "Show the total line",
     hideTotalLine: "Hide the total line",
     noData: "No data",
+    otherProjects: "Other projects",
+    bucketLabel: (label, _sortKey) => label,
     costShareAria: (noun) => `Cost share by ${noun}`,
   },
 
@@ -438,6 +450,7 @@ export const en = {
     settings: "Settings",
     syncing: "Syncing...",
     syncAll: "Sync All",
+    status: { online: "online", offline: "offline", syncing: "syncing", error: "error", unknown: "unknown" },
   },
 
   update: {
@@ -457,6 +470,7 @@ export const en = {
 
   rateLimits: {
     windowLabel: (label) => label,
+    percentUsed: (pct) => `${pct}% used`,
     budgetUnit: (unit) => unit,
     statuslineAttention: "Statusline needs attention",
     statuslineBody: "Reinstall the statusline to restore live updates.",
