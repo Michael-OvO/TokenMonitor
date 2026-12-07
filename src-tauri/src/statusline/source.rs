@@ -69,16 +69,24 @@ pub struct LatestActiveSession {
     pub cwd: Option<String>,
     /// Timestamp the script wrote — i.e. when CC last fired its prompt hook.
     pub last_seen: DateTime<Utc>,
+    /// When `windows` were last refreshed: the first event at which this
+    /// session's `cost.total_api_duration_ms` reached its current value, i.e.
+    /// its last API call. Claude Code re-renders the statusline of an idle
+    /// session hourly with the meters of its last response, which can be days
+    /// old, so `last_seen` says nothing about them. `None` when no earlier
+    /// event of the session shows a different counter (age unknown); equal to
+    /// `last_seen` for Claude Code builds without the counter.
+    pub windows_at: Option<DateTime<Utc>>,
     /// All windows from `payload.rate_limits` that look like utilization
     /// meters. Count and ids track whatever Claude Code ships.
     pub windows: Vec<NamedStatuslineWindow>,
 }
 
 impl LatestActiveSession {
-    /// Whether the session is active "now": last prompt within `freshness`.
-    /// Used to decide if we should tag rate-limit data as `stale`.
+    /// Whether the rate-limit windows were refreshed within `freshness`: the
+    /// session made an API call that recently, not merely re-rendered.
     pub fn is_fresh(&self, freshness: Duration, now: DateTime<Utc>) -> bool {
-        now - self.last_seen <= freshness
+        self.windows_at.is_some_and(|at| now - at <= freshness)
     }
 }
 
@@ -105,22 +113,23 @@ pub fn latest_active_session(
 
     // Events are appended in order, so the newest is in the tail. The cut
     // first line fails to parse and is skipped; a tail with no whole event
-    // (one oversized line) falls back to reading everything.
+    // (one oversized line), or one that does not reach back to the latest
+    // session's last API call, falls back to reading everything.
     let mut file = fs::File::open(events_file)?;
-    let mut latest = None;
+    let mut found = None;
     if meta.len() > TAIL_BYTES {
         file.seek(SeekFrom::Start(meta.len() - TAIL_BYTES))?;
-        latest = latest_event(BufReader::new(&file));
+        found = latest_event(BufReader::new(&file)).filter(|(_, at)| at.is_some());
     }
-    if latest.is_none() {
+    if found.is_none() {
         file.rewind()?;
-        latest = latest_event(BufReader::new(&file));
+        found = latest_event(BufReader::new(&file));
     }
 
-    Ok(latest.map(|(ts, event)| {
-        let payload = &event.payload;
+    Ok(found.map(|(latest, windows_at)| {
+        let payload = &latest.event.payload;
         LatestActiveSession {
-            session_id: string_field(payload, "session_id"),
+            session_id: latest.session_id.clone(),
             transcript_path: string_field(payload, "transcript_path"),
             model_id: payload
                 .get("model")
@@ -133,14 +142,26 @@ pub fn latest_active_session(
                 .and_then(|v| v.as_str())
                 .map(str::to_string),
             cwd: string_field(payload, "cwd"),
-            last_seen: ts,
+            last_seen: latest.ts,
+            windows_at,
             windows: extract_rate_limit_windows(payload),
         }
     }))
 }
 
-fn latest_event(reader: impl BufRead) -> Option<(DateTime<Utc>, StatuslineEvent)> {
-    let mut latest: Option<(DateTime<Utc>, StatuslineEvent)> = None;
+struct ParsedEvent {
+    ts: DateTime<Utc>,
+    session_id: Option<String>,
+    /// `payload.cost.total_api_duration_ms`: grows only when the session
+    /// talks to the API, which is also when its meters are refreshed.
+    api_ms: Option<f64>,
+    event: StatuslineEvent,
+}
+
+/// The newest event, and when its rate-limit windows were last refreshed
+/// (see `LatestActiveSession::windows_at`).
+fn latest_event(reader: impl BufRead) -> Option<(ParsedEvent, Option<DateTime<Utc>>)> {
+    let mut events: Vec<ParsedEvent> = Vec::new();
     for line in reader.lines() {
         let Ok(line) = line else { continue };
         let trimmed = line.trim();
@@ -153,13 +174,40 @@ fn latest_event(reader: impl BufRead) -> Option<(DateTime<Utc>, StatuslineEvent)
         let Ok(ts) = DateTime::parse_from_rfc3339(&event.ts) else {
             continue;
         };
-        let ts_utc = ts.with_timezone(&Utc);
-        match latest.as_ref() {
-            Some((prev, _)) if *prev >= ts_utc => {}
-            _ => latest = Some((ts_utc, event)),
+        events.push(ParsedEvent {
+            ts: ts.with_timezone(&Utc),
+            session_id: string_field(&event.payload, "session_id"),
+            api_ms: event
+                .payload
+                .get("cost")
+                .and_then(|c| c.get("total_api_duration_ms"))
+                .and_then(|v| v.as_f64()),
+            event,
+        });
+    }
+    // Stable sort: of equal timestamps the later line wins, as before.
+    events.sort_by_key(|e| e.ts);
+    let latest = events.pop()?;
+    let Some(api_ms) = latest.api_ms else {
+        // A Claude Code build without the counter: trust the event time.
+        let ts = latest.ts;
+        return Some((latest, Some(ts)));
+    };
+    let mut windows_at = latest.ts;
+    let mut resolved = None;
+    for earlier in events.iter().rev() {
+        if earlier.session_id != latest.session_id {
+            continue;
+        }
+        match earlier.api_ms {
+            Some(ms) if ms == api_ms => windows_at = earlier.ts,
+            _ => {
+                resolved = Some(windows_at);
+                break;
+            }
         }
     }
-    latest
+    Some((latest, resolved))
 }
 
 fn string_field(payload: &serde_json::Value, key: &str) -> Option<String> {
@@ -367,11 +415,83 @@ mod tests {
             model_id: None,
             model_display_name: None,
             cwd: None,
-            last_seen: now - Duration::minutes(2),
+            last_seen: now,
+            windows_at: Some(now - Duration::minutes(2)),
             windows: Vec::new(),
         };
         assert!(session.is_fresh(Duration::minutes(5), now));
         assert!(!session.is_fresh(Duration::minutes(1), now));
+        let unknown = LatestActiveSession {
+            windows_at: None,
+            ..session
+        };
+        assert!(!unknown.is_fresh(Duration::minutes(5), now));
+    }
+
+    fn event(ts: &str, session: &str, api_ms: u64, seven_day: u64) -> String {
+        format!(
+            r#"{{"ts":"{ts}","payload":{{"session_id":"{session}","cost":{{"total_api_duration_ms":{api_ms}}},"rate_limits":{{"seven_day":{{"used_percentage":{seven_day},"resets_at":1796976000}}}}}}}}"#
+        )
+    }
+
+    #[test]
+    fn windows_date_from_the_sessions_last_api_call() {
+        let dir = tempdir().unwrap();
+        let path = write_events(
+            dir.path(),
+            &[
+                &event("2026-12-06T08:00:00Z", "idle", 100, 10),
+                &event("2026-12-06T08:45:00Z", "idle", 200, 15),
+                &event("2026-12-06T09:00:00Z", "busy", 900, 50),
+                &event("2026-12-06T09:45:00Z", "idle", 200, 15),
+                // Re-render of the idle session, hours later: same counter.
+                &event("2026-12-07T18:42:00Z", "idle", 200, 15),
+            ],
+        );
+        let session = latest(&path).unwrap();
+        assert_eq!(session.session_id.as_deref(), Some("idle"));
+        assert_eq!(
+            session.windows_at,
+            Some("2026-12-06T08:45:00Z".parse().unwrap())
+        );
+        let now: DateTime<Utc> = "2026-12-07T18:43:00Z".parse().unwrap();
+        assert!(!session.is_fresh(Duration::minutes(10), now));
+    }
+
+    #[test]
+    fn windows_are_fresh_right_after_an_api_call() {
+        let dir = tempdir().unwrap();
+        let path = write_events(
+            dir.path(),
+            &[
+                &event("2026-12-07T18:00:00Z", "s", 100, 50),
+                &event("2026-12-07T18:40:00Z", "s", 300, 53),
+            ],
+        );
+        let session = latest(&path).unwrap();
+        let at: DateTime<Utc> = "2026-12-07T18:40:00Z".parse().unwrap();
+        assert_eq!(session.windows_at, Some(at));
+        assert!(session.is_fresh(Duration::minutes(10), at + Duration::minutes(1)));
+    }
+
+    #[test]
+    fn windows_age_is_unknown_without_an_earlier_counter() {
+        let dir = tempdir().unwrap();
+        let path = write_events(dir.path(), &[&event("2026-12-07T18:40:00Z", "s", 300, 53)]);
+        assert_eq!(latest(&path).unwrap().windows_at, None);
+    }
+
+    #[test]
+    fn windows_without_a_counter_date_from_the_event() {
+        let dir = tempdir().unwrap();
+        let path = write_events(
+            dir.path(),
+            &[r#"{"ts":"2026-04-29T11:00:00Z","payload":{"session_id":"s1"}}"#],
+        );
+        assert_eq!(
+            latest(&path).unwrap().windows_at,
+            Some("2026-04-29T11:00:00Z".parse().unwrap())
+        );
     }
 
     #[test]

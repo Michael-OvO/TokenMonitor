@@ -74,9 +74,10 @@ fn humanize_snake_case(field: &str) -> String {
         .join(" ")
 }
 
-/// Freshness window for statusline data. If the last CC prompt was within
-/// this duration, the statusline `used_percentage` is authoritative and we
-/// skip the OAuth/CLI probe entirely.
+/// Freshness window for statusline data. If the latest session's last API
+/// call was within this duration, the statusline `used_percentage` is
+/// authoritative and we skip the OAuth/CLI probe entirely. An idle session's
+/// hourly re-render does not count: it repeats meters that may be days old.
 const STATUSLINE_FRESHNESS: Duration = Duration::minutes(10);
 
 /// Try to build a `ProviderRateLimits` from the most recent statusline event.
@@ -123,7 +124,7 @@ fn fetch_claude_from_statusline() -> Option<ProviderRateLimits> {
         error: None,
         retry_after_seconds: None,
         cooldown_until: None,
-        fetched_at: session.last_seen.to_rfc3339(),
+        fetched_at: session.windows_at.unwrap_or(session.last_seen).to_rfc3339(),
     })
 }
 
