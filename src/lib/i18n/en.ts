@@ -398,6 +398,8 @@ export const en = {
     subagentShare: (pct) => `${pct}% subagents`,
     smallerSessions: (n) => `+${n} smaller sessions`,
     moreProjects: (n) => `+${n} more projects`,
+    profiles: "Profiles",
+    defaultProfile: "Default",
     models: "Models",
     devices: "Devices",
     thisDevice: "This device",

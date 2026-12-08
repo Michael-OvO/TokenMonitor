@@ -455,6 +455,8 @@ export const zhHans = {
     subagentShare: (pct) => `子代理占 ${pct}%`,
     smallerSessions: (n) => `另有 ${n} 个较小的会话`,
     moreProjects: (n) => `另有 ${n} 个项目`,
+    profiles: "账号",
+    defaultProfile: "默认",
     models: "模型",
     devices: "设备",
     thisDevice: "本机",

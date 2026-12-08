@@ -399,6 +399,10 @@ export interface Messages {
     subagentShare: (pct: string) => string;
     smallerSessions: (n: number) => string;
     moreProjects: (n: number) => string;
+    /** Claude log roots (CLAUDE_CONFIG_DIR profiles). */
+    profiles: string;
+    /** The default Claude directories, as one profile. */
+    defaultProfile: string;
     models: string;
     devices: string;
     thisDevice: string;

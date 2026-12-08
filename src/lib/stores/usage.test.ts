@@ -590,6 +590,22 @@ describe("shallowPayloadEqual", () => {
     });
     expect(shallowPayloadEqual(a, b)).toBe(false);
   });
+
+  it("returns false when only the profile breakdown differs", async () => {
+    const { shallowPayloadEqual } = await loadUsageModule();
+    const profile = (cost: number) => ({
+      kind: "root" as const,
+      name: "AccountB",
+      paths: ["/home/u/AccountB"],
+      cost,
+      tokens: 100,
+      session_count: 1,
+    });
+    const a = makePayload({ profile_stats: [profile(1), profile(2)] });
+    expect(shallowPayloadEqual(a, makePayload({ profile_stats: [profile(1), profile(2)] }))).toBe(true);
+    expect(shallowPayloadEqual(a, makePayload({ profile_stats: [profile(1), profile(3)] }))).toBe(false);
+    expect(shallowPayloadEqual(a, makePayload({ profile_stats: null }))).toBe(false);
+  });
 });
 
 describe("fetchData — shallow equality dedup", () => {
