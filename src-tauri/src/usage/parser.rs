@@ -5,7 +5,8 @@ use crate::stats::change::ParsedChangeEvent;
 #[cfg(test)]
 use crate::stats::change::{ChangeEventKind, FileCategory};
 use crate::usage::integrations::{
-    provider_matches_model, UsageIntegrationId, UsageIntegrationSelection,
+    provider_matches_model, ClaudeRoot, ClaudeRootKind, UsageIntegrationId,
+    UsageIntegrationSelection,
 };
 use chrono::{DateTime, Duration, Local, NaiveDate, Timelike};
 use rayon::prelude::*;
@@ -296,11 +297,25 @@ impl ProviderFileKind {
 struct UsageIntegrationConfig {
     id: UsageIntegrationId,
     roots: Vec<PathBuf>,
+    /// Claude only: `roots` with where each came from, in the same order.
+    claude_roots: Arc<[ClaudeRoot]>,
 }
 
 impl UsageIntegrationConfig {
     fn new(id: UsageIntegrationId, roots: Vec<PathBuf>) -> Self {
-        Self { id, roots }
+        Self {
+            id,
+            roots,
+            claude_roots: Arc::default(),
+        }
+    }
+
+    fn claude(roots: Vec<ClaudeRoot>) -> Self {
+        Self {
+            id: UsageIntegrationId::Claude,
+            roots: roots.iter().map(|root| root.path.clone()).collect(),
+            claude_roots: roots.into(),
+        }
     }
 
     fn file_kind(&self) -> ProviderFileKind {
@@ -468,6 +483,13 @@ pub(crate) struct LoadedEntries {
     /// `entries`, where the archive rows carry the totals, but they still know
     /// which session each row came from.
     pub archived_live_entries: Vec<ParsedEntry>,
+    /// A Claude load's roots, as the root indices below refer to them. Empty
+    /// for other integrations and for combined or filtered loads.
+    pub claude_roots: Arc<[ClaudeRoot]>,
+    /// The root each row of `entries` came from (`None` for archive rows),
+    /// and of `archived_live_entries`. Empty when `claude_roots` is.
+    pub entry_roots: Vec<Option<u16>>,
+    pub archived_live_roots: Vec<Option<u16>>,
 }
 
 impl LoadedEntries {
@@ -479,6 +501,30 @@ impl LoadedEntries {
             .iter()
             .filter(|entry| !super::archive::is_archive_session_key(&entry.session_key))
             .chain(&self.archived_live_entries)
+    }
+
+    /// [`Self::session_entries`] with the Claude root each row came from, or
+    /// `None` when this load doesn't know the roots.
+    pub fn session_entries_with_roots(&self) -> Option<impl Iterator<Item = (&ParsedEntry, u16)>> {
+        let tracked = !self.claude_roots.is_empty()
+            && self.entry_roots.len() == self.entries.len()
+            && self.archived_live_roots.len() == self.archived_live_entries.len();
+        if !tracked {
+            return None;
+        }
+        let live = self
+            .entries
+            .iter()
+            .zip(&self.entry_roots)
+            .filter(|(entry, _)| !super::archive::is_archive_session_key(&entry.session_key));
+        let replaced = self
+            .archived_live_entries
+            .iter()
+            .zip(&self.archived_live_roots);
+        Some(
+            live.chain(replaced)
+                .filter_map(|(entry, root)| root.map(|root| (entry, root))),
+        )
     }
 }
 
@@ -1011,17 +1057,46 @@ pub(crate) fn entry_archive_hour(entry: &ParsedEntry) -> (NaiveDate, u8) {
     (entry.timestamp.date_naive(), entry.timestamp.hour() as u8)
 }
 
-/// Returns the live rows the archive replaced.
+/// One integration's live rows, change events and per-root reports, with,
+/// for Claude, the root (`config.roots` index) each row came from.
+type RootedLoad = (
+    Vec<ParsedEntry>,
+    Vec<ParsedChangeEvent>,
+    Vec<ProviderReadDebug>,
+    Option<Vec<Option<u16>>>,
+);
+
+/// What [`merge_archived_and_live_entries`] split off: the live rows the
+/// archive replaced, and, when the live rows' roots were given, the root of
+/// each row it appended to `out` (`None` for archive rows) and of each row it
+/// replaced.
+#[derive(Default)]
+struct ArchiveSplit {
+    replaced: Vec<ParsedEntry>,
+    out_roots: Vec<Option<u16>>,
+    replaced_roots: Vec<Option<u16>>,
+}
+
+/// `live_roots`, when given, has the root of each `live` row. The returned
+/// `out_roots` line up with the rows appended to `out`.
 fn merge_archived_and_live_entries(
     out: &mut Vec<ParsedEntry>,
     archived: Vec<ParsedEntry>,
     live: Vec<ParsedEntry>,
+    live_roots: Option<Vec<Option<u16>>>,
     frontier: Option<super::archive::ArchiveFrontier>,
-) -> Vec<ParsedEntry> {
+) -> ArchiveSplit {
     let Some(frontier) = frontier else {
         out.extend(live);
-        return Vec::new();
+        return ArchiveSplit {
+            out_roots: live_roots.unwrap_or_default(),
+            ..ArchiveSplit::default()
+        };
     };
+    let track = live_roots.is_some();
+    let mut roots = live_roots.unwrap_or_default().into_iter();
+    let mut live_to_add_roots = Vec::new();
+    let mut replaced_roots = Vec::new();
 
     let mut archived_keys_by_hour: HashMap<(NaiveDate, u8), HashSet<String>> = HashMap::new();
     for entry in &archived {
@@ -1035,8 +1110,9 @@ fn merge_archived_and_live_entries(
     let mut live_to_add = Vec::new();
     let mut replaced = Vec::new();
     for entry in live {
+        let root = roots.next().flatten();
         let hour = entry_archive_hour(&entry);
-        if frontier.covers(hour.0, hour.1) {
+        let keep = if frontier.covers(hour.0, hour.1) {
             let model_key = crate::models::normalized_model_key(&entry.model);
             match archived_keys_by_hour.get(&hour) {
                 Some(archived_keys) => {
@@ -1045,27 +1121,50 @@ fn merge_archived_and_live_entries(
                         && !archived_keys.contains(&model_key)
                     {
                         replacement_hours.insert(hour);
-                        live_to_add.push(entry);
+                        true
                     } else {
-                        replaced.push(entry);
+                        false
                     }
                 }
                 // Frontier can span empty hours between archived rows; keep
                 // later-arriving live data for hours that have no archive rows.
-                None => live_to_add.push(entry),
+                None => true,
             }
         } else {
+            true
+        };
+        if keep {
             live_to_add.push(entry);
+            if track {
+                live_to_add_roots.push(root);
+            }
+        } else {
+            replaced.push(entry);
+            if track {
+                replaced_roots.push(root);
+            }
         }
     }
 
+    let before = out.len();
     out.extend(archived.into_iter().filter(|entry| {
         let hour = entry_archive_hour(entry);
         !(replacement_hours.contains(&hour)
             && crate::models::normalized_model_key(&entry.model) == "unknown")
     }));
+    let out_roots = if track {
+        let mut out_roots = vec![None; out.len() - before];
+        out_roots.extend(live_to_add_roots);
+        out_roots
+    } else {
+        Vec::new()
+    };
     out.extend(live_to_add);
-    replaced
+    ArchiveSplit {
+        replaced,
+        out_roots,
+        replaced_roots,
+    }
 }
 
 fn segment_map_to_vec(map: HashMap<String, SegmentAgg>) -> Vec<ChartSegment> {
@@ -1379,10 +1478,7 @@ fn prune_root_file_list_cache(cache: &mut HashMap<String, CachedRootFileList>) {
 
 fn default_usage_integration_configs() -> Vec<UsageIntegrationConfig> {
     vec![
-        UsageIntegrationConfig::new(
-            UsageIntegrationId::Claude,
-            UsageIntegrationId::Claude.detect_roots(),
-        ),
+        UsageIntegrationConfig::claude(crate::usage::integrations::detect_claude_roots()),
         UsageIntegrationConfig::new(
             UsageIntegrationId::Codex,
             UsageIntegrationId::Codex.detect_roots(),
@@ -1408,10 +1504,14 @@ fn usage_integration_configs_with_overrides(
     cursor_roots: Option<Vec<PathBuf>>,
 ) -> Vec<UsageIntegrationConfig> {
     vec![
-        UsageIntegrationConfig::new(
-            UsageIntegrationId::Claude,
-            claude_roots.unwrap_or_else(|| UsageIntegrationId::Claude.detect_roots()),
-        ),
+        UsageIntegrationConfig::claude(match claude_roots {
+            // Directories given explicitly are listed roots, as in `CLAUDE_CONFIG_DIR`.
+            Some(dirs) => dirs
+                .into_iter()
+                .map(|path| ClaudeRoot::new(path, ClaudeRootKind::Root))
+                .collect(),
+            None => crate::usage::integrations::detect_claude_roots(),
+        }),
         UsageIntegrationConfig::new(
             UsageIntegrationId::Codex,
             codex_roots.unwrap_or_else(|| UsageIntegrationId::Codex.detect_roots()),
@@ -1740,6 +1840,21 @@ impl UsageParser {
         ))
     }
 
+    /// Create with explicit Claude roots of any kind and a Codex sessions
+    /// directory (for testing).
+    #[cfg(test)]
+    pub fn with_claude_roots(claude_roots: Vec<ClaudeRoot>, codex_dir: PathBuf) -> Self {
+        let mut integrations =
+            usage_integration_configs_with_overrides(Some(Vec::new()), Some(vec![codex_dir]), None);
+        if let Some(config) = integrations
+            .iter_mut()
+            .find(|config| config.id == UsageIntegrationId::Claude)
+        {
+            *config = UsageIntegrationConfig::claude(claude_roots);
+        }
+        Self::from_integrations(integrations)
+    }
+
     /// Create with an explicit Codex sessions directory (for testing).
     #[allow(dead_code)]
     pub fn with_codex_dir(codex_dir: PathBuf) -> Self {
@@ -1915,6 +2030,9 @@ impl UsageParser {
                                 .cloned()
                         })
                         .collect(),
+                    // Combined or filtered rows no longer line up with one
+                    // load's roots.
+                    ..LoadedEntries::default()
                 }),
             }
         })
@@ -2407,6 +2525,18 @@ impl UsageParser {
         Vec<ParsedChangeEvent>,
         Vec<ProviderReadDebug>,
     ) {
+        let (entries, change_events, reports, _) =
+            self.load_integration_entries_with_roots(config, since);
+        (entries, change_events, reports)
+    }
+
+    /// [`Self::load_integration_entries_with_debug`], and for Claude the root
+    /// (index into `config.roots`, one report per root) each row came from.
+    fn load_integration_entries_with_roots(
+        &self,
+        config: &UsageIntegrationConfig,
+        since: Option<NaiveDate>,
+    ) -> RootedLoad {
         let mut change_events = Vec::new();
         let mut reports = Vec::new();
         let mut processed_change_keys = HashMap::new();
@@ -2819,6 +2949,17 @@ impl UsageParser {
             report.emitted_entries = *emitted;
         }
         let entries = state.entries.clone();
+        // Only Claude's merge keeps a root per row (every row goes through the
+        // dedupe, which records it); Cursor's rows are reordered after loading.
+        let entry_roots = (config.id == UsageIntegrationId::Claude
+            && state.entry_report_indices.len() == entries.len())
+        .then(|| {
+            state
+                .entry_report_indices
+                .iter()
+                .map(|&root| u16::try_from(root).ok())
+                .collect()
+        });
         state.used_at = Instant::now();
         if let Ok(mut states) = self.merge_states.lock() {
             states.insert(state_key, state);
@@ -2831,21 +2972,14 @@ impl UsageParser {
             change_events.len(),
         );
 
-        (entries, change_events, reports)
+        (entries, change_events, reports, entry_roots)
     }
 
-    fn load_claude_entries_with_debug(
-        &self,
-        since: Option<NaiveDate>,
-    ) -> (
-        Vec<ParsedEntry>,
-        Vec<ParsedChangeEvent>,
-        Vec<ProviderReadDebug>,
-    ) {
+    fn load_claude_entries_with_debug(&self, since: Option<NaiveDate>) -> RootedLoad {
         let config = self
             .integration_config(UsageIntegrationId::Claude)
             .expect("claude integration should be configured");
-        self.load_integration_entries_with_debug(config, since)
+        self.load_integration_entries_with_roots(config, since)
     }
 
     fn load_codex_entries_with_debug(
@@ -3058,36 +3192,49 @@ impl UsageParser {
         };
 
         // Load live entries from source JSONL files.
-        let (live, change_events, reports) = match integration_id {
+        let (live, change_events, reports, live_roots) = match integration_id {
             UsageIntegrationId::Claude => self.load_claude_entries_with_debug(since),
             UsageIntegrationId::Codex => {
                 let (entries, change_events, report) = self.load_codex_entries_with_debug(since);
-                (entries, change_events, vec![report])
+                (entries, change_events, vec![report], None)
             }
             UsageIntegrationId::Cursor => {
                 let (entries, change_events, report) = self.load_cursor_entries_with_debug(since);
-                (entries, change_events, vec![report])
+                (entries, change_events, vec![report], None)
             }
             UsageIntegrationId::Kimi => {
                 let (entries, change_events, report) = self.load_kimi_entries_with_debug(since);
-                (entries, change_events, vec![report])
+                (entries, change_events, vec![report], None)
             }
             UsageIntegrationId::Gemini => {
                 let config = self
                     .integration_config(integration_id)
                     .expect("integration should be configured");
-                self.load_integration_entries_with_debug(config, since)
+                let (entries, change_events, reports) =
+                    self.load_integration_entries_with_debug(config, since);
+                (entries, change_events, reports, None)
             }
         };
+        let claude_roots = live_roots
+            .is_some()
+            .then(|| {
+                self.integration_config(integration_id)
+                    .map(|config| config.claude_roots.clone())
+            })
+            .flatten()
+            .unwrap_or_default();
 
         let mut entries = Vec::new();
-        let archived_live_entries =
-            merge_archived_and_live_entries(&mut entries, archived, live, frontier);
+        let split =
+            merge_archived_and_live_entries(&mut entries, archived, live, live_roots, frontier);
         LoadedEntries {
             entries,
             change_events,
             reports,
-            archived_live_entries,
+            archived_live_entries: split.replaced,
+            claude_roots,
+            entry_roots: split.out_roots,
+            archived_live_roots: split.replaced_roots,
         }
     }
 
@@ -3384,6 +3531,7 @@ impl UsageParser {
             change_stats: None,
             subagent_stats: None,
             project_stats: None,
+            profile_stats: None,
             project_chart_buckets: None,
             device_breakdown: None,
             device_chart_buckets: None,
@@ -3490,6 +3638,7 @@ impl UsageParser {
             change_stats: None,
             subagent_stats: None,
             project_stats: None,
+            profile_stats: None,
             project_chart_buckets: None,
             device_breakdown: None,
             device_chart_buckets: None,
@@ -3609,6 +3758,7 @@ impl UsageParser {
             change_stats: None,
             subagent_stats: None,
             project_stats: None,
+            profile_stats: None,
             project_chart_buckets: None,
             device_breakdown: None,
             device_chart_buckets: None,
@@ -3811,6 +3961,7 @@ impl UsageParser {
             change_stats: None,
             subagent_stats: None,
             project_stats: None,
+            profile_stats: None,
             project_chart_buckets: None,
             device_breakdown: None,
             device_chart_buckets: None,
@@ -3963,6 +4114,7 @@ impl UsageParser {
             change_stats: None,
             subagent_stats: None,
             project_stats: None,
+            profile_stats: None,
             project_chart_buckets: None,
             device_breakdown: None,
             device_chart_buckets: None,
@@ -4064,7 +4216,7 @@ mod tests {
         };
 
         let mut merged = Vec::new();
-        merge_archived_and_live_entries(&mut merged, archived, live, Some(frontier));
+        merge_archived_and_live_entries(&mut merged, archived, live, None, Some(frontier));
 
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].model, "claude-fable-5".into());
@@ -4088,13 +4240,16 @@ mod tests {
             &mut entries,
             vec![archived],
             vec![replaced, current],
+            None,
             Some(frontier),
-        );
+        )
+        .replaced;
         let loaded = LoadedEntries {
             entries,
             change_events: Vec::new(),
             reports: Vec::new(),
             archived_live_entries,
+            ..LoadedEntries::default()
         };
 
         // Totals keep the archive row; session stats see the live rows instead.
@@ -4119,7 +4274,7 @@ mod tests {
         };
 
         let mut merged = Vec::new();
-        merge_archived_and_live_entries(&mut merged, archived, live, Some(frontier));
+        merge_archived_and_live_entries(&mut merged, archived, live, None, Some(frontier));
 
         let hours: Vec<u32> = merged.iter().map(|e| e.timestamp.hour()).collect();
         assert!(hours.contains(&10), "archived hour 10 should remain");
@@ -6320,13 +6475,13 @@ mod tests {
         write_file(&dir.path().join("session.jsonl"), content);
 
         let parser = UsageParser::with_claude_dir(dir.path().to_path_buf());
-        let (entries, change_events, _reports) = parser.load_claude_entries_with_debug(None);
+        let (entries, change_events, _reports, _) = parser.load_claude_entries_with_debug(None);
         assert_eq!(entries.len(), 1);
         assert_eq!(change_events.len(), 1);
         assert_eq!(change_events[0].path, "src/main.rs");
 
         // Second call should come from cache and still have change events
-        let (_entries2, change_events2, _reports2) = parser.load_claude_entries_with_debug(None);
+        let (_entries2, change_events2, _reports2, _) = parser.load_claude_entries_with_debug(None);
         assert_eq!(change_events2.len(), 1);
         assert_eq!(change_events2[0].path, "src/main.rs");
     }
@@ -6340,7 +6495,7 @@ mod tests {
 
         let parser = UsageParser::with_claude_dir(dir.path().to_path_buf());
         let since = parse_since_date("20260301");
-        let (_entries, change_events, _reports) = parser.load_claude_entries_with_debug(since);
+        let (_entries, change_events, _reports, _) = parser.load_claude_entries_with_debug(since);
         assert_eq!(change_events.len(), 1);
         assert_eq!(change_events[0].path, "src/new.rs");
     }
@@ -6366,7 +6521,7 @@ mod tests {
         let store = ParseStore::open_in_memory().unwrap();
         type Row = (String, u64, Option<String>);
         let load = |parser: &UsageParser| -> (Vec<Row>, usize) {
-            let (entries, _, reports) = parser.load_claude_entries_with_debug(None);
+            let (entries, _, reports, _) = parser.load_claude_entries_with_debug(None);
             let rows = entries
                 .iter()
                 .map(|e| {
@@ -6443,7 +6598,7 @@ mod tests {
         };
         type Row = (String, u64, Option<String>);
         let rows = |parser: &UsageParser| -> (Vec<Row>, usize) {
-            let (entries, _, reports) = parser.load_claude_entries_with_debug(None);
+            let (entries, _, reports, _) = parser.load_claude_entries_with_debug(None);
             let mut rows: Vec<Row> = entries
                 .iter()
                 .map(|e| {
@@ -6485,6 +6640,191 @@ mod tests {
         assert_eq!(rows(&parser), fresh());
     }
 
+    /// A Claude request line for the root tests: `msg` is its message and
+    /// request id, `output` decides which duplicate the dedupe keeps.
+    fn claude_root_line(msg: &str, minute: u32, output: u64) -> String {
+        format!(
+            r#"{{"type":"assistant","timestamp":"2026-03-21T10:{minute:02}:00+00:00","sessionId":"s-{msg}","requestId":"req_{msg}","message":{{"id":"{msg}","model":"claude-opus-4-6-20260301","role":"assistant","content":[],"usage":{{"input_tokens":100,"output_tokens":{output}}}}}}}"#
+        ) + "\n"
+    }
+
+    /// Every live row's unique hash, output tokens and root, sorted.
+    fn rows_with_roots(parser: &UsageParser) -> Vec<(String, u64, u16)> {
+        let loaded = parser.load_integration(UsageIntegrationId::Claude, None, false);
+        let mut rows: Vec<_> = loaded
+            .session_entries_with_roots()
+            .expect("a Claude load knows its roots")
+            .map(|(e, root)| {
+                (
+                    e.unique_hash.as_deref().unwrap_or_default().to_string(),
+                    e.output_tokens,
+                    root,
+                )
+            })
+            .collect();
+        rows.sort();
+        rows
+    }
+
+    #[test]
+    fn each_claude_row_keeps_the_root_it_came_from() {
+        let a = TempDir::new().unwrap();
+        let b = TempDir::new().unwrap();
+        let codex = TempDir::new().unwrap();
+        // msg_3 is in both roots and b's has more output: b's replaces a's.
+        // msg_4 is in both and a's has more: b's is skipped.
+        write_file(
+            &a.path().join("a.jsonl"),
+            &(claude_root_line("msg_1", 1, 10)
+                + &claude_root_line("msg_3", 3, 10)
+                + &claude_root_line("msg_4", 4, 50)),
+        );
+        write_file(
+            &b.path().join("b.jsonl"),
+            &(claude_root_line("msg_2", 2, 20)
+                + &claude_root_line("msg_3", 3, 50)
+                + &claude_root_line("msg_4", 4, 10)),
+        );
+        let parser = UsageParser::with_claude_roots(
+            vec![
+                ClaudeRoot::new(a.path().to_path_buf(), ClaudeRootKind::Root),
+                ClaudeRoot::new(b.path().to_path_buf(), ClaudeRootKind::Root),
+            ],
+            codex.path().to_path_buf(),
+        );
+        assert_eq!(
+            rows_with_roots(&parser),
+            [
+                ("msg_1:req_msg_1".into(), 10, 0),
+                ("msg_2:req_msg_2".into(), 20, 1),
+                ("msg_3:req_msg_3".into(), 50, 1),
+                ("msg_4:req_msg_4".into(), 50, 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_session_log_row_takes_the_root_of_the_headless_row_it_replaces() {
+        let otel = TempDir::new().unwrap();
+        let sessions = TempDir::new().unwrap();
+        let codex = TempDir::new().unwrap();
+        // The ledger is read first; the session log's copy of req_A wins.
+        write_file(
+            &otel.path().join("claude-otel-2026-03-15.jsonl"),
+            r#"{"type":"assistant","timestamp":"2026-03-15T12:00:01Z","sessionId":"x","requestId":"req_A","isSidechain":false,"message":{"id":"otel","model":"claude-opus-5-5","usage":{"input_tokens":1000,"output_tokens":0}}}"#,
+        );
+        fs::create_dir_all(sessions.path().join("proj")).unwrap();
+        write_file(
+            &sessions.path().join("proj").join("s1.jsonl"),
+            r#"{"type":"assistant","timestamp":"2026-03-15T12:00:00Z","requestId":"req_A","message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":1000,"output_tokens":0}}}"#,
+        );
+        let parser = UsageParser::with_claude_roots(
+            vec![
+                ClaudeRoot::new(otel.path().to_path_buf(), ClaudeRootKind::Headless),
+                ClaudeRoot::new(sessions.path().to_path_buf(), ClaudeRootKind::Root),
+            ],
+            codex.path().to_path_buf(),
+        );
+        let roots: Vec<u16> = rows_with_roots(&parser)
+            .into_iter()
+            .map(|(_, _, root)| root)
+            .collect();
+        assert_eq!(roots, [1]);
+    }
+
+    #[test]
+    fn an_append_keeps_each_rows_root_like_a_fresh_load() {
+        use std::io::Write as _;
+        let a = TempDir::new().unwrap();
+        let b = TempDir::new().unwrap();
+        let codex = TempDir::new().unwrap();
+        let a_log = a.path().join("a.jsonl");
+        write_file(&a_log, &claude_root_line("msg_1", 1, 10));
+        write_file(
+            &b.path().join("b.jsonl"),
+            &(claude_root_line("msg_2", 2, 20) + &claude_root_line("msg_3", 3, 30)),
+        );
+        let roots = || {
+            vec![
+                ClaudeRoot::new(a.path().to_path_buf(), ClaudeRootKind::Root),
+                ClaudeRoot::new(b.path().to_path_buf(), ClaudeRootKind::Root),
+            ]
+        };
+        let parser = UsageParser::with_claude_roots(roots(), codex.path().to_path_buf());
+        let fresh = || {
+            rows_with_roots(&UsageParser::with_claude_roots(
+                roots(),
+                codex.path().to_path_buf(),
+            ))
+        };
+        assert_eq!(rows_with_roots(&parser), fresh());
+
+        // Appended to a: msg_3 with more output (moves it from b to a) and a
+        // new msg_4. The files only grew, so the kept merge takes the rows.
+        let mut file = fs::OpenOptions::new().append(true).open(&a_log).unwrap();
+        file.write_all(
+            (claude_root_line("msg_3", 3, 60) + &claude_root_line("msg_4", 4, 40)).as_bytes(),
+        )
+        .unwrap();
+        drop(file);
+        assert!(parser.invalidate_if_changed());
+        let got = rows_with_roots(&parser);
+        assert_eq!(got, fresh());
+        assert_eq!(
+            got,
+            [
+                ("msg_1:req_msg_1".into(), 10, 0),
+                ("msg_2:req_msg_2".into(), 20, 1),
+                ("msg_3:req_msg_3".into(), 60, 0),
+                ("msg_4:req_msg_4".into(), 40, 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn archive_split_keeps_the_roots_of_both_sides() {
+        let entry = |model: &str, hour: u32, input_tokens: u64| ParsedEntry {
+            input_tokens,
+            ..test_entry(model, hour)
+        };
+        // Hour 10 is archived as `unknown`: a named live row replaces that
+        // archive row. Hour 11 is archived under the live row's model: the
+        // archive stands in for it. Hour 12 is past the frontier.
+        let archived = vec![entry("unknown", 10, 1), entry("claude-fable-5", 11, 2)];
+        let live = vec![
+            entry("claude-fable-5", 10, 10),
+            entry("claude-fable-5", 11, 11),
+            entry("claude-fable-5", 12, 12),
+        ];
+        let frontier = crate::usage::archive::ArchiveFrontier {
+            date: archived[0].timestamp.date_naive(),
+            hour: 11,
+        };
+        let mut merged = Vec::new();
+        let split = merge_archived_and_live_entries(
+            &mut merged,
+            archived,
+            live,
+            Some(vec![Some(0), Some(1), Some(2)]),
+            Some(frontier),
+        );
+
+        let merged: Vec<(u64, Option<u16>)> = merged
+            .iter()
+            .map(|e| e.input_tokens)
+            .zip(split.out_roots)
+            .collect();
+        // The `unknown` archive row is gone; the hour-11 archive row has no root.
+        assert_eq!(merged, [(2, None), (10, Some(0)), (12, Some(2))]);
+        let replaced: Vec<(u64, Option<u16>)> = split
+            .replaced
+            .iter()
+            .map(|e| e.input_tokens)
+            .zip(split.replaced_roots)
+            .collect();
+        assert_eq!(replaced, [(11, Some(1))]);
+    }
+
     #[test]
     fn load_claude_entries_dedupes_change_events_across_roots() {
         let dir_a = TempDir::new().unwrap();
@@ -6498,7 +6838,7 @@ mod tests {
             dir_a.path().to_path_buf(),
             dir_b.path().to_path_buf(),
         ]);
-        let (entries, change_events, _reports) = parser.load_claude_entries_with_debug(None);
+        let (entries, change_events, _reports, _) = parser.load_claude_entries_with_debug(None);
 
         assert_eq!(entries.len(), 1);
         assert_eq!(change_events.len(), 1);
@@ -6517,7 +6857,7 @@ mod tests {
         write_file(&dir.path().join("session.jsonl"), content);
 
         let parser = UsageParser::with_claude_dir(dir.path().to_path_buf());
-        let (entries, change_events, _reports) = parser.load_claude_entries_with_debug(None);
+        let (entries, change_events, _reports, _) = parser.load_claude_entries_with_debug(None);
 
         assert_eq!(
             entries.len(),
@@ -6543,7 +6883,7 @@ mod tests {
         write_file(&dir.path().join("sidechain.jsonl"), sidechain);
 
         let parser = UsageParser::with_claude_dir(dir.path().to_path_buf());
-        let (entries, change_events, _reports) = parser.load_claude_entries_with_debug(None);
+        let (entries, change_events, _reports, _) = parser.load_claude_entries_with_debug(None);
 
         assert_eq!(entries.len(), 1);
         assert_eq!(

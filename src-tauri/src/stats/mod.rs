@@ -38,5 +38,6 @@ impl<'a> Rows<'a> for &'a Vec<&'a ParsedEntry> {
 }
 
 pub mod change;
+pub mod profile;
 pub mod project;
 pub mod subagent;

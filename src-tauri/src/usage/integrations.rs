@@ -312,43 +312,83 @@ fn claude_otel_root() -> Option<PathBuf> {
     }
 }
 
-fn with_claude_otel_root(mut roots: Vec<PathBuf>, otel: Option<PathBuf>) -> Vec<PathBuf> {
-    if let Some(dir) = otel {
-        tracing::debug!(path = %dir.display(), "Claude root (OTel ledger)");
-        roots.push(dir);
+/// Where a Claude log root came from. The Claude view's profile breakdown
+/// groups and names roots by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClaudeRootKind {
+    /// Listed in `CLAUDE_CONFIG_DIR`: a profile of its own.
+    Root,
+    /// A default directory (no `CLAUDE_CONFIG_DIR`): the defaults are one profile.
+    Default,
+    /// TokenMonitor's OTel ledger of headless runs, not tied to a profile.
+    Headless,
+}
+
+/// A Claude log root and where it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaudeRoot {
+    pub path: PathBuf,
+    pub kind: ClaudeRootKind,
+}
+
+impl ClaudeRoot {
+    pub fn new(path: PathBuf, kind: ClaudeRootKind) -> Self {
+        Self { path, kind }
     }
+}
+
+/// The Claude log roots, decided once at startup: the `CLAUDE_CONFIG_DIR`
+/// entries if it is set, else the default directories; then the OTel ledger.
+pub(crate) fn detect_claude_roots() -> Vec<ClaudeRoot> {
+    let explicit = env::var("CLAUDE_CONFIG_DIR")
+        .ok()
+        .map(|raw| {
+            raw.split(',')
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .map(normalize_claude_projects_dir)
+                .collect::<Vec<_>>()
+        })
+        .filter(|dirs| !dirs.is_empty());
+
+    let mut roots: Vec<ClaudeRoot> = match explicit {
+        Some(dirs) => {
+            for p in &dirs {
+                tracing::debug!(path = %p.display(), "Claude root (from CLAUDE_CONFIG_DIR)");
+            }
+            dirs.into_iter()
+                .map(|path| ClaudeRoot::new(path, ClaudeRootKind::Root))
+                .collect()
+        }
+        None => {
+            let dirs = crate::paths::claude_project_roots_default();
+            for p in &dirs {
+                tracing::debug!(path = %p.display(), "Claude root (default)");
+            }
+            dirs.into_iter()
+                .map(|path| ClaudeRoot::new(path, ClaudeRootKind::Default))
+                .collect()
+        }
+    };
+    if let Some(dir) = claude_otel_root() {
+        tracing::debug!(path = %dir.display(), "Claude root (OTel ledger)");
+        roots.push(ClaudeRoot::new(dir, ClaudeRootKind::Headless));
+    }
+    if roots.is_empty() {
+        tracing::warn!("Could not determine home directory for Claude projects");
+    }
+    let mut seen = HashSet::new();
+    roots.retain(|root| seen.insert(root.path.to_string_lossy().into_owned()));
     roots
 }
 
 fn detect_claude_project_dirs() -> Vec<PathBuf> {
-    if let Ok(raw) = env::var("CLAUDE_CONFIG_DIR") {
-        let explicit = raw
-            .split(',')
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .map(normalize_claude_projects_dir)
-            .collect::<Vec<_>>();
-
-        if !explicit.is_empty() {
-            for p in &explicit {
-                tracing::debug!(path = %p.display(), "Claude root (from CLAUDE_CONFIG_DIR)");
-            }
-            return dedupe_paths(with_claude_otel_root(explicit, claude_otel_root()));
-        }
-    }
-
-    let roots = with_claude_otel_root(
-        crate::paths::claude_project_roots_default(),
-        claude_otel_root(),
-    );
-    if roots.is_empty() {
-        tracing::warn!("Could not determine home directory for Claude projects");
-    }
-    for p in &roots {
-        tracing::debug!(path = %p.display(), "Claude root (default)");
-    }
-    dedupe_paths(roots)
+    detect_claude_roots()
+        .into_iter()
+        .map(|root| root.path)
+        .collect()
 }
 
 fn detect_cursor_workspace_storage_dirs() -> Vec<PathBuf> {

@@ -427,6 +427,19 @@ fn attach_local_stats(
     } else {
         None
     };
+    // The Claude view only: rows counted like the projects above (live rows,
+    // same model filter and period), each with the log root it came from.
+    payload.profile_stats = match parts.as_slice() {
+        [(part, all)] if provider == "claude" => {
+            part.session_entries_with_roots().and_then(|rows| {
+                crate::stats::profile::aggregate_profile_stats(
+                    &part.claude_roots,
+                    rows.filter(|(e, _)| keep(*all, e) && bounds.contains_timestamp(e.timestamp)),
+                )
+            })
+        }
+        _ => None,
+    };
     // Every row, archived hours included, so the bars sum to the same local
     // total as the model chart. An archived hour whose log rows are still on
     // disk is charted from them by project; the rest of it is "No project".
@@ -506,9 +519,10 @@ fn usage_cache_tags_for_mode(
         .unwrap_or_default();
     if period != "5h" {
         // Separate the new semantics from old persisted views (v3: the project
-        // chart splits archived hours by project). Rolling windows move even
-        // with unchanged logs, including while browsing history.
-        date_tag.push_str(":period-v3");
+        // chart splits archived hours by project; v4: Claude cost by log
+        // root). Rolling windows move even with unchanged logs, including
+        // while browsing history.
+        date_tag.push_str(":period-v4");
         if rolling {
             return format!("{date_tag}:rolling:g{generation}");
         }
@@ -2212,10 +2226,10 @@ mod tests {
     #[test]
     fn view_keys_carry_the_chart_semantics_tag() {
         // Bumped when a view's content changes for unchanged logs (v3: the
-        // project chart splits archived hours by project), so persisted
-        // views built before it are not served.
+        // project chart splits archived hours by project; v4: Claude cost by
+        // log root), so persisted views built before it are not served.
         let key = final_usage_cache_key("claude", "month", -1, 0);
-        assert!(key.contains(":period-v3"), "got {key}");
+        assert!(key.contains(":period-v4"), "got {key}");
         let (ids, period, _) = parse_view_key(&key).expect("parses");
         assert_eq!(period, "month");
         assert_eq!(ids, vec![UsageIntegrationId::Claude]);
@@ -2327,6 +2341,90 @@ mod tests {
             HashMap::from([("alpha", 2010), ("No project", 5010)])
         );
         assert_eq!(hour(12), HashMap::from([("alpha", 3010)]));
+    }
+
+    #[test]
+    fn claude_view_breaks_cost_down_by_root_across_the_archive_frontier() {
+        use crate::usage::integrations::{ClaudeRoot, ClaudeRootKind};
+        // Yesterday, whole: no midnight, month-start or time-zone edge.
+        let day = Local::now().date_naive() - chrono::Duration::days(1);
+        let today = day + chrono::Duration::days(1);
+        let (a, b) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let codex = TempDir::new().unwrap();
+        let app_data = TempDir::new().unwrap();
+        let line = |model: &str, date: NaiveDate, hour: u32, request: &str, tokens: u64| {
+            claude_entry_in_project(
+                "/nonexistent/p",
+                &local_timestamp(date, hour),
+                request,
+                tokens,
+            )
+            .replace("claude-sonnet-4-5", model)
+        };
+        let sonnet = "claude-sonnet-4-5";
+        write_file(
+            &a.path().join("a.jsonl"),
+            &[
+                line(sonnet, day, 10, "a10", 1000),
+                line(sonnet, day, 11, "a11", 2000),
+                line(sonnet, day, 12, "a12", 3000),
+            ]
+            .join(
+                "
+",
+            ),
+        );
+        write_file(
+            &b.path().join("b.jsonl"),
+            &[
+                line(sonnet, day, 10, "b10", 4000),
+                line(sonnet, day, 11, "b11", 5000),
+                // Another provider's model through Claude Code: out of the tab.
+                line("kimi-for-coding", day, 12, "b12", 6000),
+                // Outside the period.
+                line(sonnet, today, 1, "b-today", 7000),
+            ]
+            .join(
+                "
+",
+            ),
+        );
+        let roots = || {
+            vec![
+                ClaudeRoot::new(a.path().to_path_buf(), ClaudeRootKind::Root),
+                ClaudeRoot::new(b.path().to_path_buf(), ClaudeRootKind::Root),
+            ]
+        };
+
+        // Archive hours 10 and 11: their log rows then stand behind archive rows.
+        let parser = UsageParser::with_claude_roots(roots(), codex.path().to_path_buf());
+        let entries: Vec<ParsedEntry> = parser
+            .load_entry_parts("claude", None)
+            .iter()
+            .flat_map(|(part, _)| part.entries.iter().cloned())
+            .collect();
+        let archive = crate::usage::archive::ArchiveManager::new(app_data.path());
+        assert!(archive.archive_completed_hours(&entries, "local:claude", "claude", day, 12) > 0);
+
+        let parser = UsageParser::with_claude_roots(roots(), codex.path().to_path_buf());
+        parser.set_archive(crate::usage::archive::ArchiveManager::new(app_data.path()));
+        let payload = get_provider_data(&parser, "claude", "day", -1).unwrap();
+        let profiles = payload.profile_stats.expect("two roots have usage");
+        let summary: Vec<(String, u64, u32)> = profiles
+            .iter()
+            .map(|p| (p.paths.concat(), p.tokens, p.session_count))
+            .collect();
+        let dir = |d: &TempDir| d.path().to_string_lossy().into_owned();
+        // Each line adds 10 output tokens; b costs more, so it comes first.
+        assert_eq!(summary, [(dir(&b), 9020, 2), (dir(&a), 6030, 3)]);
+        assert!(profiles.iter().all(|p| p.kind == ClaudeRootKind::Root));
+
+        // Other views have no profile breakdown. (`all` takes the same
+        // several-integrations path as `claude+codex`.)
+        for provider in ["codex", "claude+codex"] {
+            let payload = get_provider_data(&parser, provider, "day", -1).unwrap();
+            assert!(payload.profile_stats.is_none(), "{provider}");
+        }
     }
 
     #[test]
