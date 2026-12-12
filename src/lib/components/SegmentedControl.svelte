@@ -26,26 +26,27 @@
 </div>
 
 <style>
-  /* Look comes from the --control-* tokens in app.css. */
+  /* Look comes from the --seg-* tokens in app.css. */
   .seg {
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
     max-width: 100%;
     min-width: 0;
-    padding: var(--control-inset);
-    background: var(--control-track);
-    border-radius: var(--control-radius);
+    background: var(--seg-track);
+    border-radius: var(--seg-radius);
+    overflow: hidden;
     gap: 1px;
+    backdrop-filter: var(--control-blur);
+    -webkit-backdrop-filter: var(--control-blur);
+    box-shadow: var(--control-edge);
   }
   .seg-btn {
-    height: calc(var(--control-h) - 2 * var(--control-inset));
-    padding: 0 var(--control-pad-x);
+    padding: var(--seg-pad);
     font: 500 var(--fs-fine)/1 var(--font-ui);
     color: var(--t3);
     background: transparent;
     border: none;
-    border-radius: calc(var(--control-radius) - var(--control-inset));
     cursor: pointer;
     transition: color var(--t-fast) ease, background var(--t-fast) ease;
     min-width: 0;
@@ -55,11 +56,12 @@
   }
   .seg-btn:hover:not(.active) {
     color: var(--t2);
-    background: var(--control-hover);
+    background: var(--seg-hover);
+    border-radius: var(--seg-btn-radius);
   }
   .seg-btn.active {
-    background: var(--control-selected);
+    background: var(--seg-selected);
     color: var(--t1);
-    box-shadow: var(--control-shadow), inset 0 0 0 100vmax var(--control-tint);
+    border-radius: var(--seg-btn-radius);
   }
 </style>

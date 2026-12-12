@@ -36,21 +36,38 @@
 }
 
 /* ── Controls ── */
-/* Switches (ToggleSwitch) and segmented choices (SegmentedControl) share one
-   look. Restyle them here, not in the components. Colours derived from --t1
-   follow the theme and glass mode on their own. */
+/* Tab bars (.tabbar), segmented choices (SegmentedControl) and switches
+   (ToggleSwitch) take their look from these tokens. Restyle them here, not in
+   the components. Glass mode overrides the tokens below, so the components
+   carry no glass rules of their own. */
 :root {
-  --control-h: 20px;                       /* switch and segmented height */
-  --control-radius: 10px;                  /* pill: half of --control-h */
-  --control-inset: 2px;                    /* gap around the knob / selected segment */
-  --control-pad-x: 7px;                    /* segment label side padding */
-  --control-track: color-mix(in srgb, var(--t1) 14%, transparent); /* switch off, segmented background */
-  --control-hover: color-mix(in srgb, var(--t1) 7%, transparent);  /* unselected segment hover */
-  --control-on: #34C759;                   /* switch on */
-  --control-knob: #fff;                    /* switch knob */
-  --control-selected: rgba(255,255,255,0.18); /* selected segment (dark) */
-  --control-shadow: 0 1px 3px rgba(0,0,0,0.2); /* knob and selected segment */
-  --control-tint: var(--accent-soft);       /* Brand Theming tint over the selected segment */
+  /* Tab bars: provider tabs, time tabs. */
+  --tabbar-radius: 6px;
+  --tabbar-inset: 2.5px;                   /* gap around the sliding thumb */
+  --tabbar-track: var(--surface-2);
+  --tabbar-thumb: var(--accent-soft, rgba(255,255,255,0.07)); /* follows Brand Theming */
+  --tabbar-thumb-radius: 5px;
+  /* Segmented choices in Settings. */
+  --seg-radius: 5px;
+  --seg-btn-radius: 4px;
+  --seg-pad: 3px 7px;
+  --seg-track: var(--surface-2);
+  --seg-hover: var(--surface-hover);
+  --seg-selected: var(--surface-hover);
+  /* Switches. */
+  --switch-w: 32px;
+  --switch-h: 20px;
+  --switch-inset: 2px;                     /* gap around the knob */
+  --switch-track: rgba(120,120,128,0.32);  /* off */
+  --switch-hover: rgba(120,120,128,0.12);  /* hover ring */
+  --switch-on-mix: 100%;                   /* how much of the on colour shows */
+  --switch-knob: #fff;
+  --switch-knob-shadow: 0 1px 3px rgba(0,0,0,0.2);
+  --control-on: #34C759;                   /* switch on; a switch can pass its own */
+  /* Glass: blur and top highlight behind tracks; none outside glass mode. */
+  --control-blur: none;
+  --control-edge: none;
+  --switch-edge: none;
   --btn-h: 22px;                           /* text buttons (.btn) */
   --btn-pad-x: 8px;
   --btn-radius: 6px;
@@ -58,13 +75,31 @@
   --status-dot: 5px;
 }
 
-[data-theme="light"] {
-  --control-selected: #fff;
+:root[data-glass="true"] {
+  --control-blur: blur(20px) saturate(1.8);
+  --control-edge: inset 0 0.5px 0 rgba(255,255,255,0.12);
+  --tabbar-track: rgba(255,255,255,0.07);
+  --tabbar-thumb: rgba(255,255,255,0.14);
+  --seg-track: rgba(255,255,255,0.07);
+  --seg-hover: rgba(255,255,255,0.06);
+  --seg-selected: rgba(255,255,255,0.14);
+  --switch-track: rgba(255,255,255,0.10);
+  --switch-edge: inset 0 0.5px 0 rgba(255,255,255,0.15);
+  --switch-hover: rgba(255,255,255,0.06);
+  --switch-on-mix: 60%;
+  --switch-knob: rgba(255,255,255,0.85);
+  --switch-knob-shadow: 0 0.5px 2px rgba(0,0,0,0.15);
 }
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme]) {
-    --control-selected: #fff;
-  }
+:root[data-glass="true"][data-theme="light"] {
+  --control-edge: inset 0 0.5px 0 rgba(255,255,255,0.4);
+  --tabbar-track: rgba(0,0,0,0.04);
+  --tabbar-thumb: rgba(255,255,255,0.45);
+  --seg-track: rgba(0,0,0,0.04);
+  --seg-hover: rgba(0,0,0,0.03);
+  --seg-selected: rgba(255,255,255,0.45);
+  --switch-track: rgba(0,0,0,0.06);
+  --switch-edge: inset 0 0.5px 0 rgba(255,255,255,0.5);
+  --switch-on-mix: 55%;
 }
 
 /* ── Sub-views (Settings, Calendar, Devices) ── */
@@ -520,29 +555,30 @@ body {
 }
 
 /* ── Tab bars (provider tabs, time tabs) ──
-   The large size of SegmentedControl: same track, thumb, radius and inset
-   tokens, with a thumb that slides to the selected tab. */
+   A track with a thumb that slides to the selected tab; --tabbar-* tokens. */
 .tabbar {
   display: flex;
   position: relative;
-  padding: var(--control-inset);
-  background: var(--control-track);
-  border-radius: var(--control-radius);
+  padding: var(--tabbar-inset);
+  background: var(--tabbar-track);
+  border-radius: var(--tabbar-radius);
+  backdrop-filter: var(--control-blur);
+  -webkit-backdrop-filter: var(--control-blur);
+  box-shadow: var(--control-edge);
 }
 .tabbar-thumb {
   position: absolute;
-  top: var(--control-inset);
-  left: var(--control-inset);
-  height: calc(100% - 2 * var(--control-inset));
-  background: var(--control-selected);
-  box-shadow: var(--control-shadow), inset 0 0 0 100vmax var(--control-tint);
-  border-radius: calc(var(--control-radius) - var(--control-inset));
+  top: var(--tabbar-inset);
+  left: var(--tabbar-inset);
+  height: calc(100% - 2 * var(--tabbar-inset));
+  background: var(--tabbar-thumb);
+  border-radius: var(--tabbar-thumb-radius);
   transition: transform var(--t-slow) var(--ease-out), width var(--t-slow) var(--ease-out);
 }
 .tabbar > button {
   flex: 1;
   min-width: 0;
-  padding: 6px;
+  padding: 6px 8px;
   border: none;
   background: none;
   font: 500 var(--fs-small)/1 var(--font-ui);
