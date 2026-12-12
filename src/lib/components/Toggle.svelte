@@ -37,7 +37,7 @@
     </div>
   {/if}
   <div class="tabbar">
-    <div class="tabbar-thumb" style="width: calc((100% - 2 * var(--control-inset)) / {options.length}); transform: translateX({activeIdx * 100}%)"></div>
+    <div class="tabbar-thumb" style="width: calc((100% - 2 * var(--tabbar-inset)) / {options.length}); transform: translateX({activeIdx * 100}%)"></div>
     {#each options as opt}
       <button
         class:on={active === opt.value}
