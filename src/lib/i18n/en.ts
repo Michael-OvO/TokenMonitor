@@ -311,6 +311,8 @@ export const en = {
     lastChecked: "Last Checked",
     checkForUpdates: "Check for updates",
     installVersionLabel: (manual, v) => `${manual ? "Download" : "Install"} v${v}`,
+    updateSkipped: "Skipped",
+    unskipUpdate: "Unskip",
     installingPercent: (percent) => (percent != null ? `Installing ${percent.toFixed(0)}%` : "Installing…"),
 
     // Privacy & Quit
@@ -462,6 +464,7 @@ export const en = {
     download: "Download",
     install: "Install",
     skip: "Skip",
+    skipConfirm: (v) => `Skip v${v}? You can still install it from Settings.`,
     dismissAria: "Dismiss",
   },
 

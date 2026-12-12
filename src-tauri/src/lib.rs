@@ -573,6 +573,7 @@ pub fn run() {
             commands::updater::updater_trust_channel_pubkey,
             commands::updater::updater_forget_channel_pubkey,
             commands::updater::updater_skip_version,
+            commands::updater::updater_unskip_version,
             commands::updater::updater_dismiss,
             commands::config::get_exchange_rates,
             commands::config::quit_app,

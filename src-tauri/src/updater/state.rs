@@ -98,6 +98,20 @@ mod tests {
     }
 
     #[test]
+    fn unskipping_shows_the_banner_again() {
+        let mut state = UpdaterState::new();
+        state.available = Some(UpdateInfo {
+            version: "0.8.0".into(),
+            current_version: "0.7.2".into(),
+            notes: None,
+            pub_date: None,
+        });
+        state.skipped_versions.insert("0.8.0".into());
+        state.skipped_versions.remove("0.8.0");
+        assert!(state.should_show_banner());
+    }
+
+    #[test]
     fn should_show_banner_true_when_available_and_not_suppressed() {
         let mut state = UpdaterState::new();
         state.available = Some(UpdateInfo {

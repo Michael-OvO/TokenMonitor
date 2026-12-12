@@ -6,21 +6,19 @@
     skipVersion,
     dismissBanner,
     releasePageUrl,
+    bannerVisible,
   } from "../stores/updater.js";
   import { openUrl } from "@tauri-apps/plugin-opener";
 
   let installing = $state(false);
   let installError = $state<string | null>(null);
+  // Skip asks once: a misclick should not hide the update.
+  let confirmingSkip = $state(false);
 
   const snapshot = $derived($updaterStore);
   const available = $derived(snapshot.available);
   const progress = $derived(snapshot.progress);
-  const isSkipped = $derived(
-    available ? snapshot.skippedVersions.includes(available.version) : false,
-  );
-  const visible = $derived(
-    available != null && !snapshot.dismissedForSession && !isSkipped,
-  );
+  const visible = $derived(bannerVisible(snapshot));
   const manualInstall = $derived(snapshot.installMode === "manual");
 
   async function onUpdate() {
@@ -39,8 +37,9 @@
     }
   }
 
-  async function onSkip() {
+  async function onConfirmSkip() {
     if (!available) return;
+    confirmingSkip = false;
     await skipVersion(available.version);
   }
 
@@ -66,13 +65,18 @@
       {:else}
         <span class="percent">…</span>
       {/if}
+    {:else if confirmingSkip}
+      <span class="label confirm">{$tr.update.skipConfirm(available.version)}</span>
+      <span class="spacer"></span>
+      <button class="action" onclick={onConfirmSkip}>{$tr.update.skip}</button>
+      <button class="action primary" onclick={() => (confirmingSkip = false)}>{$tr.common.cancel}</button>
     {:else}
       <span class="label">{$tr.update.available(available.version)}</span>
       <span class="spacer"></span>
       <button class="action primary" onclick={onUpdate}>
         {manualInstall ? $tr.update.download : $tr.update.install}
       </button>
-      <button class="action" onclick={onSkip}>{$tr.update.skip}</button>
+      <button class="action" onclick={() => (confirmingSkip = true)}>{$tr.update.skip}</button>
       <button class="icon" onclick={onDismiss} aria-label={$tr.update.dismissAria}>×</button>
     {/if}
 
@@ -114,6 +118,13 @@
     white-space: nowrap;
   }
 
+  /* The confirmation is longer than the one-line label: let it wrap. */
+  .label.confirm {
+    white-space: normal;
+    line-height: 1.3;
+    min-width: 0;
+  }
+
   .error-msg {
     color: var(--t3);
     font-weight: 400;
@@ -135,6 +146,8 @@
   }
 
   .action {
+    flex-shrink: 0;
+    white-space: nowrap;
     background: none;
     border: none;
     padding: 2px 6px;

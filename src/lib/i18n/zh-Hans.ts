@@ -371,6 +371,8 @@ export const zhHans = {
     lastChecked: "上次检查",
     checkForUpdates: "立即检查更新",
     installVersionLabel: (manual, v) => `${manual ? "下载" : "安装"} v${v}`,
+    updateSkipped: "已跳过",
+    unskipUpdate: "取消跳过",
     installingPercent: (percent) => (percent != null ? `正在安装 ${percent.toFixed(0)}%` : "正在安装…"),
 
     // Privacy & Quit
@@ -519,6 +521,7 @@ export const zhHans = {
     download: "下载",
     install: "安装",
     skip: "跳过",
+    skipConfirm: (v) => `跳过 v${v}？之后仍可在设置中安装。`,
     dismissAria: "关闭",
   },
 

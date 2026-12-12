@@ -106,6 +106,22 @@ pub async fn updater_skip_version(
     Ok(())
 }
 
+/// Undo a skip: the version shows in the banner and the tray badge again.
+#[tauri::command]
+pub async fn updater_unskip_version(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+) -> Result<(), String> {
+    {
+        let mut guard = state.updater.write().await;
+        guard.skipped_versions.remove(&version);
+        persistence::save(&app, &guard)?;
+    }
+    let _ = app.emit("updater://status-changed", ());
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn updater_dismiss(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     {
