@@ -311,6 +311,9 @@ export interface Messages {
     lastChecked: string;
     checkForUpdates: string;
     installVersionLabel: (manual: boolean, version: string) => string;
+    /** Beside a skipped version in Settings. */
+    updateSkipped: string;
+    unskipUpdate: string;
     installingPercent: (percent: number | null | undefined) => string;
 
     // Privacy & Quit
@@ -474,6 +477,8 @@ export interface Messages {
     download: string;
     install: string;
     skip: string;
+    /** Inline confirmation after Skip. */
+    skipConfirm: (version: string) => string;
     dismissAria: string;
   };
 

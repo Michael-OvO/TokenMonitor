@@ -15,6 +15,10 @@ import {
   checkNow,
   installUpdate,
   skipVersion,
+  unskipVersion,
+  bannerVisible,
+  settingsInstallVisible,
+  isSkippedUpdate,
   dismissBanner,
   setAutoCheck,
 } from "./updater.js";
@@ -95,3 +99,49 @@ function getStoreValue() {
   updaterStore.subscribe((val) => (v = val))();
   return v;
 }
+
+describe("skipped versions", () => {
+  const base = {
+    available: { version: "0.24.0", currentVersion: "0.23.0", notes: null, pubDate: null },
+    lastCheck: null,
+    lastCheckError: null,
+    skippedVersions: [] as string[],
+    autoCheckEnabled: true,
+    dismissedForSession: false,
+    progress: null,
+    currentVersion: "0.23.0",
+    installMode: "auto" as const,
+    updateChannel: "main",
+  };
+
+  it("hides a skipped version from the banner but not from Settings", () => {
+    const skipped = { ...base, skippedVersions: ["0.24.0"] };
+    expect(isSkippedUpdate(skipped)).toBe(true);
+    expect(bannerVisible(skipped)).toBe(false);
+    expect(settingsInstallVisible(skipped)).toBe(true);
+  });
+
+  it("keeps the Settings row after the banner is dismissed", () => {
+    const dismissed = { ...base, dismissedForSession: true };
+    expect(bannerVisible(dismissed)).toBe(false);
+    expect(settingsInstallVisible(dismissed)).toBe(true);
+  });
+
+  it("shows neither without an available update", () => {
+    const none = { ...base, available: null };
+    expect(bannerVisible(none)).toBe(false);
+    expect(settingsInstallVisible(none)).toBe(false);
+    expect(isSkippedUpdate(none)).toBe(false);
+  });
+
+  it("a skip of an older version does not hide a newer one", () => {
+    const older = { ...base, skippedVersions: ["0.23.5"] };
+    expect(bannerVisible(older)).toBe(true);
+  });
+
+  it("unskipVersion invokes the backend", async () => {
+    mockInvoke.mockResolvedValue(undefined);
+    await unskipVersion("0.24.0");
+    expect(mockInvoke).toHaveBeenCalledWith("updater_unskip_version", { version: "0.24.0" });
+  });
+});

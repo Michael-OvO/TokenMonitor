@@ -110,6 +110,27 @@ export async function skipVersion(version: string): Promise<void> {
   await invoke("updater_skip_version", { version });
 }
 
+/** Undo a skip: the version shows in the banner and the tray badge again. */
+export async function unskipVersion(version: string): Promise<void> {
+  await invoke("updater_unskip_version", { version });
+}
+
+/** Whether the available version was skipped. */
+export function isSkippedUpdate(s: UpdaterSnapshot): boolean {
+  return s.available != null && s.skippedVersions.includes(s.available.version);
+}
+
+/** The banner hides a skipped version and one dismissed this session. */
+export function bannerVisible(s: UpdaterSnapshot): boolean {
+  return s.available != null && !s.dismissedForSession && !isSkippedUpdate(s);
+}
+
+/** Settings always offers the available version, skipped or dismissed, so a
+ * skip can be taken back and the version installed later. */
+export function settingsInstallVisible(s: UpdaterSnapshot): boolean {
+  return s.available != null;
+}
+
 export async function dismissBanner(): Promise<void> {
   await invoke("updater_dismiss");
 }

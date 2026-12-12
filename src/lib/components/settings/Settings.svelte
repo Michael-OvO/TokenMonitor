@@ -21,7 +21,7 @@
     formatExportSummary,
     formatImportSummary,
   } from "../../stores/usageIo.js";
-  import { updaterStore, checkNow, setAutoCheck, setChannel, discoverChannels, fetchChannelPubkey, trustChannelPubkey, forgetChannelPubkey, releasePageUrl, installUpdate, dismissBanner } from "../../stores/updater.js";
+  import { updaterStore, checkNow, setAutoCheck, setChannel, discoverChannels, fetchChannelPubkey, trustChannelPubkey, forgetChannelPubkey, releasePageUrl, installUpdate, dismissBanner, settingsInstallVisible, isSkippedUpdate, unskipVersion } from "../../stores/updater.js";
   import type { ChannelInfo, ChannelKey } from "../../stores/updater.js";
   import { isMacOS } from "../../utils/platform.js";
   import type { PermissionSurfaceId } from "../../permissions/surfaces.js";
@@ -618,11 +618,10 @@
   // ── Update install prompt (inline row beneath "Last Checked") ──
   let updateInstalling = $state(false);
   let updateInstallError = $state<string | null>(null);
-  const updateAvailable = $derived.by(() => {
-    const s = $updaterStore;
-    if (!s.available || s.dismissedForSession) return false;
-    return !s.skippedVersions.includes(s.available.version);
-  });
+  // Shown even when the version was skipped or the banner dismissed: this is
+  // where a skip is taken back.
+  const updateAvailable = $derived(settingsInstallVisible($updaterStore));
+  const updateSkipped = $derived(isSkippedUpdate($updaterStore));
   const updateManualInstall = $derived($updaterStore.installMode === "manual");
   const installingLabel = $derived($tr.settings.installingPercent($updaterStore.progress?.percent));
 
@@ -644,8 +643,13 @@
     }
   }
 
-  async function onCancelUpdate() {
-    await dismissBanner();
+  function onCancelUpdate() {
+    updateInstallError = null;
+  }
+
+  async function onUnskipUpdate() {
+    const version = $updaterStore.available?.version;
+    if (version) await unskipVersion(version);
   }
 
   function stopCursorRetry() {
@@ -1189,10 +1193,13 @@
               {:else if updateInstalling}
                 <span class="value">{installingLabel}</span>
               {:else}
+                {#if updateSkipped}
+                  <span class="value">{$tr.settings.updateSkipped}</span>
+                  <button class="btn update-btn" onclick={onUnskipUpdate}>{$tr.settings.unskipUpdate}</button>
+                {/if}
                 <button class="btn btn-primary update-btn" onclick={onInstallUpdate}>
                   {updateManualInstall ? $tr.settings.downloadUpdate : $tr.settings.installUpdate}
                 </button>
-                <button class="btn update-btn" onclick={onCancelUpdate}>{$tr.common.cancel}</button>
               {/if}
             </div>
           </div>
