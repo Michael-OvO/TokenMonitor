@@ -4,7 +4,7 @@
   import { modelColor, formatCost, formatModelCost, formatTokens, deviceColor, deviceDisplayNames } from "../utils/format.js";
   import { settings } from "../stores/settings.js";
   import { logger } from "../utils/logger.js";
-  import type { AccordionToggleDetail, DeviceSummary, ModelSummary, ProjectUsage, SessionUsage, SubagentStats } from "../types/index.js";
+  import type { AccordionToggleDetail, DeviceSummary, ModelSummary, ProfileUsage, ProjectUsage, SessionUsage, SubagentStats } from "../types/index.js";
 
   const ACCORDION_TRANSITION_MS = 120;
   const MAX_VISIBLE_DEVICES = 5;
@@ -15,17 +15,27 @@
     onAccordionToggle?: (detail: AccordionToggleDetail) => void;
     subagentStats: SubagentStats | null;
     projectStats?: ProjectUsage[] | null;
+    profileStats?: ProfileUsage[] | null;
     deviceBreakdown?: DeviceSummary[] | null;
     onDeviceSelect?: (device: string) => void;
     onShowAllDevices?: () => void;
   }
-  let { models, onAccordionToggle, subagentStats, projectStats, deviceBreakdown, onDeviceSelect, onShowAllDevices }: Props = $props();
+  let { models, onAccordionToggle, subagentStats, projectStats, profileStats, deviceBreakdown, onDeviceSelect, onShowAllDevices }: Props = $props();
 
   let projects = $derived(projectStats ?? []);
   let visibleProjects = $derived(projects.slice(0, MAX_VISIBLE_PROJECTS));
   let projectsTotalCost = $derived(projects.reduce((sum, p) => sum + p.cost, 0));
   // One project open at a time, keyed by path ("" = no project).
   let openProject = $state<string | null>(null);
+
+  let profiles = $derived(profileStats ?? []);
+  let profilesTotalCost = $derived(profiles.reduce((sum, p) => sum + p.cost, 0));
+
+  function profileName(p: ProfileUsage): string {
+    if (p.kind === "headless") return $tr.settings.headlessClaudeCode;
+    if (p.kind === "default") return $tr.breakdown.defaultProfile;
+    return p.name ?? p.paths[0] ?? "";
+  }
 
   function projectKey(p: ProjectUsage): string {
     return p.path ?? "";
@@ -254,6 +264,18 @@
     {#if projects.length > MAX_VISIBLE_PROJECTS}
       <div class="sub-more">{$tr.breakdown.moreProjects(projects.length - MAX_VISIBLE_PROJECTS)}</div>
     {/if}
+  {/if}
+
+  <!-- Profiles section (Claude log roots); rows are not expandable -->
+  {#if profiles.length > 0}
+    <div class="bd-sep">{$tr.breakdown.profiles}</div>
+    {#each profiles as profile (profile.kind + profile.paths.join("\n"))}
+      <div class="model-row" title={profile.paths.join("\n")}>
+        <span class="model-name">{profileName(profile)} <span class="agent-meta">{profile.session_count}</span></span>
+        <span class="model-cost">{formatCost(profile.cost)}</span>
+        <span class="agent-pct">{profilesTotalCost > 0 ? ((profile.cost / profilesTotalCost) * 100).toFixed(0) : "—"}%</span>
+      </div>
+    {/each}
   {/if}
 
   <!-- Models section -->

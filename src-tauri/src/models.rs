@@ -51,6 +51,9 @@ pub struct UsagePayload {
     /// `chart_buckets` split by project (`project:<root>` segment keys).
     #[serde(default)]
     pub project_chart_buckets: Option<Vec<ChartBucket>>,
+    /// Claude cost by log root, when two or more profiles have usage.
+    #[serde(default)]
+    pub profile_stats: Option<Vec<crate::stats::profile::ProfileUsage>>,
     pub device_breakdown: Option<Vec<DeviceSummary>>,
     pub device_chart_buckets: Option<Vec<ChartBucket>>,
     pub provider_detected: Option<bool>,
@@ -113,6 +116,7 @@ impl Default for UsagePayload {
             subagent_stats: None,
             project_stats: None,
             project_chart_buckets: None,
+            profile_stats: None,
             device_breakdown: None,
             device_chart_buckets: None,
             provider_detected: None,

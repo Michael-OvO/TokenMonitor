@@ -41,6 +41,8 @@ export interface UsagePayload {
   project_stats?: ProjectUsage[] | null;
   /** chart_buckets split by project (`project:<root>`, `project:none`, `project:other`). */
   project_chart_buckets?: ChartBucket[] | null;
+  /** Claude cost by log root; only when two or more profiles have usage. */
+  profile_stats?: ProfileUsage[] | null;
   device_breakdown: DeviceSummary[] | null;
   device_chart_buckets: ChartBucket[] | null;
   provider_detected: boolean | null;
@@ -178,6 +180,21 @@ export interface ProjectUsage {
   session_count: number;
   /** Costliest sessions only (up to 20). */
   sessions: SessionUsage[];
+}
+
+/** Where a Claude log root came from: listed in `CLAUDE_CONFIG_DIR`, the
+ * default directories (one profile), or the headless OTel ledger. */
+export type ProfileKind = "root" | "default" | "headless";
+
+/** Claude cost by log root. `name` is set for `root` only. */
+export interface ProfileUsage {
+  kind: ProfileKind;
+  name: string | null;
+  /** Config directories behind the row (one per root). */
+  paths: string[];
+  cost: number;
+  tokens: number;
+  session_count: number;
 }
 
 export type AccordionToggleDetail = {
