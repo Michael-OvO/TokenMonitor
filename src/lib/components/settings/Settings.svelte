@@ -37,6 +37,7 @@
   import TrayConfigSettings from "./TrayConfigSettings.svelte";
   import HiddenModelsSettings from "./HiddenModelsSettings.svelte";
   import SshHostsSettings from "./SshHostsSettings.svelte";
+  import ClaudeDirsSettings from "./ClaudeDirsSettings.svelte";
   import CacheWarmupSettings from "./CacheWarmupSettings.svelte";
   import PermissionDisclosure from "../PermissionDisclosure.svelte";
   import ProviderLogo from "../ProviderLogo.svelte";
@@ -931,6 +932,7 @@
             {/if}
           </div>
         </SettingsDisclosure>
+        <ClaudeDirsSettings />
         <CollapsibleRow label={$tr.settings.headlessClaudeCode} open={otelExpanded} onToggle={() => {
             otelExpanded = !otelExpanded;
             if (otelExpanded) refreshOtelStatus();

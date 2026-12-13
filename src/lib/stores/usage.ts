@@ -97,7 +97,8 @@ export function shallowPayloadEqual(a: UsagePayload, b: UsagePayload): boolean {
         p.kind === b.profile_stats?.[i]?.kind &&
         p.name === b.profile_stats?.[i]?.name &&
         p.cost === b.profile_stats?.[i]?.cost &&
-        p.session_count === b.profile_stats?.[i]?.session_count,
+        p.session_count === b.profile_stats?.[i]?.session_count &&
+        p.paths.join("\n") === (b.profile_stats?.[i]?.paths ?? []).join("\n"),
     )
   );
 }

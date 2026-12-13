@@ -33,7 +33,7 @@
 
   function profileName(p: ProfileUsage): string {
     if (p.kind === "headless") return $tr.settings.headlessClaudeCode;
-    if (p.kind === "default") return $tr.breakdown.defaultProfile;
+    if (p.kind === "default") return p.name ?? $tr.breakdown.defaultProfile;
     return p.name ?? p.paths[0] ?? "";
   }
 

@@ -42,6 +42,7 @@ function settings(overrides: Partial<Settings> = {}): Settings {
     displayScale: "auto",
     floatBall: false,
     sshHosts: [],
+    claudeExtraDirs: [],
     remoteDeviceIncludes: [],
     debugLogging: false,
     cursorApiKey: "",

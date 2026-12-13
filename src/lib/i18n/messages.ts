@@ -262,6 +262,13 @@ export interface Messages {
     cursorDashboardHint: string;
     waitingForCursor: string;
     openCursorToRefresh: string;
+    claudeDirs: string;
+    claudeDirsHint: string;
+    claudeDirAdd: string;
+    claudeDirAlias: string;
+    claudeDirAliasAria: (path: string) => string;
+    claudeDirRemove: string;
+    claudeDirRemoveAria: (path: string) => string;
     headlessClaudeCode: string;
     headlessClaudeHintBefore: string;
     headlessClaudeHintMiddle1: string;

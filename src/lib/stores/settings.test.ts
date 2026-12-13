@@ -116,6 +116,7 @@ describe("loadSettings", () => {
       displayScale: "auto",
       floatBall: false,
       sshHosts: [],
+      claudeExtraDirs: [],
       remoteDeviceIncludes: [],
       debugLogging: false,
       cursorApiKey: "",
@@ -191,6 +192,7 @@ describe("loadSettings", () => {
       displayScale: "auto",
       floatBall: false,
       sshHosts: [],
+      claudeExtraDirs: [],
       remoteDeviceIncludes: [],
       debugLogging: false,
       cursorApiKey: "",
@@ -536,6 +538,76 @@ describe("header tab helpers", () => {
 });
 
 describe("updateSetting", () => {
+  it("cleans the Claude directories and hands the list to Rust", async () => {
+    const store = makePersistedStore({
+      claudeExtraDirs: [
+        { path: " D:/Accounts/B ", alias: "  Work " },
+        { path: "D:/Accounts/B", alias: "duplicate" },
+        { path: "D:/Accounts/B/projects", alias: "the same directory" },
+        { path: "", alias: "empty" },
+        { path: "D:/Accounts/C", alias: "   " },
+        "not a directory",
+      ] as unknown as Settings["claudeExtraDirs"],
+    });
+    mockLoad.mockResolvedValueOnce(store);
+
+    const { loadSettings, settings, updateSetting } = await loadSettingsModule();
+    await loadSettings();
+    expect(get(settings).claudeExtraDirs).toEqual([
+      { path: "D:/Accounts/B", alias: "Work" },
+      { path: "D:/Accounts/C" },
+    ]);
+
+    mockInvoke.mockClear();
+    await updateSetting("claudeExtraDirs", [{ path: "D:/Accounts/C", alias: "Home" }]);
+
+    expect(mockInvoke).toHaveBeenCalledWith("set_claude_extra_dirs", {
+      dirs: [{ path: "D:/Accounts/C", alias: "Home" }],
+    });
+    expect(store.set).toHaveBeenCalledWith(
+      "settings",
+      expect.objectContaining({ claudeExtraDirs: [{ path: "D:/Accounts/C", alias: "Home" }] }),
+    );
+  });
+
+  it("keys Claude directories the way Rust compares them", async () => {
+    const { claudeDirKey } = await loadSettingsModule();
+    const win = (path: string) => claudeDirKey(path, true);
+    for (const same of ["D:\\AccB\\projects", "D:\\AccB\\Projects", "D:/AccB/", " d:\\accb\\projects\\ "]) {
+      expect(win(same)).toBe(win("D:\\AccB"));
+    }
+    expect(win("D:\\my_projects")).toBe("d:\\my_projects");
+    expect(win("D:\\")).toBe("d:");
+    const posix = (path: string) => claudeDirKey(path, false);
+    expect(posix("/home/u/.claude/projects/")).toBe("/home/u/.claude");
+    expect(posix("/home/U/.claude")).not.toBe(posix("/home/u/.claude"));
+  });
+
+  it("sends the Claude directories in order, past a failed send", async () => {
+    mockLoad.mockResolvedValueOnce(makePersistedStore({}));
+    const { loadSettings, updateSetting } = await loadSettingsModule();
+    await loadSettings();
+    const sent: unknown[] = [];
+    let release!: () => void;
+    mockInvoke.mockImplementation((command: string, args: { dirs: unknown }) => {
+      if (command !== "set_claude_extra_dirs") return Promise.resolve({});
+      sent.push(args.dirs);
+      // The first send is slow and then fails.
+      return sent.length === 1
+        ? new Promise((_, reject) => {
+            release = () => reject(new Error("busy"));
+          })
+        : Promise.resolve();
+    });
+
+    const first = updateSetting("claudeExtraDirs", [{ path: "/a" }]);
+    const second = updateSetting("claudeExtraDirs", [{ path: "/b" }]);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    release();
+    await Promise.all([first, second]);
+    expect(sent).toEqual([[{ path: "/a" }], [{ path: "/b" }]]);
+  });
+
   it("updates the store, persists the merged payload, and applies currency changes immediately", async () => {
     const store = makePersistedStore({
       theme: "system",
