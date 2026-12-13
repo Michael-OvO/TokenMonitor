@@ -255,7 +255,7 @@ fn dedupe_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     out
 }
 
-fn normalize_claude_projects_dir(path: PathBuf) -> PathBuf {
+pub(crate) fn normalize_claude_projects_dir(path: PathBuf) -> PathBuf {
     if path.file_name().is_some_and(|name| name == "projects") {
         path
     } else {
@@ -330,17 +330,59 @@ pub enum ClaudeRootKind {
 pub struct ClaudeRoot {
     pub path: PathBuf,
     pub kind: ClaudeRootKind,
+    /// The name given to the directory in Settings, if any.
+    pub alias: Option<String>,
 }
 
 impl ClaudeRoot {
     pub fn new(path: PathBuf, kind: ClaudeRootKind) -> Self {
-        Self { path, kind }
+        Self {
+            path,
+            kind,
+            alias: None,
+        }
+    }
+
+    /// The key two spellings of one directory share: see [`claude_root_key`].
+    pub fn key(&self) -> String {
+        claude_root_key(&self.path)
     }
 }
 
-/// The Claude log roots, decided once at startup: the `CLAUDE_CONFIG_DIR`
-/// entries if it is set, else the default directories; then the OTel ledger.
+/// A Claude config directory added in Settings, with an optional name.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ClaudeExtraDir {
+    pub path: String,
+    #[serde(default)]
+    pub alias: Option<String>,
+}
+
+/// One spelling per directory, to compare roots and to key what the archive
+/// recorded about them: separators unified, trailing ones dropped, and on
+/// Windows (whose file names ignore case) lowercased.
+pub fn claude_root_key(path: &std::path::Path) -> String {
+    let unified = path.to_string_lossy().replace('\\', "/");
+    let trimmed = unified.trim_end_matches('/');
+    let key = if trimmed.is_empty() { "/" } else { trimmed };
+    if cfg!(windows) {
+        key.to_lowercase()
+    } else {
+        key.to_string()
+    }
+}
+
+/// The Claude log roots, at startup: the `CLAUDE_CONFIG_DIR` entries if it is
+/// set, else the default directories; then the OTel ledger.
 pub(crate) fn detect_claude_roots() -> Vec<ClaudeRoot> {
+    claude_roots_with(&[])
+}
+
+/// [`detect_claude_roots`] plus the directories added in Settings. A directory
+/// already found keeps its kind and takes the Settings name; one that does not
+/// exist now is left out (a drive that is not plugged in) and comes back when
+/// the list is applied again. One with no `projects` yet is kept: its logs are
+/// read once Claude Code writes them.
+pub(crate) fn claude_roots_with(extra: &[ClaudeExtraDir]) -> Vec<ClaudeRoot> {
     let explicit = env::var("CLAUDE_CONFIG_DIR")
         .ok()
         .map(|raw| {
@@ -372,6 +414,7 @@ pub(crate) fn detect_claude_roots() -> Vec<ClaudeRoot> {
                 .collect()
         }
     };
+    add_claude_extra(&mut roots, extra);
     if let Some(dir) = claude_otel_root() {
         tracing::debug!(path = %dir.display(), "Claude root (OTel ledger)");
         roots.push(ClaudeRoot::new(dir, ClaudeRootKind::Headless));
@@ -380,8 +423,44 @@ pub(crate) fn detect_claude_roots() -> Vec<ClaudeRoot> {
         tracing::warn!("Could not determine home directory for Claude projects");
     }
     let mut seen = HashSet::new();
-    roots.retain(|root| seen.insert(root.path.to_string_lossy().into_owned()));
+    roots.retain(|root| seen.insert(root.key()));
     roots
+}
+
+/// Add the Settings directories to `roots`: see [`claude_roots_with`].
+fn add_claude_extra(roots: &mut Vec<ClaudeRoot>, extra: &[ClaudeExtraDir]) {
+    for dir in extra {
+        let Some(path) = crate::paths::claude_extra_project_root(&dir.path) else {
+            continue;
+        };
+        let alias = dir
+            .alias
+            .as_deref()
+            .map(str::trim)
+            .filter(|alias| !alias.is_empty())
+            .map(str::to_string);
+        let key = claude_root_key(&path);
+        if let Some(known) = roots.iter_mut().find(|root| root.key() == key) {
+            if alias.is_some() {
+                known.alias = alias;
+            }
+            continue;
+        }
+        // A new account's directory has no `projects` until Claude Code runs
+        // there: its config directory is enough. Neither there (a drive not
+        // plugged in): left out, and the archive check takes it as gone.
+        let config_dir = path.parent().filter(|_| path.ends_with("projects"));
+        if !path.is_dir() && !config_dir.is_some_and(std::path::Path::is_dir) {
+            tracing::debug!(path = %path.display(), "Claude root from Settings not found; skipped");
+            continue;
+        }
+        tracing::debug!(path = %path.display(), "Claude root (from Settings)");
+        roots.push(ClaudeRoot {
+            path,
+            kind: ClaudeRootKind::Root,
+            alias,
+        });
+    }
 }
 
 fn detect_claude_project_dirs() -> Vec<PathBuf> {
@@ -475,6 +554,75 @@ fn detect_kimi_sessions_dirs() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn extra(path: &std::path::Path, alias: Option<&str>) -> ClaudeExtraDir {
+        ClaudeExtraDir {
+            path: path.to_string_lossy().into_owned(),
+            alias: alias.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn root_keys_ignore_separators_and_trailing_ones() {
+        let key = |p: &str| claude_root_key(std::path::Path::new(p));
+        assert_eq!(
+            key("/home/u/.claude/projects/"),
+            key("/home/u/.claude/projects")
+        );
+        if cfg!(windows) {
+            assert_eq!(
+                key(r"C:\Users\U\.claude\projects"),
+                key("c:/users/u/.claude/projects/")
+            );
+        } else {
+            assert_ne!(key("/home/U/.claude"), key("/home/u/.claude"));
+        }
+    }
+
+    #[test]
+    fn settings_directories_join_the_roots_once() {
+        let known = tempfile::TempDir::new().unwrap();
+        let added = tempfile::TempDir::new().unwrap();
+        let fresh = tempfile::TempDir::new().unwrap();
+        let default_root = known.path().join("projects");
+        std::fs::create_dir(added.path().join("projects")).unwrap();
+        let mut roots = vec![ClaudeRoot::new(
+            default_root.clone(),
+            ClaudeRootKind::Default,
+        )];
+        add_claude_extra(
+            &mut roots,
+            &[
+                // A default directory named in Settings keeps its kind.
+                extra(known.path(), Some(" Personal ")),
+                extra(added.path(), Some("Work")),
+                // The same directory again, spelled with `projects`.
+                extra(&added.path().join("projects"), None),
+                // A new account: its config directory, no `projects` yet.
+                extra(fresh.path(), None),
+                // Missing, relative, empty: left out.
+                extra(&added.path().join("gone"), None),
+                extra(std::path::Path::new("relative/dir"), None),
+                extra(std::path::Path::new("  "), None),
+            ],
+        );
+        assert_eq!(
+            roots,
+            [
+                ClaudeRoot {
+                    path: default_root,
+                    kind: ClaudeRootKind::Default,
+                    alias: Some("Personal".into()),
+                },
+                ClaudeRoot {
+                    path: added.path().join("projects"),
+                    kind: ClaudeRootKind::Root,
+                    alias: Some("Work".into()),
+                },
+                ClaudeRoot::new(fresh.path().join("projects"), ClaudeRootKind::Root),
+            ]
+        );
+    }
 
     #[test]
     fn usage_integration_selection_parses_all() {

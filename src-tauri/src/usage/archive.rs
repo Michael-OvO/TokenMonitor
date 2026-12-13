@@ -22,11 +22,12 @@
 use super::parser::ParsedEntry;
 use chrono::{Datelike, Local, NaiveDate, NaiveTime, TimeZone, Timelike};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Archived hourly aggregate record
@@ -126,6 +127,84 @@ impl ArchivedHourly {
                 self.billed_cost,
             )
     }
+
+    /// A new bucket for `entry`'s hour and model, empty: [`Self::add_entry`]
+    /// fills it.
+    fn for_entry(entry: &ParsedEntry, provider: &str) -> Self {
+        let known = crate::models::known_model_from_raw(&entry.model);
+        ArchivedHourly {
+            d: entry.timestamp.date_naive().format("%Y-%m-%d").to_string(),
+            h: entry.timestamp.hour() as u8,
+            mk: crate::models::pricing_model_key(&entry.model),
+            mn: known.display_name,
+            billed_cost: None,
+            raw_model: Some(entry.model.to_string()),
+            input_tokens: 0,
+            out: 0,
+            c5: 0,
+            c1: 0,
+            cr: 0,
+            ws: 0,
+            p: provider.to_string(),
+        }
+    }
+
+    /// What this bucket costs: its provider amount, else its tokens priced
+    /// now, as a query prices an archived row.
+    fn cost(&self) -> f64 {
+        self.billed_cost.unwrap_or_else(|| {
+            crate::usage::pricing::calculate_cost_for_key(
+                &self.mk,
+                self.input_tokens,
+                self.out,
+                self.c5,
+                self.c1,
+                self.cr,
+                self.ws,
+            ) * crate::usage::pricing::provider_multiplier(
+                self.raw_model.as_deref().unwrap_or(&self.mk),
+            )
+        })
+    }
+
+    /// Count one more log row of this bucket's hour and model.
+    fn add_entry(&mut self, entry: &ParsedEntry) {
+        // ponytail: one raw ID per normalized hourly bucket; use a list if
+        // mixed aliases in one bucket ever need forensic fidelity.
+        if self.raw_model.as_deref() != Some(&*entry.model) {
+            self.raw_model = None;
+        }
+        if self.billed_cost.is_some() || entry.billed_cost.is_some() {
+            self.billed_cost = Some(self.cost() + entry.cost_usd());
+        }
+        self.input_tokens += entry.input_tokens;
+        self.out += entry.output_tokens;
+        self.c5 += entry.cache_creation_5m_tokens;
+        self.c1 += entry.cache_creation_1h_tokens;
+        self.cr += entry.cache_read_tokens;
+        self.ws += entry.web_search_requests;
+    }
+
+    /// Add another bucket of the same hour and model: usage of a second
+    /// account, unlike [`Self::merge_max_from`]'s second copy of the same
+    /// usage. Each side is costed with its own model before they are summed.
+    fn add_from(&mut self, other: &ArchivedHourly) {
+        if self.billed_cost.is_some() || other.billed_cost.is_some() {
+            self.billed_cost = Some(self.cost() + other.cost());
+        }
+        if self.raw_model != other.raw_model {
+            self.raw_model = None;
+        }
+        if self.mn.is_empty() {
+            self.mn = other.mn.clone();
+        }
+        self.input_tokens += other.input_tokens;
+        self.out += other.out;
+        self.c5 += other.c5;
+        self.c1 += other.c1;
+        self.cr += other.cr;
+        self.ws += other.ws;
+    }
 }
 
 /// Per-source result of an import merge.
@@ -163,6 +242,15 @@ struct ArchiveState {
     /// Maps source key → last archived hour as "YYYY-MM-DDTHH"
     /// e.g. "local:claude" → "2026-04-11T14"
     sources: HashMap<String, String>,
+    /// The Claude roots `local:claude` holds the hours of, by
+    /// [`crate::usage::integrations::claude_root_key`]. `None` until the first
+    /// check, which takes the roots of the time as archived already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    claude_roots: Option<HashMap<String, ClaudeRootRecord>>,
+    /// The last fold into `local:claude` that completed; see
+    /// [`ArchiveManager::fold_claude`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_fold: Option<String>,
 }
 
 impl Default for ArchiveState {
@@ -170,8 +258,43 @@ impl Default for ArchiveState {
         Self {
             version: STATE_VERSION,
             sources: HashMap::new(),
+            claude_roots: None,
+            last_fold: None,
         }
     }
+}
+
+/// What `local:claude` holds of one Claude root.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+struct ClaudeRootRecord {
+    /// In use: the periodic archive takes its hours.
+    active: bool,
+    /// When it left: the frontier then ("YYYY-MM-DDTHH"), the last hour
+    /// archived with it. `None` while active, or if it left before any hour
+    /// was archived.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    covered_to: Option<String>,
+}
+
+fn frontier_string(frontier: ArchiveFrontier) -> String {
+    format!("{}T{:02}", frontier.date.format("%Y-%m-%d"), frontier.hour)
+}
+
+fn parse_frontier(s: &str) -> Option<ArchiveFrontier> {
+    let (date_str, hour_str) = s.split_once('T')?;
+    let date = NaiveDate::parse_from_str(date_str, "%Y-%m-%d").ok()?;
+    let hour: u8 = hour_str.parse().ok()?;
+    (hour < 24).then_some(ArchiveFrontier { date, hour })
+}
+
+/// Claude roots whose hours `local:claude` lacks up to `frontier`, to be added
+/// once ([`ArchiveManager::fold_claude`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaudeFoldPlan {
+    pub frontier: ArchiveFrontier,
+    /// Each root's key, and the last hour the archive already holds of it
+    /// (`None`: none). Its hours after that, up to `frontier`, are folded.
+    pub roots: Vec<(String, Option<ArchiveFrontier>)>,
 }
 
 /// Parsed archive frontier: (date, hour) inclusive.
@@ -205,19 +328,13 @@ impl ArchiveFrontier {
 
 impl ArchiveState {
     fn get_frontier(&self, source_key: &str) -> Option<ArchiveFrontier> {
-        let s = self.sources.get(source_key)?;
-        // Parse "2026-04-11T14"
-        let (date_str, hour_str) = s.split_once('T')?;
-        let date = NaiveDate::parse_from_str(date_str, "%Y-%m-%d").ok()?;
-        let hour: u8 = hour_str.parse().ok()?;
-        Some(ArchiveFrontier { date, hour })
+        // "2026-04-11T14"
+        parse_frontier(self.sources.get(source_key)?)
     }
 
     fn set_frontier(&mut self, source_key: &str, frontier: ArchiveFrontier) {
-        self.sources.insert(
-            source_key.to_string(),
-            format!("{}T{:02}", frontier.date.format("%Y-%m-%d"), frontier.hour),
-        );
+        self.sources
+            .insert(source_key.to_string(), frontier_string(frontier));
     }
 }
 
@@ -246,6 +363,38 @@ pub struct ArchiveManager {
     /// `.archive-state.json` as last read or saved, shared by clones: every
     /// view compute reads a frontier per device, several times over.
     state: Arc<Mutex<Option<ArchiveState>>>,
+    /// Held by every read or write of the archive files and of the state, so
+    /// none sees a fold half done or loses another's state change. See
+    /// [`Self::exclusive`].
+    io: Arc<Mutex<()>>,
+}
+
+thread_local! {
+    /// Whether this thread holds an archive's `io` lock: the writers call one
+    /// another (an import folds Cursor rows by importing them), so a nested
+    /// call goes on under the outer one's hold. By the locks' addresses, so
+    /// another archive's lock is still taken.
+    static ARCHIVE_IO_HELD: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A hold of the archive `io` lock; see [`ArchiveManager::exclusive`]. A
+/// nested hold of a lock this thread holds holds nothing and releases nothing.
+pub struct ArchiveIo<'a> {
+    guard: Option<MutexGuard<'a, ()>>,
+    lock: usize,
+}
+
+impl Drop for ArchiveIo<'_> {
+    fn drop(&mut self) {
+        if self.guard.is_some() {
+            ARCHIVE_IO_HELD.with(|held| {
+                let mut held = held.borrow_mut();
+                if let Some(at) = held.iter().rposition(|&lock| lock == self.lock) {
+                    held.remove(at);
+                }
+            });
+        }
+    }
 }
 
 impl ArchiveManager {
@@ -254,6 +403,22 @@ impl ArchiveManager {
             base_dir: app_data_dir.join("usage-archive"),
             attempts: Arc::new(Mutex::new(HashMap::new())),
             state: Arc::default(),
+            io: Arc::default(),
+        }
+    }
+
+    /// Hold the archive for one read or write. Taken again on the thread
+    /// that holds it, it does nothing; never held across an `await`.
+    pub fn exclusive(&self) -> ArchiveIo<'_> {
+        let lock = Arc::as_ptr(&self.io) as usize;
+        if ARCHIVE_IO_HELD.with(|held| held.borrow().contains(&lock)) {
+            return ArchiveIo { guard: None, lock };
+        }
+        let guard = self.io.lock().unwrap_or_else(|p| p.into_inner());
+        ARCHIVE_IO_HELD.with(|held| held.borrow_mut().push(lock));
+        ArchiveIo {
+            guard: Some(guard),
+            lock,
         }
     }
 
@@ -290,13 +455,14 @@ impl ArchiveManager {
         self.read_state(ArchiveState::clone)
     }
 
-    fn save_state(&self, state: &ArchiveState) {
+    fn save_state(&self, state: &ArchiveState) -> bool {
         let saved = atomic_write_json(&self.state_path(), state);
         if let Err(e) = &saved {
             tracing::warn!("Failed to save archive state: {e}");
         }
         // A failed write left the file as it was: read that again.
         *self.state.lock().unwrap() = saved.is_ok().then(|| state.clone());
+        saved.is_ok()
     }
 
     /// Get the archive frontier (inclusive) for a source.
@@ -347,6 +513,7 @@ impl ArchiveManager {
         if entries.is_empty() {
             return 0;
         }
+        let _io = self.exclusive();
 
         let mut state = self.load_state();
         let frontier = state.get_frontier(source_key);
@@ -374,55 +541,15 @@ impl ArchiveManager {
                 }
             }
 
-            let known = crate::models::known_model_from_raw(&entry.model);
-            let pricing_key = crate::models::pricing_model_key(&entry.model);
-            let date_str = entry_date.format("%Y-%m-%d").to_string();
-
-            let key = (date_str.clone(), entry_hour, pricing_key.clone());
-            let agg = aggregates.entry(key).or_insert(ArchivedHourly {
-                d: date_str,
-                h: entry_hour,
-                mk: pricing_key,
-                mn: known.display_name,
-                billed_cost: None,
-                raw_model: Some(entry.model.to_string()),
-                input_tokens: 0,
-                out: 0,
-                c5: 0,
-                c1: 0,
-                cr: 0,
-                ws: 0,
-                p: provider.to_string(),
-            });
-
-            // ponytail: one raw ID per normalized hourly bucket; use a list if
-            // mixed aliases in one bucket ever need forensic fidelity.
-            if agg.raw_model.as_deref() != Some(&*entry.model) {
-                agg.raw_model = None;
-            }
-
-            if agg.billed_cost.is_some() || entry.billed_cost.is_some() {
-                let previous = agg.billed_cost.unwrap_or_else(|| {
-                    crate::usage::pricing::calculate_cost_for_key(
-                        &agg.mk,
-                        agg.input_tokens,
-                        agg.out,
-                        agg.c5,
-                        agg.c1,
-                        agg.cr,
-                        agg.ws,
-                    ) * crate::usage::pricing::provider_multiplier(
-                        agg.raw_model.as_deref().unwrap_or(&agg.mk),
-                    )
-                });
-                agg.billed_cost = Some(previous + entry.cost_usd());
-            }
-            agg.input_tokens += entry.input_tokens;
-            agg.out += entry.output_tokens;
-            agg.c5 += entry.cache_creation_5m_tokens;
-            agg.c1 += entry.cache_creation_1h_tokens;
-            agg.cr += entry.cache_read_tokens;
-            agg.ws += entry.web_search_requests;
+            let key = (
+                entry_date.format("%Y-%m-%d").to_string(),
+                entry_hour,
+                crate::models::pricing_model_key(&entry.model),
+            );
+            aggregates
+                .entry(key)
+                .or_insert_with(|| ArchivedHourly::for_entry(entry, provider))
+                .add_entry(entry);
         }
 
         if aggregates.is_empty() {
@@ -512,6 +639,7 @@ impl ArchiveManager {
     /// Returns synthetic `ParsedEntry` objects that can be merged with live data.
     /// `since`: only load records on or after this date.
     pub fn load_archived(&self, source_key: &str, since: Option<NaiveDate>) -> Vec<ParsedEntry> {
+        let _io = self.exclusive();
         let source_dir = self.source_dir(source_key);
         if !source_dir.exists() {
             return Vec::new();
@@ -667,6 +795,7 @@ impl ArchiveManager {
     /// - `"local:codex"` → `usage-archive/local/codex/`
     /// - `"device:{alias}"` → `usage-archive/devices/{alias}/`
     pub fn reset(&self) {
+        let _io = self.exclusive();
         self.attempts.lock().unwrap().clear();
         if self.base_dir.exists() {
             if let Err(e) = fs::remove_dir_all(&self.base_dir) {
@@ -702,6 +831,7 @@ impl ArchiveManager {
     /// (full fidelity — no synthetic `ParsedEntry` conversion). Used for export
     /// and as the existing-data side of an import merge.
     pub fn read_raw(&self, source_key: &str) -> Vec<ArchivedHourly> {
+        let _io = self.exclusive();
         let source_dir = self.source_dir(source_key);
         // Collapse duplicate (date, hour, model_key, provider) lines as we read.
         // Duplicate lines for the same bucket can accumulate when a completed
@@ -776,6 +906,7 @@ impl ArchiveManager {
         current_date: NaiveDate,
         current_hour: u8,
     ) -> ImportSourceStats {
+        let _io = self.exclusive();
         let mut stats = ImportSourceStats {
             source_key: source_key.to_string(),
             ..Default::default()
@@ -885,6 +1016,7 @@ impl ArchiveManager {
     where
         I: IntoIterator<Item = &'a ArchivedHourly>,
     {
+        let _io = self.exclusive();
         let source_dir = self.source_dir(source_key);
         if let Err(e) = fs::create_dir_all(&source_dir) {
             tracing::warn!("Failed to create archive dir {source_dir:?}: {e}");
@@ -916,6 +1048,7 @@ impl ArchiveManager {
     /// Advance a source frontier to `frontier` if it is strictly later than the
     /// current one. Never moves a frontier backwards.
     fn advance_frontier(&self, source_key: &str, frontier: ArchiveFrontier) {
+        let _io = self.exclusive();
         let mut state = self.load_state();
         let should = match state.get_frontier(source_key) {
             Some(old) => (frontier.date, frontier.hour) > (old.date, old.hour),
@@ -938,6 +1071,7 @@ impl ArchiveManager {
         current_date: NaiveDate,
         current_hour: u8,
     ) -> usize {
+        let _io = self.exclusive();
         let mut folded = 0;
         for source_key in self.list_sources() {
             if !source_key.starts_with("device:") {
@@ -974,6 +1108,7 @@ impl ArchiveManager {
     /// `local:antigravity` rows into `local:gemini` under `p = "gemini"`.
     /// Returns the number of rows moved. Idempotent.
     pub fn fold_antigravity_into_gemini(&self, current_date: NaiveDate, current_hour: u8) -> usize {
+        let _io = self.exclusive();
         let mut records = self.read_raw("local:antigravity");
         for record in &mut records {
             record.p = String::from("gemini");
@@ -992,6 +1127,7 @@ impl ArchiveManager {
     /// lossless and idempotent. Only sources with stray rows are rewritten.
     /// Returns the number of rows folded.
     pub fn fold_device_providers_into_all(&self) -> usize {
+        let _io = self.exclusive();
         let mut folded = 0;
         for source_key in self.list_sources() {
             if !source_key.starts_with("device:") {
@@ -1033,6 +1169,7 @@ impl ArchiveManager {
     /// real history still lives under the `local:*` sources, so this deletes a
     /// duplicate device entry, not genuine data.
     pub fn remove_source(&self, source_key: &str) {
+        let _io = self.exclusive();
         let dir = self.source_dir(source_key);
         if dir.exists() {
             if let Err(e) = fs::remove_dir_all(&dir) {
@@ -1062,6 +1199,7 @@ impl ArchiveManager {
     /// neither is ever fully subsumed. `configured` SSH-host aliases are skipped
     /// outright as a second guard. Returns the removed source keys.
     pub fn remove_self_duplicate_devices(&self, configured: &HashSet<String>) -> Vec<String> {
+        let _io = self.exclusive();
         // Index this machine's own local buckets (claude + codex + cursor).
         // Keyed WITHOUT the provider tag: device rows are stored as p="all"
         // while local rows carry claude/codex, so `p` can never match; the
@@ -1130,6 +1268,7 @@ impl ArchiveManager {
         current_date: NaiveDate,
         current_hour: u8,
     ) -> Vec<String> {
+        let _io = self.exclusive();
         let device_aliases: Vec<String> = self
             .list_sources()
             .iter()
@@ -1170,6 +1309,312 @@ impl ArchiveManager {
         removed
     }
 
+    // ── Claude roots added later ──
+    //
+    // `local:claude` holds each hour of every Claude root in use when it was
+    // archived. A root added afterwards would lose its own share of those
+    // hours: a query takes an archived hour from the archive alone. So its
+    // hours up to the frontier are added to the archive once (a fold), and
+    // the state records which roots the archive holds. A root that leaves
+    // keeps what was folded or archived with it; if it comes back, the hours
+    // archived without it are folded then.
+
+    fn fold_backup_dir(&self) -> PathBuf {
+        self.base_dir.join(".fold-backup")
+    }
+
+    /// Bring the record of Claude roots up to `keys` (the roots in use,
+    /// headless ledger aside), and return the folds still owed, if any. The
+    /// first check, and any check before an hour is archived, records the
+    /// roots as held already: there is nothing to fold.
+    ///
+    /// `Err` when a fold cut short could not be undone, or the record could
+    /// not be saved: nothing may be folded or archived for Claude then.
+    pub fn plan_claude_roots(&self, keys: &[String]) -> Result<Option<ClaudeFoldPlan>, String> {
+        let _io = self.exclusive();
+        self.recover_fold()?;
+        let mut state = self.load_state();
+        let frontier = state.get_frontier("local:claude");
+        let mut changed = false;
+        let roots = state.claude_roots.get_or_insert_with(|| {
+            changed = true;
+            keys.iter()
+                .map(|key| {
+                    (
+                        key.clone(),
+                        ClaudeRootRecord {
+                            active: true,
+                            covered_to: None,
+                        },
+                    )
+                })
+                .collect()
+        });
+        // A root that left: the archive holds its hours up to now.
+        for (key, record) in roots.iter_mut() {
+            if record.active && !keys.contains(key) {
+                record.active = false;
+                record.covered_to = frontier.map(frontier_string);
+                changed = true;
+            }
+        }
+        let mut owed = Vec::new();
+        for key in keys {
+            let after = match roots.get(key) {
+                Some(record) if record.active => continue,
+                Some(record) => record.covered_to.as_deref().and_then(parse_frontier),
+                None => None,
+            };
+            match frontier {
+                Some(frontier)
+                    if after.is_none_or(|after| !after.covers(frontier.date, frontier.hour)) =>
+                {
+                    owed.push((key.clone(), after));
+                }
+                // Nothing archived since it left (or ever): held as it is.
+                _ => {
+                    roots.insert(
+                        key.clone(),
+                        ClaudeRootRecord {
+                            active: true,
+                            covered_to: None,
+                        },
+                    );
+                    changed = true;
+                }
+            }
+        }
+        if changed && !self.save_state(&state) {
+            return Err(String::from("save the record of Claude roots"));
+        }
+        let Some(frontier) = frontier else {
+            return Ok(None);
+        };
+        Ok((!owed.is_empty()).then_some(ClaudeFoldPlan {
+            frontier,
+            roots: owed,
+        }))
+    }
+
+    /// Add `rows` (the planned roots' log rows of the hours `plan` owes, each
+    /// counted once) to `local:claude`, and record the roots as held. All or
+    /// nothing: the month files it rewrites are backed up first, and a fold
+    /// cut short is undone before the archive is next used. Refused, with
+    /// nothing written, if the frontier or the record moved since `plan`.
+    /// Returns the number of hourly records it added to.
+    pub fn fold_claude(
+        &self,
+        plan: &ClaudeFoldPlan,
+        rows: &[ParsedEntry],
+    ) -> Result<usize, String> {
+        let _io = self.exclusive();
+        self.recover_fold()?;
+        let keys: Vec<String> = plan.roots.iter().map(|(key, _)| key.clone()).collect();
+        let current = self.plan_owed(&keys);
+        if current.as_ref() != Some(plan) {
+            return Err("the archive changed since the fold was planned".into());
+        }
+
+        let mut added: HashMap<(String, u8, String), ArchivedHourly> = HashMap::new();
+        for entry in rows {
+            let (date, hour) = (entry.timestamp.date_naive(), entry.timestamp.hour() as u8);
+            if !plan.frontier.covers(date, hour) {
+                continue;
+            }
+            let key = (
+                date.format("%Y-%m-%d").to_string(),
+                hour,
+                crate::models::pricing_model_key(&entry.model),
+            );
+            added
+                .entry(key)
+                .or_insert_with(|| ArchivedHourly::for_entry(entry, "claude"))
+                .add_entry(entry);
+        }
+        let mut months: Vec<String> = added.keys().map(|(d, _, _)| d[..7].to_string()).collect();
+        months.sort();
+        months.dedup();
+        if months.is_empty() {
+            // Nothing to add (a directory with no logs yet): only the record.
+            return if self.save_state(&self.with_roots_held(&keys, None)) {
+                Ok(0)
+            } else {
+                Err(String::from("save the record of Claude roots"))
+            };
+        }
+
+        let mut buckets: HashMap<(String, u8, String, String), ArchivedHourly> = self
+            .read_raw("local:claude")
+            .into_iter()
+            .filter(|r| months.iter().any(|m| r.d.starts_with(m.as_str())))
+            .map(|r| (r.bucket_key(), r))
+            .collect();
+        for record in added.values() {
+            match buckets.get_mut(&record.bucket_key()) {
+                Some(existing) => existing.add_from(record),
+                None => {
+                    buckets.insert(record.bucket_key(), record.clone());
+                }
+            }
+        }
+
+        let id = Local::now().format("%Y%m%dT%H%M%S%.f").to_string();
+        let source_dir = self.source_dir("local:claude");
+        let backup = self.fold_backup_dir().join(&id);
+        let mut manifest = FoldManifest { months: Vec::new() };
+        fs::create_dir_all(&backup).map_err(|e| format!("create fold backup: {e}"))?;
+        for month in &months {
+            let file = source_dir.join(format!("{month}.jsonl"));
+            let existed = file.exists();
+            if existed {
+                fs::copy(&file, backup.join(format!("{month}.jsonl")))
+                    .map_err(|e| format!("back up {month}: {e}"))?;
+            }
+            manifest.months.push(FoldMonth {
+                month: month.clone(),
+                existed,
+            });
+        }
+        atomic_write_json(&backup.join("manifest.json"), &manifest)?;
+
+        let written = (|| {
+            for month in &months {
+                let mut lines: Vec<&ArchivedHourly> = buckets
+                    .values()
+                    .filter(|r| r.d.starts_with(month.as_str()))
+                    .collect();
+                lines.sort_by(|a, b| (&a.d, a.h, &a.mk, &a.p).cmp(&(&b.d, b.h, &b.mk, &b.p)));
+                let mut body = String::new();
+                for record in lines {
+                    body.push_str(&serde_json::to_string(record).map_err(|e| e.to_string())?);
+                    body.push('\n');
+                }
+                atomic_write_bytes(&source_dir.join(format!("{month}.jsonl")), body.as_bytes())?;
+            }
+            if self.save_state(&self.with_roots_held(&keys, Some(&id))) {
+                Ok(())
+            } else {
+                Err(String::from("save the archive state"))
+            }
+        })();
+        if let Err(e) = written {
+            return Err(match self.recover_fold() {
+                Ok(()) => format!("fold not written, undone: {e}"),
+                Err(undo) => format!("fold not written: {e}; and not undone yet: {undo}"),
+            });
+        }
+        // Done. A backup left behind is deleted at the next check, and until
+        // it is, no other fold may start (see `recover_fold`).
+        if let Err(e) = self.recover_fold() {
+            tracing::warn!("Fold done, its backup not removed yet: {e}");
+        }
+        Ok(added.len())
+    }
+
+    /// The state with `keys` recorded as held, and `fold` as the last fold if
+    /// given.
+    fn with_roots_held(&self, keys: &[String], fold: Option<&str>) -> ArchiveState {
+        let mut state = self.load_state();
+        let roots = state.claude_roots.get_or_insert_with(HashMap::new);
+        for key in keys {
+            roots.insert(
+                key.clone(),
+                ClaudeRootRecord {
+                    active: true,
+                    covered_to: None,
+                },
+            );
+        }
+        if let Some(fold) = fold {
+            state.last_fold = Some(fold.to_string());
+        }
+        state
+    }
+
+    /// The folds owed for `keys`, read without changing the record.
+    fn plan_owed(&self, keys: &[String]) -> Option<ClaudeFoldPlan> {
+        let state = self.load_state();
+        let frontier = state.get_frontier("local:claude")?;
+        let roots = state.claude_roots.as_ref()?;
+        let owed: Vec<(String, Option<ArchiveFrontier>)> = keys
+            .iter()
+            .filter_map(|key| match roots.get(key) {
+                Some(record) if record.active => None,
+                Some(record) => Some((
+                    key.clone(),
+                    record.covered_to.as_deref().and_then(parse_frontier),
+                )),
+                None => Some((key.clone(), None)),
+            })
+            .collect();
+        (!owed.is_empty()).then_some(ClaudeFoldPlan {
+            frontier,
+            roots: owed,
+        })
+    }
+
+    /// Finish what a fold cut short left: a fold the state records as done
+    /// leaves only its backup to delete; any other is undone, its month files
+    /// put back as they were (those it created deleted). `Err` while a backup
+    /// remains: one left behind by a finished fold must go before another
+    /// fold may record itself as the last, or it would later read as
+    /// unfinished and be undone over newer data.
+    fn recover_fold(&self) -> Result<(), String> {
+        let dir = self.fold_backup_dir();
+        let Ok(entries) = fs::read_dir(&dir) else {
+            return Ok(());
+        };
+        let last = self.load_state().last_fold;
+        for entry in entries.flatten() {
+            let backup = entry.path();
+            let id = entry.file_name().to_string_lossy().into_owned();
+            if last.as_deref() != Some(id.as_str()) {
+                self.undo_fold(&backup)
+                    .map_err(|e| format!("undo fold {id}: {e}"))?;
+                tracing::info!("Undid an unfinished Claude fold ({id})");
+            }
+            // Once more if the first try fails: a scanner may hold it a moment.
+            if fs::remove_dir_all(&backup).is_err() {
+                fs::remove_dir_all(&backup)
+                    .map_err(|e| format!("remove the fold backup {id}: {e}"))?;
+            }
+        }
+        // Gone once empty.
+        let _ = fs::remove_dir(&dir);
+        Ok(())
+    }
+
+    /// Put back the month files the unfinished fold backed up in `backup`.
+    fn undo_fold(&self, backup: &Path) -> Result<(), String> {
+        // No manifest: the fold stopped before it wrote a month.
+        let Ok(manifest) = fs::read_to_string(backup.join("manifest.json")) else {
+            return Ok(());
+        };
+        let manifest: FoldManifest =
+            serde_json::from_str(&manifest).map_err(|e| format!("read the manifest: {e}"))?;
+        let source_dir = self.source_dir("local:claude");
+        for month in manifest.months {
+            if !is_archive_day(&format!("{}-01", month.month)) {
+                continue;
+            }
+            let name = format!("{}.jsonl", month.month);
+            let file = source_dir.join(&name);
+            if month.existed {
+                let bytes = fs::read(backup.join(&name))
+                    .map_err(|e| format!("read the backup of {}: {e}", month.month))?;
+                atomic_write_bytes(&file, &bytes)?;
+            } else {
+                match fs::remove_file(&file) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(format!("remove {}: {e}", month.month));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn source_dir(&self, source_key: &str) -> PathBuf {
         // Callers validate the key; a name that is not one plain directory
         // still must not leave the archive.
@@ -1205,6 +1650,18 @@ fn is_archive_day(d: &str) -> bool {
 // ─────────────────────────────────────────────────────────────────────────────
 // File I/O helpers
 // ─────────────────────────────────────────────────────────────────────────────
+
+/// What a fold is about to rewrite: each month, and whether its file existed.
+#[derive(Serialize, Deserialize)]
+struct FoldManifest {
+    months: Vec<FoldMonth>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct FoldMonth {
+    month: String,
+    existed: bool,
+}
 
 /// Atomic write via temp file + rename.
 fn atomic_write_json<T: Serialize>(path: &Path, data: &T) -> Result<(), String> {
@@ -1287,6 +1744,385 @@ mod tests {
             session_key: "test-session".to_string().into(),
             agent_scope: crate::stats::subagent::AgentScope::Main,
             session_meta: None,
+        }
+    }
+
+    fn keys(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    fn claude_total(mgr: &ArchiveManager) -> u64 {
+        mgr.read_raw("local:claude")
+            .iter()
+            .map(|r| r.input_tokens + r.out)
+            .sum()
+    }
+
+    /// An archive of root `a` up to 2026-04-11 11:00, recorded as holding `a`.
+    fn archive_of_a(tmp: &TempDir) -> ArchiveManager {
+        let mgr = ArchiveManager::new(tmp.path());
+        assert_eq!(mgr.plan_claude_roots(&keys(&["a"])), Ok(None));
+        let day = NaiveDate::from_ymd_opt(2026, 4, 11).unwrap();
+        mgr.archive_completed_hours(
+            &[
+                make_entry("2026-04-11", 10, "claude-sonnet-4-6", 1000, 0),
+                make_entry("2026-04-11", 11, "claude-sonnet-4-6", 2000, 0),
+            ],
+            "local:claude",
+            "claude",
+            day,
+            12,
+        );
+        mgr
+    }
+
+    #[test]
+    fn the_first_check_takes_the_roots_in_use_as_held() {
+        // An archive from before the record (an older build) with hours.
+        let tmp = TempDir::new().unwrap();
+        let mgr = ArchiveManager::new(tmp.path());
+        let day = NaiveDate::from_ymd_opt(2026, 4, 11).unwrap();
+        mgr.archive_completed_hours(
+            &[make_entry("2026-04-11", 10, "claude-sonnet-4-6", 1000, 0)],
+            "local:claude",
+            "claude",
+            day,
+            12,
+        );
+        assert_eq!(mgr.plan_claude_roots(&keys(&["a", "b"])), Ok(None));
+        assert_eq!(mgr.plan_claude_roots(&keys(&["a", "b"])), Ok(None));
+
+        // Before any hour is archived, a root added is owed nothing.
+        let tmp = TempDir::new().unwrap();
+        let mgr = ArchiveManager::new(tmp.path());
+        assert_eq!(mgr.plan_claude_roots(&keys(&["a"])), Ok(None));
+        assert_eq!(mgr.plan_claude_roots(&keys(&["a", "b"])), Ok(None));
+    }
+
+    #[test]
+    fn a_root_added_later_is_owed_its_hours_up_to_the_frontier() {
+        let tmp = TempDir::new().unwrap();
+        let mgr = archive_of_a(&tmp);
+        let frontier = mgr.frontier("local:claude").unwrap();
+        let plan = mgr.plan_claude_roots(&keys(&["a", "b"])).unwrap().unwrap();
+        assert_eq!(plan.frontier, frontier);
+        assert_eq!(plan.roots, [("b".to_string(), None)]);
+
+        let folded = mgr
+            .fold_claude(
+                &plan,
+                &[
+                    // Into a's bucket, into a bucket of its own, and past the frontier.
+                    make_entry("2026-04-11", 10, "claude-sonnet-4-6", 400, 0),
+                    make_entry("2026-04-11", 9, "claude-sonnet-4-6", 300, 0),
+                    make_entry("2026-04-11", 12, "claude-sonnet-4-6", 9000, 0),
+                ],
+            )
+            .unwrap();
+        assert_eq!(folded, 2);
+        assert_eq!(claude_total(&mgr), 3000 + 400 + 300);
+        assert_eq!(mgr.frontier("local:claude"), Some(frontier));
+        assert_eq!(mgr.plan_claude_roots(&keys(&["a", "b"])), Ok(None), "once");
+        assert!(!mgr.fold_backup_dir().exists());
+    }
+
+    #[test]
+    fn a_root_that_comes_back_is_owed_only_what_was_archived_without_it() {
+        let tmp = TempDir::new().unwrap();
+        let mgr = archive_of_a(&tmp);
+        // a leaves at 11:00, then hour 12 is archived without it.
+        assert_eq!(mgr.plan_claude_roots(&keys(&[])), Ok(None));
+        let day = NaiveDate::from_ymd_opt(2026, 4, 11).unwrap();
+        mgr.archive_completed_hours(
+            &[make_entry("2026-04-11", 12, "claude-sonnet-4-6", 0, 0)],
+            "local:claude",
+            "claude",
+            day,
+            13,
+        );
+        let plan = mgr.plan_claude_roots(&keys(&["a"])).unwrap().unwrap();
+        assert_eq!(
+            plan.roots,
+            [(
+                "a".to_string(),
+                Some(ArchiveFrontier {
+                    date: day,
+                    hour: 11
+                })
+            )]
+        );
+        // Back before another hour was archived: nothing owed.
+        let tmp = TempDir::new().unwrap();
+        let mgr = archive_of_a(&tmp);
+        assert_eq!(mgr.plan_claude_roots(&keys(&[])), Ok(None));
+        assert_eq!(mgr.plan_claude_roots(&keys(&["a"])), Ok(None));
+    }
+
+    #[test]
+    fn a_fold_is_refused_when_the_archive_moved_since_its_plan() {
+        let tmp = TempDir::new().unwrap();
+        let mgr = archive_of_a(&tmp);
+        let plan = mgr.plan_claude_roots(&keys(&["a", "b"])).unwrap().unwrap();
+        let day = NaiveDate::from_ymd_opt(2026, 4, 11).unwrap();
+        mgr.archive_completed_hours(
+            &[make_entry("2026-04-11", 12, "claude-sonnet-4-6", 5, 0)],
+            "local:claude",
+            "claude",
+            day,
+            13,
+        );
+        let before = claude_total(&mgr);
+        let rows = [make_entry("2026-04-11", 10, "claude-sonnet-4-6", 400, 0)];
+        assert!(mgr.fold_claude(&plan, &rows).is_err());
+        assert_eq!(claude_total(&mgr), before);
+        // Planned again, it goes through.
+        let plan = mgr.plan_claude_roots(&keys(&["a", "b"])).unwrap().unwrap();
+        assert!(mgr.fold_claude(&plan, &rows).is_ok());
+    }
+
+    #[test]
+    fn a_fold_cut_short_is_undone_and_a_finished_one_kept() {
+        let tmp = TempDir::new().unwrap();
+        let mgr = archive_of_a(&tmp);
+        let month = mgr.source_dir("local:claude").join("2026-04.jsonl");
+        let new_month = mgr.source_dir("local:claude").join("2026-03.jsonl");
+        let original = fs::read_to_string(&month).unwrap();
+
+        // Cut short after writing: the backup holds April, March is new.
+        let backup = mgr.fold_backup_dir().join("cut");
+        fs::create_dir_all(&backup).unwrap();
+        fs::copy(&month, backup.join("2026-04.jsonl")).unwrap();
+        atomic_write_json(
+            &backup.join("manifest.json"),
+            &FoldManifest {
+                months: vec![
+                    FoldMonth {
+                        month: "2026-04".into(),
+                        existed: true,
+                    },
+                    FoldMonth {
+                        month: "2026-03".into(),
+                        existed: false,
+                    },
+                ],
+            },
+        )
+        .unwrap();
+        fs::write(&month, "garbage\n").unwrap();
+        fs::write(&new_month, "garbage\n").unwrap();
+        assert_eq!(mgr.plan_claude_roots(&keys(&["a"])), Ok(None));
+        assert_eq!(fs::read_to_string(&month).unwrap(), original);
+        assert!(!new_month.exists());
+        assert!(!backup.exists());
+
+        // Finished (the state names it): only the backup goes.
+        let plan = mgr.plan_claude_roots(&keys(&["a", "b"])).unwrap().unwrap();
+        mgr.fold_claude(
+            &plan,
+            &[make_entry("2026-04-11", 10, "claude-sonnet-4-6", 7, 0)],
+        )
+        .unwrap();
+        let folded = fs::read_to_string(&month).unwrap();
+        let last = mgr.load_state().last_fold.unwrap();
+        fs::create_dir_all(mgr.fold_backup_dir().join(&last)).unwrap();
+        fs::write(
+            mgr.fold_backup_dir().join(&last).join("2026-04.jsonl"),
+            &original,
+        )
+        .unwrap();
+        mgr.plan_claude_roots(&keys(&["a", "b"])).unwrap();
+        assert_eq!(fs::read_to_string(&month).unwrap(), folded);
+        assert!(!mgr.fold_backup_dir().join(&last).exists());
+    }
+
+    #[test]
+    fn nothing_is_folded_while_a_fold_cut_short_cannot_be_undone() {
+        let tmp = TempDir::new().unwrap();
+        let mgr = archive_of_a(&tmp);
+        let month = mgr.source_dir("local:claude").join("2026-04.jsonl");
+        let before = fs::read_to_string(&month).unwrap();
+        // The manifest names April as backed up, but its copy is gone.
+        let backup = mgr.fold_backup_dir().join("cut");
+        fs::create_dir_all(&backup).unwrap();
+        atomic_write_json(
+            &backup.join("manifest.json"),
+            &FoldManifest {
+                months: vec![FoldMonth {
+                    month: "2026-04".into(),
+                    existed: true,
+                }],
+            },
+        )
+        .unwrap();
+        assert!(mgr.plan_claude_roots(&keys(&["a", "b"])).is_err());
+        let plan = ClaudeFoldPlan {
+            frontier: mgr.frontier("local:claude").unwrap(),
+            roots: vec![("b".into(), None)],
+        };
+        let rows = [make_entry("2026-04-11", 10, "claude-sonnet-4-6", 400, 0)];
+        assert!(mgr.fold_claude(&plan, &rows).is_err());
+        assert_eq!(fs::read_to_string(&month).unwrap(), before);
+        assert!(backup.exists(), "kept to try again");
+    }
+
+    #[test]
+    fn a_finished_folds_backup_that_will_not_go_blocks_the_next_fold() {
+        let tmp = TempDir::new().unwrap();
+        let mgr = archive_of_a(&tmp);
+        let plan = mgr.plan_claude_roots(&keys(&["a", "b"])).unwrap().unwrap();
+        mgr.fold_claude(
+            &plan,
+            &[make_entry("2026-04-11", 10, "claude-sonnet-4-6", 400, 0)],
+        )
+        .unwrap();
+        let last = mgr.load_state().last_fold.unwrap();
+        let after_first = claude_total(&mgr);
+        // Its backup is left behind and cannot be removed (a file stands in
+        // for the directory, as a held one would on Windows).
+        fs::create_dir_all(mgr.fold_backup_dir()).unwrap();
+        fs::write(mgr.fold_backup_dir().join(&last), "held").unwrap();
+
+        assert!(mgr.plan_claude_roots(&keys(&["a", "b", "c"])).is_err());
+        let plan = ClaudeFoldPlan {
+            frontier: mgr.frontier("local:claude").unwrap(),
+            roots: vec![("c".into(), None)],
+        };
+        let rows = [make_entry("2026-04-11", 10, "claude-sonnet-4-6", 7, 0)];
+        assert!(mgr.fold_claude(&plan, &rows).is_err());
+        assert_eq!(
+            mgr.load_state().last_fold,
+            Some(last.clone()),
+            "still the first fold"
+        );
+        assert_eq!(claude_total(&mgr), after_first);
+
+        // Once it goes, folds go on.
+        fs::remove_file(mgr.fold_backup_dir().join(&last)).unwrap();
+        let plan = mgr
+            .plan_claude_roots(&keys(&["a", "b", "c"]))
+            .unwrap()
+            .unwrap();
+        assert!(mgr.fold_claude(&plan, &rows).is_ok());
+        assert_eq!(claude_total(&mgr), after_first + 7);
+    }
+
+    #[test]
+    fn an_unsaved_root_record_stops_the_check() {
+        let tmp = TempDir::new().unwrap();
+        let mgr = ArchiveManager::new(tmp.path());
+        // The state file cannot be written: a directory stands in its place.
+        fs::create_dir_all(mgr.state_path()).unwrap();
+        assert!(mgr.plan_claude_roots(&keys(&["a"])).is_err());
+    }
+
+    #[test]
+    fn a_root_with_nothing_to_fold_is_only_recorded() {
+        let tmp = TempDir::new().unwrap();
+        let mgr = archive_of_a(&tmp);
+        let before = claude_total(&mgr);
+        let plan = mgr.plan_claude_roots(&keys(&["a", "b"])).unwrap().unwrap();
+        assert_eq!(mgr.fold_claude(&plan, &[]), Ok(0));
+        assert_eq!(mgr.plan_claude_roots(&keys(&["a", "b"])), Ok(None));
+        assert_eq!(claude_total(&mgr), before);
+        assert!(!mgr.fold_backup_dir().exists());
+        assert_eq!(mgr.load_state().last_fold, None);
+    }
+
+    #[test]
+    fn another_archives_lock_is_taken_while_one_is_held() {
+        let (one, two) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let (a, b) = (
+            ArchiveManager::new(one.path()),
+            ArchiveManager::new(two.path()),
+        );
+        let _outer = a.exclusive();
+        {
+            let _inner = b.exclusive();
+            let _again = a.exclusive();
+            let held = std::thread::scope(|scope| {
+                scope
+                    .spawn(|| (a.io.try_lock().is_err(), b.io.try_lock().is_err()))
+                    .join()
+                    .unwrap()
+            });
+            assert_eq!(held, (true, true));
+        }
+        // The nested holds ended; the outer one still holds `a`.
+        let held = std::thread::scope(|scope| {
+            scope
+                .spawn(|| (a.io.try_lock().is_err(), b.io.try_lock().is_err()))
+                .join()
+                .unwrap()
+        });
+        assert_eq!(held, (true, false));
+    }
+
+    #[test]
+    fn buckets_of_two_accounts_add_up_each_priced_as_its_own() {
+        let mut a = ArchivedHourly::for_entry(
+            &make_entry("2026-04-11", 10, "claude-opus-4-6", 0, 0),
+            "claude",
+        );
+        a.add_entry(&make_entry("2026-04-11", 10, "claude-opus-4-6", 1000, 100));
+        let mut b = ArchivedHourly::for_entry(
+            &make_entry("2026-04-11", 10, "claude-opus-4-6-fast", 0, 0),
+            "claude",
+        );
+        b.add_entry(&make_entry(
+            "2026-04-11",
+            10,
+            "claude-opus-4-6-fast",
+            1000,
+            100,
+        ));
+        b.billed_cost = Some(1.5);
+        let (cost_a, cost_b) = (a.cost(), b.cost());
+        let mut sum = a.clone();
+        sum.add_from(&b);
+        assert_eq!(sum.input_tokens, 2000);
+        assert_eq!(sum.out, 200);
+        assert!((sum.billed_cost.unwrap() - (cost_a + cost_b)).abs() < 1e-12);
+        assert_eq!(sum.raw_model, None, "two models");
+        // Neither priced by the provider: tokens alone, priced at query time.
+        let mut plain = a.clone();
+        plain.add_from(&a);
+        assert_eq!(plain.billed_cost, None);
+        assert_eq!(plain.raw_model, a.raw_model);
+    }
+
+    #[test]
+    fn the_root_record_survives_archives_of_other_sources_meanwhile() {
+        let tmp = TempDir::new().unwrap();
+        let mgr = archive_of_a(&tmp);
+        let day = NaiveDate::from_ymd_opt(2026, 4, 11).unwrap();
+        std::thread::scope(|scope| {
+            for provider in ["codex", "kimi", "gemini"] {
+                let mgr = mgr.clone();
+                scope.spawn(move || {
+                    for hour in 1..12 {
+                        mgr.archive_completed_hours(
+                            &[make_entry("2026-04-11", hour - 1, "gpt-5", 10, 0)],
+                            &format!("local:{provider}"),
+                            provider,
+                            day,
+                            hour as u8,
+                        );
+                    }
+                });
+            }
+            let mgr = mgr.clone();
+            scope.spawn(move || {
+                let plan = mgr.plan_claude_roots(&keys(&["a", "b"])).unwrap().unwrap();
+                mgr.fold_claude(
+                    &plan,
+                    &[make_entry("2026-04-11", 10, "claude-sonnet-4-6", 1, 0)],
+                )
+                .unwrap();
+            });
+        });
+        assert_eq!(mgr.plan_claude_roots(&keys(&["a", "b"])), Ok(None));
+        for provider in ["codex", "kimi", "gemini"] {
+            assert_eq!(mgr.frontier(&format!("local:{provider}")).unwrap().hour, 10);
         }
     }
 

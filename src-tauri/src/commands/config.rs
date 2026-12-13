@@ -49,6 +49,53 @@ pub async fn set_currency(
     Ok(())
 }
 
+/// The Claude config directories added in Settings (Settings → Integrations),
+/// each with an optional name. They join `CLAUDE_CONFIG_DIR` or the default
+/// directories as roots of their own; a change takes effect at once, and the
+/// next refresh folds the archived hours of a root added into the archive.
+#[tauri::command]
+pub async fn set_claude_extra_dirs(
+    dirs: Vec<crate::usage::integrations::ClaudeExtraDir>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if apply_claude_extra_dirs(&state, &dirs) {
+        state.clear_payload_disk_cache().await;
+        state
+            .refresh
+            .pending_change
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        crate::refresh::request_refresh(&state);
+    }
+    Ok(())
+}
+
+/// Read the Claude roots from `CLAUDE_CONFIG_DIR` (or the defaults) and
+/// `dirs`; returns whether they changed.
+pub(crate) fn apply_claude_extra_dirs(
+    state: &AppState,
+    dirs: &[crate::usage::integrations::ClaudeExtraDir],
+) -> bool {
+    state
+        .parser
+        .set_claude_roots(crate::usage::integrations::claude_roots_with(dirs))
+}
+
+/// The Claude directories saved in the frontend's `settings.json` (in the
+/// app data directory), read at launch so the first refresh already counts
+/// them. Anything unreadable reads as none.
+pub(crate) fn saved_claude_extra_dirs(
+    settings_file: &std::path::Path,
+) -> Vec<crate::usage::integrations::ClaudeExtraDir> {
+    std::fs::read_to_string(settings_file)
+        .ok()
+        .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
+        .and_then(|mut file| {
+            serde_json::from_value(file.get_mut("settings")?.get_mut("claudeExtraDirs")?.take())
+                .ok()
+        })
+        .unwrap_or_default()
+}
+
 /// Push the UI language Settings resolved (`"en"` or `"zh-Hans"`, never
 /// `"auto"`) down to Rust: it renames the tray menu items and tells the float
 /// ball, which reads no settings itself.
@@ -853,6 +900,30 @@ pub fn cancel_cache_warmup() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn saved_claude_directories_are_read_from_the_settings_file() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let file = dir.path().join("settings.json");
+        assert!(saved_claude_extra_dirs(&file).is_empty(), "no file");
+        std::fs::write(
+            &file,
+            r#"{"settings":{"currency":"USD","claudeExtraDirs":[{"path":"D:\\B"},{"path":"/c","alias":"Work"}]},"window_state":{}}"#,
+        )
+        .unwrap();
+        let dirs = saved_claude_extra_dirs(&file);
+        assert_eq!(dirs.len(), 2);
+        assert_eq!(
+            (dirs[0].path.as_str(), dirs[0].alias.as_deref()),
+            ("D:\\B", None)
+        );
+        assert_eq!(
+            (dirs[1].path.as_str(), dirs[1].alias.as_deref()),
+            ("/c", Some("Work"))
+        );
+        std::fs::write(&file, r#"{"settings":{"claudeExtraDirs":"not a list"}}"#).unwrap();
+        assert!(saved_claude_extra_dirs(&file).is_empty());
+    }
+
     use super::*;
     use crate::usage::integrations::UsageIntegrationId;
     use std::sync::atomic::Ordering;

@@ -433,6 +433,13 @@ pub fn run() {
                 if let Some(store) = paths::parse_store_file() {
                     state.parser.set_parse_store(&store);
                 }
+                // Before the refresh loop starts: its first archive must know
+                // every Claude root, or it would archive hours without them.
+                let extra =
+                    commands::config::saved_claude_extra_dirs(&app_data.join("settings.json"));
+                if !extra.is_empty() {
+                    commands::config::apply_claude_extra_dirs(&state, &extra);
+                }
                 tracing::info!(
                     "Usage archive initialized at {:?}",
                     app_data.join("usage-archive")
@@ -517,6 +524,7 @@ pub fn run() {
             commands::config::set_auto_export_config,
             commands::config::set_refresh_interval,
             commands::config::set_currency,
+            commands::config::set_claude_extra_dirs,
             commands::config::set_language,
             commands::config::get_language,
             commands::config::set_period_config,
@@ -644,6 +652,69 @@ pub(crate) fn archive_horizon(
     }
 }
 
+/// Held while the Claude roots are checked against the archive and while
+/// Claude hours are archived: an hour archived with a root not yet folded
+/// would be counted twice once the fold adds it. Never taken by a query.
+static CLAUDE_ARCHIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Fold into the archive the hours it lacks of the Claude roots added since
+/// it last checked (see `ArchiveManager::plan_claude_roots`). `Ok(true)` when
+/// it folded (the views built from the archive are stale), `Err` when a fold
+/// is still owed: Claude hours must not be archived meanwhile.
+pub(crate) fn reconcile_claude_roots(state: &AppState) -> Result<bool, ()> {
+    let Some(archive) = state.parser.archive() else {
+        return Ok(false);
+    };
+    let _claude = CLAUDE_ARCHIVE.lock().unwrap_or_else(|p| p.into_inner());
+    reconcile_claude_roots_held(state, &archive)
+}
+
+fn reconcile_claude_roots_held(
+    state: &AppState,
+    archive: &usage::archive::ArchiveManager,
+) -> Result<bool, ()> {
+    let roots = state.parser.claude_roots();
+    let keys: Vec<String> = roots
+        .iter()
+        .filter(|root| root.kind != usage::integrations::ClaudeRootKind::Headless)
+        .map(usage::integrations::ClaudeRoot::key)
+        .collect();
+    let plan = match archive.plan_claude_roots(&keys) {
+        Ok(Some(plan)) => plan,
+        Ok(None) => return Ok(false),
+        Err(e) => {
+            tracing::warn!(
+                "Claude roots not checked against the archive, retried at the next refresh: {e}"
+            );
+            return Err(());
+        }
+    };
+    let started = std::time::Instant::now();
+    let rows = state
+        .parser
+        .claude_fold_rows(&roots, &plan.roots, plan.frontier);
+    match archive.fold_claude(&plan, &rows) {
+        Ok(records) => {
+            tracing::info!(
+                roots = plan.roots.len(),
+                rows = rows.len(),
+                records,
+                took = ?started.elapsed(),
+                "Folded the archived hours of added Claude roots"
+            );
+            if records == 0 {
+                return Ok(false);
+            }
+            state.parser.note_claude_archive_change();
+            Ok(true)
+        }
+        Err(e) => {
+            tracing::warn!("Claude fold failed, retried at the next refresh: {e}");
+            Err(())
+        }
+    }
+}
+
 /// Archive completed hours for all local providers: those before the hour of
 /// `horizon`, the time of the sweep the file cache was revalidated by. What
 /// was logged after it is not in the cache yet, so its hour stays open.
@@ -652,6 +723,20 @@ pub(crate) fn archive_local_usage(state: &AppState, horizon: chrono::DateTime<ch
     let Some(archive) = state.parser.archive() else {
         return;
     };
+    let _claude = CLAUDE_ARCHIVE.lock().unwrap_or_else(|p| p.into_inner());
+    let roots_generation = state.parser.claude_roots_generation();
+    // First, before any shortcut below: a root added in this hour is folded
+    // now, not an hour later.
+    let reconciled = reconcile_claude_roots_held(state, &archive);
+    if reconciled == Ok(true) {
+        // The views on disk were built without the folded hours.
+        state
+            .refresh
+            .pending_change
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        refresh::request_refresh(state);
+    }
+    let claude_folded = reconciled.is_ok();
 
     // Archive each local provider independently.
     for (provider, integration_id) in [
@@ -661,6 +746,10 @@ pub(crate) fn archive_local_usage(state: &AppState, horizon: chrono::DateTime<ch
         ("kimi", usage::integrations::UsageIntegrationId::Kimi),
         ("gemini", usage::integrations::UsageIntegrationId::Gemini),
     ] {
+        let is_claude = integration_id == usage::integrations::UsageIntegrationId::Claude;
+        if is_claude && !claude_folded {
+            continue;
+        }
         let source_key = format!("local:{provider}");
         let closes_at = archive_horizon(provider, horizon);
         let current_date = closes_at.date_naive();
@@ -689,6 +778,10 @@ pub(crate) fn archive_local_usage(state: &AppState, horizon: chrono::DateTime<ch
             frontier.map(|f| f.date)
         };
         let (entries, _, _) = state.parser.load_entries(integration_id.as_str(), since);
+        // Roots changed since the check: their fold comes first.
+        if is_claude && state.parser.claude_roots_generation() != roots_generation {
+            continue;
+        }
 
         let count = archive.archive_completed_hours(
             &entries,

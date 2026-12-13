@@ -11,8 +11,9 @@ use std::path::{Component, Path};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProfileUsage {
     pub kind: ClaudeRootKind,
-    /// The config directory's name, for a listed root; a parent is added while
-    /// two listed roots would share a name. The frontend names the others.
+    /// The name given to the directory in Settings; else, for a listed root,
+    /// the config directory's name, with a parent added while two listed
+    /// roots would share one. The frontend names the others.
     pub name: Option<String>,
     /// The config directories behind the row (a root without its `projects`).
     pub paths: Vec<String>,
@@ -101,9 +102,14 @@ pub fn aggregate_profile_stats<'a>(
         .filter(|(_, acc)| acc.rows > 0)
         .map(|((kind, members), acc)| ProfileUsage {
             kind: *kind,
-            name: (*kind == ClaudeRootKind::Root)
-                .then(|| name_of(members[0]))
-                .flatten(),
+            // A name given in Settings wins; the ledger keeps the frontend's.
+            name: match kind {
+                ClaudeRootKind::Headless => None,
+                _ => members
+                    .iter()
+                    .find_map(|&i| roots[i].alias.clone())
+                    .or_else(|| name_of(members[0])),
+            },
             paths: members
                 .iter()
                 .map(|&i| config_dirs[i].to_string_lossy().into_owned())
@@ -283,6 +289,33 @@ mod tests {
         assert_eq!(default.name, None);
         assert_eq!(default.session_count, 2);
         assert_eq!(default.paths.len(), 2);
+    }
+
+    #[test]
+    fn names_given_in_settings_win() {
+        let mut default = root("/home/u/.claude/projects", ClaudeRootKind::Default);
+        default.alias = Some("Personal".into());
+        let mut listed = root("/work/AccountB/projects", ClaudeRootKind::Root);
+        listed.alias = Some("Work".into());
+        let roots = [
+            root("/cfg/claude/projects", ClaudeRootKind::Default),
+            default,
+            listed,
+        ];
+        let rows = [
+            (entry("claude:d1:main", SONNET, 1_000), 0),
+            (entry("claude:w1:main", SONNET, 2_000), 2),
+        ];
+        let stats = aggregate(&roots, &rows).unwrap();
+        let names: Vec<_> = stats.iter().map(|p| (p.kind, p.name.as_deref())).collect();
+        assert_eq!(
+            names,
+            [
+                (ClaudeRootKind::Root, Some("Work")),
+                // The default directories stay one row, under the name given.
+                (ClaudeRootKind::Default, Some("Personal")),
+            ]
+        );
     }
 
     #[test]

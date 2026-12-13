@@ -640,7 +640,7 @@ fn lock<T: Default>(cell: &'static OnceLock<Mutex<T>>) -> std::sync::MutexGuard<
 /// session logs, the others' from the samples file.
 fn meter_samples(parser: &UsageParser, provider: &str, since: DateTime<Utc>) -> Vec<Sample> {
     match (provider, SAMPLES_FILE.get()) {
-        ("codex", _) => codex_logs(parser.codex_dir(), since)
+        ("codex", _) => codex_logs(&parser.codex_dir(), since)
             .iter()
             .flat_map(|log| log.samples.iter().filter(|s| s.t >= since).cloned())
             .collect(),
@@ -1585,7 +1585,7 @@ mod tests {
         let entries = priced("codex");
         for window in ["primary", "secondary"] {
             let t = Instant::now();
-            let mut samples: Vec<Sample> = codex_logs(parser.codex_dir(), since)
+            let mut samples: Vec<Sample> = codex_logs(&parser.codex_dir(), since)
                 .iter()
                 .flat_map(|log| log.samples.iter().filter(|s| s.w == window).cloned())
                 .collect();
