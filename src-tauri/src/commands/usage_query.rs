@@ -689,9 +689,9 @@ pub(crate) fn get_provider_totals(
             return Ok(cached);
         }
     }
-    let cursor_generation = parser.cursor_remote_generation();
+    let snapshot = parser.snapshot_generation();
     let payload = parser_payload_for_period_with(parser, provider, period, &bounds, false)?;
-    parser.store_cache_at_cursor_generation(&totals_key, payload.clone(), cursor_generation);
+    parser.store_cache_at_generation(&totals_key, payload.clone(), snapshot);
     Ok(payload)
 }
 
@@ -727,11 +727,11 @@ fn get_provider_data_for_interval(
     // Same rule as the final store in `get_usage_data_inner`: a later view
     // compute would trust this entry, so it must not hold a superseded
     // Cursor snapshot.
-    let cursor_generation = parser.cursor_remote_generation();
+    let snapshot = parser.snapshot_generation();
     let mut payload = parser_payload_for_period(parser, provider, period, &bounds)?;
     attach_local_stats(parser, &mut payload, provider, period, &bounds);
 
-    parser.store_cache_at_cursor_generation(&cache_key, payload.clone(), cursor_generation);
+    parser.store_cache_at_generation(&cache_key, payload.clone(), snapshot);
 
     Ok(payload)
 }
@@ -1053,8 +1053,9 @@ pub(crate) async fn get_usage_data_inner(
     );
 
     // Read before anything touches the Cursor cache; the stores below drop
-    // the payload if a Cursor fetch changed the remote data meanwhile.
-    let cursor_generation = parser.cursor_remote_generation();
+    // the payload if a Cursor fetch or a change of the Claude roots came
+    // meanwhile.
+    let snapshot = parser.snapshot_generation();
     let mut payload = match &selection {
         UsageIntegrationSelection::Single(integration_id) => {
             let mut payload = get_provider_data_for_interval(
@@ -1164,11 +1165,7 @@ pub(crate) async fn get_usage_data_inner(
     // this payload built from the old snapshot. Its completion clears the
     // caches and emits `data-updated`, so cache nothing (memory or disk)
     // and let that refetch recompute.
-    let cached = parser.store_cache_at_cursor_generation(
-        &final_cache_key,
-        payload.clone(),
-        cursor_generation,
-    );
+    let cached = parser.store_cache_at_generation(&final_cache_key, payload.clone(), snapshot);
 
     // Persist to disk for next cold start (fire-and-forget). Never persist an
     // incomplete payload: a `cursor_loading` payload is missing its async
@@ -1178,7 +1175,7 @@ pub(crate) async fn get_usage_data_inner(
             disk_cache.save(&final_cache_key, &payload);
             // The change may also land during the save, after its completion
             // already cleared the disk prefix: undo the save ourselves.
-            if parser.cursor_remote_generation() != cursor_generation {
+            if parser.snapshot_generation() != snapshot {
                 disk_cache.remove(&final_cache_key);
             }
         }
@@ -2425,6 +2422,175 @@ mod tests {
             let payload = get_provider_data(&parser, provider, "day", -1).unwrap();
             assert!(payload.profile_stats.is_none(), "{provider}");
         }
+    }
+
+    #[test]
+    fn a_claude_root_added_later_has_its_archived_hours_folded_in_once() {
+        use crate::usage::integrations::{ClaudeRoot, ClaudeRootKind};
+        let day = Local::now().date_naive() - chrono::Duration::days(1);
+        let (a, b) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let codex = TempDir::new().unwrap();
+        let app_data = TempDir::new().unwrap();
+        let line = |hour: u32, request: &str, tokens: u64| {
+            claude_entry_in_project(
+                "/nonexistent/p",
+                &local_timestamp(day, hour),
+                request,
+                tokens,
+            )
+        };
+        write_file(
+            &a.path().join("a.jsonl"),
+            &[line(10, "a10", 1000), line(11, "a11", 2000)].join("\n"),
+        );
+        write_file(
+            &b.path().join("b.jsonl"),
+            &[
+                line(10, "b10", 4000),
+                line(11, "b11", 5000),
+                line(12, "b12", 6000),
+                // The same request as a's: counted once, as a's.
+                line(10, "a10", 1000),
+            ]
+            .join("\n"),
+        );
+        let root = |dir: &TempDir| ClaudeRoot::new(dir.path().to_path_buf(), ClaudeRootKind::Root);
+        let mut state = crate::commands::AppState::new();
+        state.parser = std::sync::Arc::new(UsageParser::with_claude_roots(
+            vec![root(&a)],
+            codex.path().to_path_buf(),
+        ));
+        state
+            .parser
+            .set_archive(crate::usage::archive::ArchiveManager::new(app_data.path()));
+        let archive = state.parser.archive().unwrap();
+        let total = |state: &crate::commands::AppState| {
+            get_provider_data(&state.parser, "claude", "day", -1)
+                .unwrap()
+                .total_tokens
+        };
+        // Each line adds 10 output tokens.
+        let (a_all, b_own) = (3020, 15030);
+
+        // The first check takes a as held; then hours 10 and 11 are archived.
+        assert_eq!(crate::reconcile_claude_roots(&state), Ok(false));
+        let rows: Vec<ParsedEntry> = state
+            .parser
+            .load_entry_parts("claude", None)
+            .iter()
+            .flat_map(|(part, _)| part.entries.iter().cloned())
+            .collect();
+        assert!(archive.archive_completed_hours(&rows, "local:claude", "claude", day, 12) > 0);
+        assert_eq!(total(&state), a_all);
+
+        // b added: its archived hours (10, 11) were lost to the archive rows.
+        assert!(state.parser.set_claude_roots(vec![root(&a), root(&b)]));
+        assert_eq!(
+            total(&state),
+            a_all + 6010,
+            "only b's live hour 12 counts yet"
+        );
+        let (snapshot, version) = (
+            state.parser.snapshot_generation(),
+            state.parser.data_version("claude"),
+        );
+        assert_eq!(crate::reconcile_claude_roots(&state), Ok(true));
+        // Nothing built before the fold may be cached after it.
+        assert_ne!(state.parser.snapshot_generation(), snapshot);
+        assert_ne!(state.parser.data_version("claude"), version);
+        assert_eq!(total(&state), a_all + b_own);
+        // The project chart takes the folded hours from their log rows as a
+        // whole: nothing left as "No project", nothing scaled down.
+        let payload = get_provider_data(&state.parser, "claude", "day", -1).unwrap();
+        let segments: Vec<_> = payload
+            .project_chart_buckets
+            .as_ref()
+            .expect("logs carry a working directory")
+            .iter()
+            .flat_map(|bar| &bar.segments)
+            .collect();
+        assert_eq!(
+            segments.iter().map(|s| s.tokens).sum::<u64>(),
+            a_all + b_own
+        );
+        assert!(
+            segments.iter().all(|s| s.model != "No project"),
+            "{segments:?}"
+        );
+        // Once only.
+        assert_eq!(crate::reconcile_claude_roots(&state), Ok(false));
+        assert_eq!(total(&state), a_all + b_own);
+        let frontier = archive.frontier("local:claude").unwrap();
+        assert_eq!(
+            (frontier.date, frontier.hour),
+            (day, 11),
+            "a fold never moves the frontier"
+        );
+
+        // b removed: the archive keeps its folded hours, not its live hour 12.
+        assert!(state.parser.set_claude_roots(vec![root(&a)]));
+        assert_eq!(crate::reconcile_claude_roots(&state), Ok(false));
+        assert_eq!(total(&state), a_all + b_own - 6010);
+        // Hour 12 is archived without b (a logged nothing that hour).
+        let idle_12 = ParsedEntry {
+            timestamp: local_timestamp(day, 12).parse().unwrap(),
+            input_tokens: 0,
+            output_tokens: 0,
+            ..rows[0].clone()
+        };
+        archive.archive_completed_hours(&[idle_12], "local:claude", "claude", day, 13);
+        assert_eq!(archive.frontier("local:claude").unwrap().hour, 12);
+
+        // b back: only hour 12, archived without it, is folded.
+        assert!(state.parser.set_claude_roots(vec![root(&a), root(&b)]));
+        assert_eq!(crate::reconcile_claude_roots(&state), Ok(true));
+        assert_eq!(total(&state), a_all + b_own);
+    }
+
+    #[test]
+    fn the_periodic_archive_folds_an_added_root_even_with_nothing_new_to_archive() {
+        use crate::usage::integrations::{ClaudeRoot, ClaudeRootKind};
+        let day = Local::now().date_naive() - chrono::Duration::days(1);
+        let (a, b) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let codex = TempDir::new().unwrap();
+        let app_data = TempDir::new().unwrap();
+        let line = |hour: u32, request: &str, tokens: u64| {
+            claude_entry_in_project(
+                "/nonexistent/p",
+                &local_timestamp(day, hour),
+                request,
+                tokens,
+            )
+        };
+        write_file(&a.path().join("a.jsonl"), &line(10, "a10", 1000));
+        write_file(&b.path().join("b.jsonl"), &line(10, "b10", 4000));
+        let root = |dir: &TempDir| ClaudeRoot::new(dir.path().to_path_buf(), ClaudeRootKind::Root);
+        let mut state = crate::commands::AppState::new();
+        state.parser = std::sync::Arc::new(UsageParser::with_claude_roots(
+            vec![root(&a)],
+            codex.path().to_path_buf(),
+        ));
+        state
+            .parser
+            .set_archive(crate::usage::archive::ArchiveManager::new(app_data.path()));
+        let horizon = day
+            .and_hms_opt(11, 30, 0)
+            .unwrap()
+            .and_local_timezone(Local)
+            .unwrap();
+        crate::archive_local_usage(&state, horizon);
+        let archive = state.parser.archive().unwrap();
+        assert_eq!(archive.frontier("local:claude").unwrap().hour, 10);
+
+        // Hour 10 is archived already: the archive is up to date for 11:30.
+        assert!(state.parser.set_claude_roots(vec![root(&a), root(&b)]));
+        crate::archive_local_usage(&state, horizon);
+        let keys = [root(&a).key(), root(&b).key()];
+        assert_eq!(archive.plan_claude_roots(&keys), Ok(None), "b was folded");
+        let total = get_provider_data(&state.parser, "claude", "day", -1)
+            .unwrap()
+            .total_tokens;
+        assert_eq!(total, 1010 + 4010);
     }
 
     #[test]

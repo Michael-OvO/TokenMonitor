@@ -532,6 +532,9 @@ async fn sample(state: &AppState, first: bool, cursor_changed: bool) -> Sampled 
         clear_all |= crate::models::set_model_display_overrides(
             crate::usage::kimi_parser::kimi_model_display_names(),
         );
+        // Claude roots added since the last sample: their archived hours are
+        // folded in first, so the views computed next count them.
+        clear_all |= crate::reconcile_claude_roots(state) == Ok(true);
         // Before the sweep: all that was logged before it, the sweep sees.
         let swept_at = Local::now();
         let requested = state.refresh.full_sweep.swap(false, Ordering::SeqCst);
@@ -1472,6 +1475,47 @@ mod tests {
         skip_other_sources(&archive, now);
         assert!(archive_after_sample(&st, generation).await);
         assert_eq!(archived(), 1, "a later sample's slot archives it");
+    }
+
+    #[tokio::test]
+    async fn a_claude_root_added_is_folded_at_the_next_sample() {
+        use crate::usage::integrations::{ClaudeRoot, ClaudeRootKind};
+        let dir = TempDir::new().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        let logged = Local::now() - chrono::TimeDelta::hours(2);
+        append(
+            &a.join("session.jsonl"),
+            &model_line_at("claude-sonnet-4-6-20260301", 1_000, logged),
+        );
+        append(
+            &b.join("session.jsonl"),
+            &model_line_at("claude-sonnet-4-6-20260301", 4_000, logged),
+        );
+        let st = claude_state(&a, dir.path()).await;
+        let archive = claude_only_archive(&st, dir.path());
+        let generation = run_cycle(None, &st, true).await;
+        let now = Local::now();
+        put(&st.refresh.swept, (generation, now));
+        skip_other_sources(&archive, now);
+        assert!(archive_after_sample(&st, generation).await);
+        let tokens = || -> u64 {
+            archive
+                .read_raw("local:claude")
+                .iter()
+                .map(|r| r.input_tokens)
+                .sum()
+        };
+        assert_eq!(tokens(), 1_000);
+
+        let roots = vec![
+            ClaudeRoot::new(a.clone(), ClaudeRootKind::Root),
+            ClaudeRoot::new(b.clone(), ClaudeRootKind::Root),
+        ];
+        assert!(st.parser.set_claude_roots(roots.clone()));
+        run_cycle(None, &st, false).await;
+        assert_eq!(tokens(), 5_000, "folded before the cycle's views");
+        let keys: Vec<String> = roots.iter().map(ClaudeRoot::key).collect();
+        assert_eq!(archive.plan_claude_roots(&keys), Ok(None));
     }
 
     #[test]

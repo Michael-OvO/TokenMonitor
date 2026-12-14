@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime};
 
 use super::antigravity_parser::parse_antigravity_conversation;
@@ -1222,7 +1222,15 @@ const MAX_PAYLOAD_CACHE_ENTRIES: usize = 256;
 const MAX_FILE_CACHE_ENTRIES: usize = 4096;
 
 pub struct UsageParser {
-    integrations: Vec<UsageIntegrationConfig>,
+    /// Replaced whole when the Claude roots change ([`UsageParser::set_claude_roots`]);
+    /// a load takes one snapshot and reads only it.
+    integrations: RwLock<Arc<Vec<UsageIntegrationConfig>>>,
+    /// Bumped when the Claude roots change. Like the Cursor remote generation,
+    /// a load or payload built across a change is not cached.
+    claude_roots_generation: AtomicU64,
+    /// Bumped when hours of Claude roots are folded into the archive: what
+    /// was built from the archive before is stale.
+    claude_archive_generation: AtomicU64,
     cache: Mutex<HashMap<String, PayloadCacheEntry>>,
     file_cache: Mutex<HashMap<String, CachedFileEntries>>,
     /// Quiet files' parses kept between launches (Claude and Codex logs).
@@ -1247,7 +1255,7 @@ pub struct UsageParser {
     cursor_remote_ttl_secs: AtomicU64,
     /// Bumped whenever the Cursor remote data changes. A compute that saw it
     /// move built from a superseded snapshot and must not be cached; see
-    /// [`UsageParser::store_cache_at_cursor_generation`].
+    /// [`UsageParser::store_cache_at_generation`].
     cursor_remote_generation: AtomicU64,
     /// Earliest entry date per provider string, cached so `has_entries_before`
     /// answers in O(1) instead of re-scanning every session file per query.
@@ -1534,7 +1542,9 @@ fn usage_integration_configs_with_overrides(
 impl UsageParser {
     fn from_integrations(integrations: Vec<UsageIntegrationConfig>) -> Self {
         Self {
-            integrations,
+            integrations: RwLock::new(Arc::new(integrations)),
+            claude_roots_generation: AtomicU64::new(0),
+            claude_archive_generation: AtomicU64::new(0),
             cache: Mutex::new(HashMap::new()),
             file_cache: Mutex::new(HashMap::new()),
             parse_store: Mutex::new(None),
@@ -1713,7 +1723,7 @@ impl UsageParser {
 
     /// Current Cursor remote data generation. Read it before building
     /// anything from the Cursor cache, then pass it to
-    /// [`Self::store_cache_at_cursor_generation`].
+    /// [`Self::store_cache_at_generation`].
     pub(crate) fn cursor_remote_generation(&self) -> u64 {
         self.cursor_remote_generation.load(Ordering::SeqCst)
     }
@@ -1865,16 +1875,95 @@ impl UsageParser {
         ))
     }
 
-    fn integration_config(&self, id: UsageIntegrationId) -> Option<&UsageIntegrationConfig> {
-        self.integrations.iter().find(|config| config.id == id)
+    fn integrations(&self) -> Arc<Vec<UsageIntegrationConfig>> {
+        self.integrations
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    fn integration_config(&self, id: UsageIntegrationId) -> Option<UsageIntegrationConfig> {
+        self.integrations()
+            .iter()
+            .find(|config| config.id == id)
+            .cloned()
     }
 
     /// Return the Codex sessions directory path.
-    pub fn codex_dir(&self) -> &Path {
+    pub fn codex_dir(&self) -> PathBuf {
         self.integration_config(UsageIntegrationId::Codex)
-            .and_then(|config| config.roots.first())
-            .map(PathBuf::as_path)
+            .and_then(|config| config.roots.first().cloned())
             .expect("codex integration should always have a primary root")
+    }
+
+    /// The Claude roots in use, in load order.
+    pub(crate) fn claude_roots(&self) -> Arc<[ClaudeRoot]> {
+        self.integration_config(UsageIntegrationId::Claude)
+            .map(|config| config.claude_roots)
+            .unwrap_or_default()
+    }
+
+    /// Read the Claude roots from `roots` from now on. Returns whether they
+    /// changed; if so, everything built from the old ones is dropped: the
+    /// merged loads, the earliest dates and the payloads (the caller drops the
+    /// view cache on disk). Not the file parses or the archive, which stay
+    /// valid.
+    pub(crate) fn set_claude_roots(&self, roots: Vec<ClaudeRoot>) -> bool {
+        {
+            let mut integrations = self.integrations.write().unwrap_or_else(|p| p.into_inner());
+            let Some(at) = integrations
+                .iter()
+                .position(|config| config.id == UsageIntegrationId::Claude)
+            else {
+                return false;
+            };
+            if *integrations[at].claude_roots == *roots {
+                return false;
+            }
+            let mut next = (**integrations).clone();
+            next[at] = UsageIntegrationConfig::claude(roots);
+            *integrations = Arc::new(next);
+            self.claude_roots_generation.fetch_add(1, Ordering::SeqCst);
+        }
+        if let Ok(mut states) = self.merge_states.lock() {
+            states.retain(|(id, _), _| *id != UsageIntegrationId::Claude);
+        }
+        if let Ok(mut c) = self.earliest_date_cache.lock() {
+            c.clear();
+        }
+        self.clear_entries_for(&[UsageIntegrationId::Claude]);
+        if let Ok(mut changes) = self.log_changes.lock() {
+            *changes.entry(UsageIntegrationId::Claude).or_default() += 1;
+        }
+        self.clear_payload_cache();
+        true
+    }
+
+    /// Moves with each change of the Claude roots.
+    pub(crate) fn claude_roots_generation(&self) -> u64 {
+        self.claude_roots_generation.load(Ordering::SeqCst)
+    }
+
+    /// The generation a load or payload is built at: it moves with the Cursor
+    /// remote data, with the Claude roots and with a fold of their hours. Read it before building, and
+    /// store only while it is unchanged.
+    pub(crate) fn snapshot_generation(&self) -> u64 {
+        self.cursor_remote_generation()
+            .wrapping_add(self.claude_roots_generation.load(Ordering::SeqCst))
+            .wrapping_add(self.claude_archive_generation.load(Ordering::SeqCst))
+    }
+
+    /// Hours of Claude roots were folded into the archive: drop what was
+    /// built from it, and let no load or payload begun before be cached.
+    /// The caller drops the view cache on disk.
+    pub(crate) fn note_claude_archive_change(&self) {
+        self.claude_archive_generation
+            .fetch_add(1, Ordering::SeqCst);
+        self.clear_entries_for(&[UsageIntegrationId::Claude]);
+        if let Ok(mut changes) = self.log_changes.lock() {
+            *changes.entry(UsageIntegrationId::Claude).or_default() += 1;
+        }
+        self.clear_payload_cache();
     }
 
     /// Create with explicit directories for both providers (for testing).
@@ -2092,10 +2181,10 @@ impl UsageParser {
             *used_at = Instant::now();
             return cached.clone();
         }
-        let cursor_generation = self.cursor_remote_generation();
+        let generation = self.snapshot_generation();
         let loaded = load();
         let mut cache = self.entries_cache.lock().unwrap();
-        if self.cursor_remote_generation() == cursor_generation {
+        if self.snapshot_generation() == generation {
             cache.insert(key, (Instant::now(), loaded.clone()));
         }
         loaded
@@ -2175,7 +2264,7 @@ impl UsageParser {
         for (cache_key, entry) in listed {
             let swept = self
                 .listed_root(&cache_key)
-                .and_then(|(config, root)| sweep_root(root, &entry, config.file_kind(), full));
+                .and_then(|(config, root)| sweep_root(&root, &entry, config.file_kind(), full));
             match swept {
                 None => scan.dropped.push(cache_key),
                 Some(None) => {}
@@ -2316,7 +2405,7 @@ impl UsageParser {
             .and_then(|key| self.listed_root(key))
             .map(|(config, _)| config.id);
         let mut changes = self.log_changes.lock().unwrap_or_else(|p| p.into_inner());
-        for config in &self.integrations {
+        for config in self.integrations().iter() {
             if owner.is_none_or(|id| id == config.id) {
                 *changes.entry(config.id).or_default() += 1;
             }
@@ -2324,13 +2413,13 @@ impl UsageParser {
     }
 
     /// The integration whose root is listed as `root_key`, and that root.
-    fn listed_root(&self, root_key: &str) -> Option<(&UsageIntegrationConfig, &Path)> {
-        self.integrations.iter().find_map(|config| {
+    fn listed_root(&self, root_key: &str) -> Option<(UsageIntegrationConfig, PathBuf)> {
+        self.integrations().iter().find_map(|config| {
             config
                 .roots
                 .iter()
                 .find(|root| path_to_string(root) == root_key)
-                .map(|root| (config, root.as_path()))
+                .map(|root| (config.clone(), root.clone()))
         })
     }
 
@@ -2372,16 +2461,16 @@ impl UsageParser {
     /// a superseded snapshot and is dropped (returns `false`). The check runs
     /// under the cache lock, and a change bumps the generation before its
     /// completion clears this cache, so no stale payload can outlive it.
-    pub(crate) fn store_cache_at_cursor_generation(
+    pub(crate) fn store_cache_at_generation(
         &self,
         key: &str,
         payload: UsagePayload,
-        cursor_generation: u64,
+        generation: u64,
     ) -> bool {
         let Ok(mut c) = self.cache.lock() else {
             return false;
         };
-        if self.cursor_remote_generation() != cursor_generation {
+        if self.snapshot_generation() != generation {
             return false;
         }
         let ttl_secs = self.payload_ttl_secs.load(Ordering::SeqCst);
@@ -2537,6 +2626,20 @@ impl UsageParser {
         config: &UsageIntegrationConfig,
         since: Option<NaiveDate>,
     ) -> RootedLoad {
+        self.load_rooted(config, since, true).0
+    }
+
+    /// [`Self::load_integration_entries_with_roots`]; with `keep` false the
+    /// merge starts afresh and is not kept for the next load (a one-off set
+    /// of roots). Also returns, per root, how many rows the merge held when
+    /// that root's first file came: with a fresh merge, the rows from there
+    /// on were first added by that root or a later one.
+    fn load_rooted(
+        &self,
+        config: &UsageIntegrationConfig,
+        since: Option<NaiveDate>,
+        keep: bool,
+    ) -> (RootedLoad, Vec<Option<usize>>) {
         let mut change_events = Vec::new();
         let mut reports = Vec::new();
         let mut processed_change_keys = HashMap::new();
@@ -2870,11 +2973,14 @@ impl UsageParser {
             .filter(|(_, loaded)| loaded.opened || loaded.from_cache)
             .collect();
         let state_key = (config.id, since);
-        let kept = self
-            .merge_states
-            .lock()
-            .ok()
-            .and_then(|mut states| states.remove(&state_key));
+        let kept = keep
+            .then(|| {
+                self.merge_states
+                    .lock()
+                    .ok()
+                    .and_then(|mut states| states.remove(&state_key))
+            })
+            .flatten();
         let mut state = kept
             .filter(|state| state.extends_to(&loads, reports.len()))
             .unwrap_or_else(|| {
@@ -2885,8 +2991,12 @@ impl UsageParser {
                 }
                 state
             });
+        let mut first_rows: Vec<Option<usize>> = vec![None; reports.len()];
         for (report_idx, loaded) in &loads {
             let report_idx = *report_idx;
+            if first_rows[report_idx].is_none() {
+                first_rows[report_idx] = Some(state.entries.len());
+            }
             // Change events are few, and a file's are not append-stable (a
             // pending edit's estimate is replaced once its result is logged):
             // they are merged again every time.
@@ -2961,8 +3071,10 @@ impl UsageParser {
                 .collect()
         });
         state.used_at = Instant::now();
-        if let Ok(mut states) = self.merge_states.lock() {
-            states.insert(state_key, state);
+        if keep {
+            if let Ok(mut states) = self.merge_states.lock() {
+                states.insert(state_key, state);
+            }
         }
         tracing::debug!(
             "[PROFILE] {}: TOTAL={:?} entries={} change_events={}",
@@ -2972,14 +3084,69 @@ impl UsageParser {
             change_events.len(),
         );
 
-        (entries, change_events, reports, entry_roots)
+        ((entries, change_events, reports, entry_roots), first_rows)
     }
 
+    /// Log rows of the Claude roots `fold` names (by key, each with the last
+    /// hour already archived of it, if any), from the hour after that to
+    /// `frontier`, for [`super::archive::ArchiveManager::fold_claude`]. Each
+    /// counted once, as a load counts it: the other roots in `roots` are
+    /// merged first, and a row they hold too stays theirs.
+    pub(crate) fn claude_fold_rows(
+        &self,
+        roots: &[ClaudeRoot],
+        fold: &[(String, Option<super::archive::ArchiveFrontier>)],
+        frontier: super::archive::ArchiveFrontier,
+    ) -> Vec<ParsedEntry> {
+        let folded = |root: &ClaudeRoot| fold.iter().position(|(key, _)| *key == root.key());
+        let (mut ordered, new): (Vec<ClaudeRoot>, Vec<ClaudeRoot>) = roots
+            .iter()
+            .cloned()
+            .partition(|root| folded(root).is_none());
+        let held = ordered.len();
+        ordered.extend(new);
+        let config = UsageIntegrationConfig::claude(ordered.clone());
+        let ((entries, _, _, entry_roots), first_rows) = self.load_rooted(&config, None, false);
+        let Some(entry_roots) = entry_roots else {
+            return Vec::new();
+        };
+        let split = first_rows[held..]
+            .iter()
+            .flatten()
+            .min()
+            .copied()
+            .unwrap_or(entries.len());
+        entries
+            .into_iter()
+            .zip(entry_roots)
+            .skip(split)
+            .filter_map(|(entry, root)| {
+                let root = &ordered[usize::from(root?)];
+                let (_, after) = &fold[folded(root)?];
+                let (date, hour) = (entry.timestamp.date_naive(), entry.timestamp.hour() as u8);
+                let owed = frontier.covers(date, hour)
+                    && after.is_none_or(|after| !after.covers(date, hour));
+                owed.then_some(entry)
+            })
+            .collect()
+    }
+
+    #[cfg(test)]
     fn load_claude_entries_with_debug(&self, since: Option<NaiveDate>) -> RootedLoad {
+        self.load_claude_entries_and_roots(since).0
+    }
+
+    /// The Claude load, with the roots its row indices refer to: one snapshot,
+    /// so a change of roots meanwhile cannot misname the rows.
+    fn load_claude_entries_and_roots(
+        &self,
+        since: Option<NaiveDate>,
+    ) -> (RootedLoad, Arc<[ClaudeRoot]>) {
         let config = self
             .integration_config(UsageIntegrationId::Claude)
             .expect("claude integration should be configured");
-        self.load_integration_entries_with_roots(config, since)
+        let load = self.load_integration_entries_with_roots(&config, since);
+        (load, config.claude_roots)
     }
 
     fn load_codex_entries_with_debug(
@@ -2990,7 +3157,7 @@ impl UsageParser {
             .integration_config(UsageIntegrationId::Codex)
             .expect("codex integration should be configured");
         let (entries, change_events, mut reports) =
-            self.load_integration_entries_with_debug(config, since);
+            self.load_integration_entries_with_debug(&config, since);
         let report = reports.pop().unwrap_or_default();
         (entries, change_events, report)
     }
@@ -3003,7 +3170,7 @@ impl UsageParser {
             .integration_config(UsageIntegrationId::Kimi)
             .expect("kimi integration should be configured");
         let (entries, change_events, mut reports) =
-            self.load_integration_entries_with_debug(config, since);
+            self.load_integration_entries_with_debug(&config, since);
         let report = reports.pop().unwrap_or_default();
         (entries, change_events, report)
     }
@@ -3019,7 +3186,7 @@ impl UsageParser {
         // are cached like the other providers' logs, and revalidated only by
         // the sweep.
         let (mut entries, _change_events, reports) =
-            self.load_integration_entries_with_debug(config, since);
+            self.load_integration_entries_with_debug(&config, since);
         entries.sort_by_key(|entry| entry.timestamp);
         (entries, reports.into_iter().next().unwrap_or_default())
     }
@@ -3192,8 +3359,13 @@ impl UsageParser {
         };
 
         // Load live entries from source JSONL files.
+        let mut claude_roots: Arc<[ClaudeRoot]> = Arc::default();
         let (live, change_events, reports, live_roots) = match integration_id {
-            UsageIntegrationId::Claude => self.load_claude_entries_with_debug(since),
+            UsageIntegrationId::Claude => {
+                let (load, roots) = self.load_claude_entries_and_roots(since);
+                claude_roots = roots;
+                load
+            }
             UsageIntegrationId::Codex => {
                 let (entries, change_events, report) = self.load_codex_entries_with_debug(since);
                 (entries, change_events, vec![report], None)
@@ -3211,18 +3383,13 @@ impl UsageParser {
                     .integration_config(integration_id)
                     .expect("integration should be configured");
                 let (entries, change_events, reports) =
-                    self.load_integration_entries_with_debug(config, since);
+                    self.load_integration_entries_with_debug(&config, since);
                 (entries, change_events, reports, None)
             }
         };
-        let claude_roots = live_roots
-            .is_some()
-            .then(|| {
-                self.integration_config(integration_id)
-                    .map(|config| config.claude_roots.clone())
-            })
-            .flatten()
-            .unwrap_or_default();
+        if live_roots.is_none() {
+            claude_roots = Arc::default();
+        }
 
         let mut entries = Vec::new();
         let split =
@@ -3317,7 +3484,7 @@ impl UsageParser {
             .copied()
             .filter_map(|integration_id| {
                 self.integration_config(integration_id)
-                    .and_then(|config| self.integration_earliest_date(config))
+                    .and_then(|config| self.integration_earliest_date(&config))
             })
             .min()
     }
@@ -6703,6 +6870,134 @@ mod tests {
         );
     }
 
+    fn fold_hashes(rows: &[ParsedEntry]) -> Vec<String> {
+        let mut hashes: Vec<String> = rows
+            .iter()
+            .map(|e| e.unique_hash.as_deref().unwrap_or_default().to_string())
+            .collect();
+        hashes.sort();
+        hashes
+    }
+
+    fn far_frontier() -> super::super::archive::ArchiveFrontier {
+        super::super::archive::ArchiveFrontier {
+            date: NaiveDate::from_ymd_opt(2030, 1, 1).unwrap(),
+            hour: 0,
+        }
+    }
+
+    #[test]
+    fn a_fold_takes_each_row_the_held_roots_lack_once() {
+        let (a, b, c) = (
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+        );
+        let codex = TempDir::new().unwrap();
+        write_file(
+            &a.path().join("a.jsonl"),
+            &(claude_root_line("msg_1", 1, 10)
+                + &claude_root_line("msg_3", 3, 10)
+                + &claude_root_line("msg_4", 4, 50)),
+        );
+        // msg_3 replaces a's copy and msg_4 loses to it: both counted as a's.
+        write_file(
+            &b.path().join("b.jsonl"),
+            &(claude_root_line("msg_2", 2, 20)
+                + &claude_root_line("msg_3", 3, 50)
+                + &claude_root_line("msg_4", 4, 10)),
+        );
+        // Added with b: msg_2 is in both, once; c's longer copy wins.
+        write_file(
+            &c.path().join("c.jsonl"),
+            &(claude_root_line("msg_2", 2, 25) + &claude_root_line("msg_5", 5, 30)),
+        );
+        let roots: Vec<ClaudeRoot> = [&a, &b, &c]
+            .iter()
+            .map(|dir| ClaudeRoot::new(dir.path().to_path_buf(), ClaudeRootKind::Root))
+            .collect();
+        let parser = UsageParser::with_claude_roots(roots.clone(), codex.path().to_path_buf());
+        let fold = vec![(roots[1].key(), None), (roots[2].key(), None)];
+        let rows = parser.claude_fold_rows(&roots, &fold, far_frontier());
+        assert_eq!(fold_hashes(&rows), ["msg_2:req_msg_2", "msg_5:req_msg_5"]);
+        assert_eq!(rows.iter().map(|e| e.output_tokens).sum::<u64>(), 25 + 30);
+
+        // Only the hours after the last one archived with the root, up to the
+        // frontier.
+        let frontier = far_frontier();
+        let after_all = vec![
+            (roots[1].key(), Some(frontier)),
+            (roots[2].key(), Some(frontier)),
+        ];
+        assert!(parser
+            .claude_fold_rows(&roots, &after_all, frontier)
+            .is_empty());
+        let early = super::super::archive::ArchiveFrontier {
+            date: NaiveDate::from_ymd_opt(2026, 3, 20).unwrap(),
+            hour: 0,
+        };
+        assert!(parser.claude_fold_rows(&roots, &fold, early).is_empty());
+        // Nothing kept for the next load.
+        assert!(parser.merge_states.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_fold_leaves_out_requests_the_headless_ledger_counted() {
+        let otel = TempDir::new().unwrap();
+        let sessions = TempDir::new().unwrap();
+        let codex = TempDir::new().unwrap();
+        write_file(
+            &otel.path().join("claude-otel-2026-03-15.jsonl"),
+            r#"{"type":"assistant","timestamp":"2026-03-15T12:00:01Z","sessionId":"x","requestId":"req_A","isSidechain":false,"message":{"id":"otel","model":"claude-opus-5-5","usage":{"input_tokens":1000,"output_tokens":0}}}"#,
+        );
+        fs::create_dir_all(sessions.path().join("proj")).unwrap();
+        write_file(
+            &sessions.path().join("proj").join("s1.jsonl"),
+            &[
+                r#"{"type":"assistant","timestamp":"2026-03-15T12:00:00Z","requestId":"req_A","message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":1000,"output_tokens":0}}}"#,
+                r#"{"type":"assistant","timestamp":"2026-03-15T12:05:00Z","requestId":"req_B","message":{"id":"msg_2","model":"claude-opus-5-5","usage":{"input_tokens":500,"output_tokens":0}}}"#,
+            ]
+            .join("\n"),
+        );
+        let roots = vec![
+            ClaudeRoot::new(otel.path().to_path_buf(), ClaudeRootKind::Headless),
+            ClaudeRoot::new(sessions.path().to_path_buf(), ClaudeRootKind::Root),
+        ];
+        let parser = UsageParser::with_claude_roots(roots.clone(), codex.path().to_path_buf());
+        let rows = parser.claude_fold_rows(&roots, &[(roots[1].key(), None)], far_frontier());
+        assert_eq!(fold_hashes(&rows), ["msg_2:req_B"]);
+    }
+
+    #[test]
+    fn new_claude_roots_drop_what_was_built_from_the_old_ones() {
+        let (a, b) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let codex = TempDir::new().unwrap();
+        write_file(&a.path().join("a.jsonl"), &claude_root_line("msg_1", 1, 10));
+        write_file(&b.path().join("b.jsonl"), &claude_root_line("msg_2", 2, 20));
+        let root = |dir: &TempDir| ClaudeRoot::new(dir.path().to_path_buf(), ClaudeRootKind::Root);
+        let parser = UsageParser::with_claude_roots(vec![root(&a)], codex.path().to_path_buf());
+        assert_eq!(rows_with_roots(&parser).len(), 1);
+        let loaded = parser.load_entries_cached("claude", None);
+        assert_eq!(loaded.entries.len(), 1);
+
+        let before = parser.snapshot_generation();
+        let version = parser.data_version("claude");
+        assert!(!parser.set_claude_roots(vec![root(&a)]), "the same roots");
+        assert_eq!(parser.snapshot_generation(), before);
+        assert!(parser.set_claude_roots(vec![root(&a), root(&b)]));
+        assert_ne!(parser.snapshot_generation(), before);
+        assert_ne!(parser.data_version("claude"), version);
+        assert_eq!(parser.load_entries_cached("claude", None).entries.len(), 2);
+        assert_eq!(rows_with_roots(&parser).len(), 2);
+        // A payload built before the change is not stored after it.
+        assert!(!parser.store_cache_at_generation("k", UsagePayload::default(), before));
+        assert!(parser.check_cache("k").is_none());
+        // A name alone is a change too: the rows are named by it.
+        let mut named = root(&b);
+        named.alias = Some("Work".into());
+        assert!(parser.set_claude_roots(vec![root(&a), named]));
+    }
+
     #[test]
     fn a_session_log_row_takes_the_root_of_the_headless_row_it_replaces() {
         let otel = TempDir::new().unwrap();
@@ -8169,11 +8464,7 @@ mod cursor_remote_cache_tests {
 
         let generation = parser.cursor_remote_generation();
         assert!(!parser.store_cursor_remote(vec![make_cursor_entry(jun1)], Some(jun1)));
-        assert!(parser.store_cache_at_cursor_generation(
-            "view",
-            UsagePayload::default(),
-            generation
-        ));
+        assert!(parser.store_cache_at_generation("view", UsagePayload::default(), generation));
         assert!(parser.check_cache("view").is_some());
 
         // New data lands mid-compute; the completion clears, then the
@@ -8181,11 +8472,7 @@ mod cursor_remote_cache_tests {
         let generation = parser.cursor_remote_generation();
         assert!(parser.store_cursor_remote(vec![make_cursor_entry_with_input(jun1, 9)], Some(jun1)));
         parser.clear_payload_cache();
-        assert!(!parser.store_cache_at_cursor_generation(
-            "view",
-            UsagePayload::default(),
-            generation
-        ));
+        assert!(!parser.store_cache_at_generation("view", UsagePayload::default(), generation));
         assert!(parser.check_cache("view").is_none());
 
         // Widening and clearing replace the snapshot too.

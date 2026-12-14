@@ -30,13 +30,19 @@ import {
 } from "../window/sizing.js";
 import { setCurrency } from "../utils/format.js";
 import { logger } from "../utils/logger.js";
-import { isLinux } from "../utils/platform.js";
+import { isLinux, isWindows } from "../utils/platform.js";
 import {
   DEFAULT_LANGUAGE,
   SUPPORTED_LANGUAGES,
   type LanguageSetting,
 } from "../i18n/locale.js";
 export type ClaudePlanTier = "Free" | "Pro" | "Max5x" | "Max20x" | "Custom";
+
+/** A Claude Code config directory added in Settings, counted as a root of its own. */
+export interface ClaudeExtraDir {
+  path: string;
+  alias?: string;
+}
 
 export interface Settings {
   theme: "light" | "dark" | "system";
@@ -62,6 +68,8 @@ export interface Settings {
   displayScale: DisplayScaleSetting;
   floatBall: boolean;
   sshHosts: SshHostConfig[];
+  /** Claude config directories counted besides `CLAUDE_CONFIG_DIR` or the defaults. */
+  claudeExtraDirs: ClaudeExtraDir[];
   remoteDeviceIncludes: RemoteDeviceIncludeConfig[];
   debugLogging: boolean;
   /**
@@ -203,6 +211,7 @@ const DEFAULTS: Settings = {
   displayScale: DEFAULT_DISPLAY_SCALE,
   floatBall: false,
   sshHosts: [],
+  claudeExtraDirs: [],
   remoteDeviceIncludes: [],
   debugLogging: false,
   rateLimitsEnabled: false,
@@ -354,6 +363,43 @@ export function resolveVisibleProvider(
   const requested = isUsageProvider(provider) ? provider : DEFAULTS.defaultProvider;
   if (headerTabs[requested].enabled) return requested;
   return getVisibleHeaderProviders(headerTabs)[0] ?? HEADER_TAB_ORDER[0] ?? DEFAULTS.defaultProvider;
+}
+
+/**
+ * One spelling per Claude directory, as Rust compares them: separators
+ * unified and case folded on Windows, trailing separators dropped, and a last
+ * `projects` segment dropped (a config directory and its `projects` are one).
+ */
+export function claudeDirKey(path: string, windows = isWindows()): string {
+  let key = path.trim();
+  if (windows) key = key.replace(/\//g, "\\").toLowerCase();
+  const sep = windows ? "\\" : "/";
+  const trimEnd = (s: string) => {
+    let end = s.length;
+    while (end > 1 && s[end - 1] === sep) end -= 1;
+    return s.slice(0, end);
+  };
+  key = trimEnd(key);
+  const last = key.lastIndexOf(sep);
+  if (last >= 0 && key.slice(last + 1) === "projects") key = trimEnd(key.slice(0, last));
+  return key;
+}
+
+export function normalizeClaudeExtraDirs(value: unknown): ClaudeExtraDir[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const dirs: ClaudeExtraDir[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as Record<string, unknown>;
+    const path = typeof raw.path === "string" ? raw.path.trim() : "";
+    const key = claudeDirKey(path);
+    if (!path || seen.has(key)) continue;
+    seen.add(key);
+    const alias = typeof raw.alias === "string" ? raw.alias.trim() : "";
+    dirs.push(alias ? { path, alias } : { path });
+  }
+  return dirs;
 }
 
 function normalizeSshHosts(value: unknown): SshHostConfig[] {
@@ -510,6 +556,7 @@ export function normalizeSettings(saved?: Partial<Settings> | null): Settings {
     ),
     floatBall: normalizeBoolean(saved?.floatBall, DEFAULTS.floatBall),
     sshHosts: normalizeSshHosts(saved?.sshHosts),
+    claudeExtraDirs: normalizeClaudeExtraDirs(saved?.claudeExtraDirs),
     remoteDeviceIncludes: normalizeRemoteDeviceIncludes(saved?.remoteDeviceIncludes),
     debugLogging: normalizeBoolean(saved?.debugLogging, DEFAULTS.debugLogging),
     rateLimitsEnabled: normalizeBoolean(saved?.rateLimitsEnabled, DEFAULTS.rateLimitsEnabled),
@@ -732,6 +779,8 @@ export async function setLastWindowHeight(height: number): Promise<void> {
   }
 }
 
+let claudeDirsSent: Promise<void> = Promise.resolve();
+
 export async function updateSetting<K extends keyof Settings>(
   key: K,
   value: Settings[K],
@@ -750,6 +799,18 @@ export async function updateSetting<K extends keyof Settings>(
     invoke("set_currency", { code: updated.currency }).catch((error) =>
       logger.warn("settings", `set_currency failed: ${error}`),
     );
+  }
+
+  // Rust reads the saved list at launch; a change applies at once, in the
+  // order made (each send waits for the one before, failed or not).
+  if (key === "claudeExtraDirs") {
+    const dirs = updated.claudeExtraDirs;
+    const sent = claudeDirsSent.then(() => invoke("set_claude_extra_dirs", { dirs }));
+    claudeDirsSent = sent.then(
+      () => undefined,
+      () => undefined,
+    );
+    await sent.catch((error) => logger.warn("settings", `set_claude_extra_dirs failed: ${error}`));
   }
 
   if (key === "weekStart" || key === "rollingPeriods") {

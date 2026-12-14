@@ -333,6 +333,23 @@ pub fn claude_desktop_cli_root() -> Option<PathBuf> {
     base.map(|d| d.join("Claude").join("claude-code"))
 }
 
+/// The Claude projects root of a config directory the user added in Settings
+/// (Settings → Integrations → Claude directories): `<dir>/projects`, or `dir`
+/// itself when it already is one. Only absolute paths, so nothing resolves
+/// against the app's working directory. These roots are known only at run
+/// time, so `accessed_paths` cannot list them.
+pub fn claude_extra_project_root(dir: &str) -> Option<PathBuf> {
+    let dir = PathBuf::from(dir.trim());
+    if dir.as_os_str().is_empty() || !dir.is_absolute() {
+        return None;
+    }
+    if dir.file_name().is_some_and(|name| name == "projects") {
+        Some(dir)
+    } else {
+        Some(dir.join("projects"))
+    }
+}
+
 /// Must match `identifier` in `tauri.conf.json` (checked by a test).
 pub const APP_IDENTIFIER: &str = "com.tokenmonitor.app";
 

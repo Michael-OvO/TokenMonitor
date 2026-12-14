@@ -605,6 +605,9 @@ describe("shallowPayloadEqual", () => {
     expect(shallowPayloadEqual(a, makePayload({ profile_stats: [profile(1), profile(2)] }))).toBe(true);
     expect(shallowPayloadEqual(a, makePayload({ profile_stats: [profile(1), profile(3)] }))).toBe(false);
     expect(shallowPayloadEqual(a, makePayload({ profile_stats: null }))).toBe(false);
+    // The same row moved to another directory (shown on hover).
+    const moved = { ...profile(1), paths: ["/home/u/AccountB2"] };
+    expect(shallowPayloadEqual(a, makePayload({ profile_stats: [moved, profile(2)] }))).toBe(false);
   });
 });
 
