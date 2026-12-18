@@ -1,7 +1,7 @@
 //! Parser for Google Antigravity conversations.
 //!
 //! Antigravity stores each conversation as an SQLite database,
-//! `~/.gemini/antigravity/conversations/<uuid>.db`. Two tables matter:
+//! `~/.gemini/antigravity{,-ide,-cli}/conversations/<uuid>.db`. Two tables matter:
 //!
 //! - `gen_metadata.data`: one protobuf per model call. Field 1 is the chat
 //!   model metadata; inside it field 4 is the usage message and field 19 the
