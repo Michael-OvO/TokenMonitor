@@ -151,6 +151,14 @@ describe("resetTimelineLayout", () => {
     expect(layout.markers[1].leftPct).toBeCloseTo(4 + (33 / 35) * 92, 6);
   });
 
+  it("stops counting a reset once it has expired, even before the next probe", () => {
+    // The last probe listed two; one expired since.
+    const layout = resetTimelineLayout(resets([-7, 7]), NOW)!;
+    expect(layout.available).toBe(1);
+    expect(layout.markers).toHaveLength(1);
+    expect(resetTimelineLayout(resets([-1], 1), NOW)!.available).toBe(0);
+  });
+
   it("flags resets expiring within three days", () => {
     const layout = resetTimelineLayout(resets([2, 10]), NOW)!;
     expect(layout.markers.map((m) => m.urgent)).toEqual([true, false]);
@@ -179,8 +187,9 @@ describe("resetTimelineLayout", () => {
     expect(resetTimelineLayout(resets([-1]), NOW)!.nextLeftLabel).toBeNull();
   });
 
-  it("ignores expired resets but keeps the provider's count", () => {
-    const layout = resetTimelineLayout(resets([-1, 5], 2), NOW)!;
+  it("trusts the provider's count for resets it did not list", () => {
+    // Three available, two listed, one of those expired since the probe.
+    const layout = resetTimelineLayout(resets([-1, 5], 3), NOW)!;
     expect(layout.markers).toHaveLength(1);
     expect(layout.available).toBe(2);
   });
