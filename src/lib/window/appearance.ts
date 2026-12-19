@@ -18,9 +18,8 @@ export async function syncNativeWindowTheme(theme: ThemePreference): Promise<voi
 /**
  * Apply or remove native window visual effects (vibrancy/blur).
  *
- * - macOS: uses NSVisualEffectView with `hudWindow` material.
- *   On macOS Tahoe (26+), the system automatically renders this with
- *   Liquid Glass aesthetics.
+ * - macOS: uses NSVisualEffectView with the `menu` material, the one the
+ *   system's own menu-bar extras (Battery, Wi-Fi, Control Center) draw.
  * - Windows 11: uses Mica for a subtle system-matched glass.
  * - Windows 10: uses Acrylic blur.
  * - Linux: noop (Tauri silently ignores unsupported effects).
@@ -37,7 +36,7 @@ export async function setNativeGlassEffect(enabled: boolean): Promise<void> {
 
   if (isMacOS()) {
     await win.setEffects({
-      effects: [Effect.HudWindow],
+      effects: [Effect.Menu],
       state: EffectState.Active,
       radius: WINDOW_CORNER_RADIUS,
     });

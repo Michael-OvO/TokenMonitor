@@ -75,7 +75,7 @@
     background: none;
     border: none;
     color: var(--t4);
-    cursor: pointer;
+    cursor: var(--cursor-action);
     padding: 4px;
     border-radius: 4px;
     display: flex;

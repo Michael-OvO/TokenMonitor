@@ -112,7 +112,7 @@
     padding: 0;
     background: none;
     border: none;
-    cursor: pointer;
+    cursor: var(--cursor-action);
     color: var(--accent, #6366f1);
     font: 500 var(--fs-label)/1 var(--font-ui);
   }

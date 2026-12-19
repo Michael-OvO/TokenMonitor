@@ -289,7 +289,7 @@
     gap: 4px;
     background: none;
     border: none;
-    cursor: pointer;
+    cursor: var(--cursor-action);
     color: var(--t1);
     font: 600 var(--fs-strong)/1 var(--font-ui);
     padding: 0;
@@ -340,7 +340,7 @@
     align-items: center;
     justify-content: center;
     color: var(--t3);
-    cursor: pointer;
+    cursor: var(--cursor-action);
     font-size: var(--fs-title);
     line-height: 1;
     border-radius: 3px;
@@ -359,7 +359,7 @@
   .nav-arrow {
     background: none;
     border: none;
-    cursor: pointer;
+    cursor: var(--cursor-action);
     color: var(--t3);
     font-size: var(--fs-title);
     padding: 2px 6px;

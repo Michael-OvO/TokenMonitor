@@ -1,6 +1,10 @@
 import App from "./App.svelte";
 import { mount } from "svelte";
 import "./app.css";
+import { detectPlatform } from "./lib/utils/platform.js";
+
+// Platform-specific chrome (macOS window rim, arrow cursor, focus ring) keys off this.
+document.documentElement.dataset.platform = detectPlatform();
 
 // Disable right-click context menu and browser reload shortcuts
 document.addEventListener("contextmenu", (e) => e.preventDefault());

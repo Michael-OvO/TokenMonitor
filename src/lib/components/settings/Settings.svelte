@@ -1264,7 +1264,7 @@
     gap: 4px;
     background: none;
     border: none;
-    cursor: pointer;
+    cursor: var(--cursor-action);
     color: var(--t1);
     font: 600 var(--fs-strong)/1 var(--font-ui);
     padding: 0;
@@ -1369,7 +1369,7 @@
     background: none;
     border: none;
     color: var(--t3);
-    cursor: pointer;
+    cursor: var(--cursor-action);
     border-radius: 4px;
     transition: color var(--t-fast) ease, background var(--t-fast) ease;
   }
@@ -1398,7 +1398,7 @@
     padding: 2px 5px;
     font: 400 var(--fs-small)/1 var(--font-ui);
     color: var(--t1);
-    cursor: pointer;
+    cursor: var(--cursor-action);
     outline: none;
     -webkit-appearance: none;
     appearance: none;
@@ -1475,7 +1475,7 @@
     color: var(--t1);
     font: 400 var(--fs-small)/1.4 var(--font-ui);
     outline: none;
-    cursor: pointer;
+    cursor: var(--cursor-action);
   }
   .channel-select:focus {
     border-color: var(--t3);

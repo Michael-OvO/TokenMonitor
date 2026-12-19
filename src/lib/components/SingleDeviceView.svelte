@@ -152,7 +152,7 @@
     gap: 4px;
     background: none;
     border: none;
-    cursor: pointer;
+    cursor: var(--cursor-action);
     color: var(--t1);
     font: 600 var(--fs-strong)/1 var(--font-ui);
     padding: 0;

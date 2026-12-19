@@ -33,7 +33,7 @@
     border-radius: calc(var(--switch-h) / 2);
     background: var(--switch-track);
     border: none;
-    cursor: pointer;
+    cursor: var(--cursor-action);
     position: relative;
     transition: background var(--t-normal) ease, box-shadow var(--t-normal) ease;
     flex-shrink: 0;
