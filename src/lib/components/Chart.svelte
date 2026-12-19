@@ -682,7 +682,7 @@
           <div
             class="pie-wrap"
             role="group"
-            aria-label={$tr.chart.costShareAria(segmentNoun)}
+            aria-label={$tr.chart.shareAria(byTokens, segmentNoun)}
             onmouseleave={() => sliceHover.clear()}
           >
             {#if arcs.length === 0}
