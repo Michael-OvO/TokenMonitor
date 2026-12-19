@@ -47,7 +47,7 @@
     color: var(--t3);
     background: transparent;
     border: none;
-    cursor: pointer;
+    cursor: var(--cursor-action);
     transition: color var(--t-fast) ease, background var(--t-fast) ease;
     min-width: 0;
     overflow: hidden;

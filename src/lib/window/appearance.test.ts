@@ -5,8 +5,10 @@ let mockIsWindows = false;
 
 const mockSetBackgroundColor = vi.fn();
 const mockSetTheme = vi.fn();
+const mockSetEffects = vi.fn();
 const mockGetCurrentWebviewWindow = vi.fn(() => ({
   setBackgroundColor: mockSetBackgroundColor,
+  setEffects: mockSetEffects,
 }));
 
 vi.mock("@tauri-apps/api/webviewWindow", () => ({
@@ -20,7 +22,7 @@ vi.mock("../utils/platform.js", () => ({
 
 vi.mock("@tauri-apps/api/window", () => ({
   Effect: {
-    HudWindow: "hudWindow",
+    Menu: "menu",
     Mica: "mica",
     Acrylic: "acrylic",
   },
@@ -32,13 +34,15 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }));
 
-const { syncNativeWindowTheme, syncNativeWindowSurface } = await import("./appearance.js");
+const { syncNativeWindowTheme, syncNativeWindowSurface, setNativeGlassEffect, WINDOW_CORNER_RADIUS } =
+  await import("./appearance.js");
 
 beforeEach(() => {
   mockIsMacOS = true;
   mockIsWindows = false;
   mockSetBackgroundColor.mockReset();
   mockSetTheme.mockReset();
+  mockSetEffects.mockReset();
   mockGetCurrentWebviewWindow.mockClear();
 });
 
@@ -88,5 +92,19 @@ describe("syncNativeWindowTheme", () => {
     await syncNativeWindowTheme("dark");
 
     expect(mockSetTheme).not.toHaveBeenCalled();
+  });
+});
+
+describe("setNativeGlassEffect", () => {
+  it("draws the system menu material on macOS, as the menu-bar extras do", async () => {
+    vi.stubGlobal("document", {});
+
+    await setNativeGlassEffect(true);
+
+    expect(mockSetEffects).toHaveBeenCalledWith({
+      effects: ["menu"],
+      state: "active",
+      radius: WINDOW_CORNER_RADIUS,
+    });
   });
 });

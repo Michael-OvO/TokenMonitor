@@ -371,6 +371,14 @@ pub fn run() {
             // focus moves to another app window (e.g. float-ball) or when a
             // settings toggle causes transient focus loss (dock icon, etc.).
             if let Some(window) = app.get_webview_window("main") {
+                // `shadow` is off in tauri.conf.json because Windows draws a
+                // frame around an undecorated window that has one. On macOS the
+                // system shadow, traced from the rounded content, is what makes
+                // the popover read as a native panel rather than a pasted card.
+                #[cfg(target_os = "macos")]
+                if let Err(e) = window.set_shadow(true) {
+                    tracing::warn!("could not enable the popover shadow: {e}");
+                }
                 let window_clone = window.clone();
                 window.on_window_event(move |event| {
                     if let WindowEvent::Focused(true) = event {

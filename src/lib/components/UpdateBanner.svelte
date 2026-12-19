@@ -153,7 +153,7 @@
     padding: 2px 6px;
     font: 500 var(--fs-body)/1 var(--font-ui);
     color: var(--t2);
-    cursor: pointer;
+    cursor: var(--cursor-action);
     border-radius: 3px;
     transition: color var(--t-fast) var(--ease-out),
                 background var(--t-fast) var(--ease-out);
@@ -178,7 +178,7 @@
     align-items: center;
     justify-content: center;
     color: var(--t3);
-    cursor: pointer;
+    cursor: var(--cursor-action);
     font-size: var(--fs-title);
     line-height: 1;
     border-radius: 3px;

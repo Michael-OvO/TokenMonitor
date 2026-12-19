@@ -53,7 +53,7 @@
     border: none;
     font-size: var(--fs-title);
     color: var(--t2);
-    cursor: pointer;
+    cursor: var(--cursor-action);
     padding: 4px 8px;
     border-radius: 4px;
     transition: color var(--t-fast) ease, opacity var(--t-fast) ease, background var(--t-fast) ease;
@@ -80,7 +80,7 @@
     transition: color var(--t-fast) ease;
   }
   .label.clickable {
-    cursor: pointer;
+    cursor: var(--cursor-action);
   }
   .label.clickable:hover {
     color: var(--accent);

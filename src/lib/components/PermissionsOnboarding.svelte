@@ -1193,7 +1193,7 @@
     font-size: var(--fs-strong);
     font-weight: 600;
     line-height: 1;
-    cursor: pointer;
+    cursor: var(--cursor-action);
     margin-top: 2px;
     display: inline-flex;
     align-items: center;
@@ -1388,7 +1388,7 @@
     border-radius: 7px;
     font-size: var(--fs-strong);
     font-weight: 500;
-    cursor: pointer;
+    cursor: var(--cursor-action);
     transition: background var(--t-fast) ease, color var(--t-fast) ease;
   }
   .po-nav-back:hover {
@@ -1405,7 +1405,7 @@
     padding: 10px 22px;
     font-size: var(--fs-strong);
     font-weight: 600;
-    cursor: pointer;
+    cursor: var(--cursor-action);
     background: linear-gradient(180deg, #1f8cff 0%, #0a72e8 100%);
     color: #fff;
     box-shadow:

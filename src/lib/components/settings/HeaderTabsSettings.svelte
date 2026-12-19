@@ -211,19 +211,18 @@
     font: 500 var(--fs-label)/1.3 var(--font-ui);
     text-align: left;
     letter-spacing: -0.02px;
-    cursor: pointer;
+    cursor: var(--cursor-action);
     transition:
       background var(--t-fast) ease,
       border-color var(--t-fast) ease,
-      color var(--t-fast) ease,
-      transform var(--t-fast) ease;
+      color var(--t-fast) ease;
   }
   .chip:hover:not(:disabled) {
     background: var(--surface-hover);
     color: var(--t1);
   }
   .chip:active:not(:disabled) {
-    transform: translateY(0.5px);
+    background: var(--surface-press);
   }
   /* Filled = visible. Brand-tinted background and accent-colored icon
      so a glance reads "Claude is on / Codex is off" without parsing
@@ -263,7 +262,7 @@
   }
   .chip:focus-visible,
   .collapsible-toggle:focus-visible {
-    outline: 2px solid var(--t2);
+    outline: var(--focus-ring);
     outline-offset: -2px;
   }
   @media (prefers-reduced-motion: reduce) {

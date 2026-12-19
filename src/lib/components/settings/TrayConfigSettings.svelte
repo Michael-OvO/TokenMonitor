@@ -387,7 +387,7 @@
     border: 1px solid var(--border-subtle);
     background: var(--surface-3);
     color: var(--t3);
-    cursor: pointer;
+    cursor: var(--cursor-action);
     transition: all var(--t-fast) ease;
   }
   .chip:hover {

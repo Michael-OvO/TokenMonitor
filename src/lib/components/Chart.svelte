@@ -765,7 +765,7 @@
                 role="img"
                 aria-label={bucketAriaLabel(bucket)}
                 onmouseenter={() => onEnter(i)}
-                style="cursor:pointer; --delay: {(i / Math.max(visibleBuckets.length - 1, 1)) * 0.35 + 0.04}s;"
+                style="cursor: var(--cursor-action); --delay: {(i / Math.max(visibleBuckets.length - 1, 1)) * 0.35 + 0.04}s;"
               >
                 <!-- Invisible hit area -->
                 <rect x={x - 1} y="0" width={barWidth + 2} height={CHART_H} fill="transparent"/>
@@ -864,7 +864,7 @@
                 role="img"
                 aria-label={bucketAriaLabel(bucket)}
                 onmouseenter={() => onEnter(i)}
-                style="cursor:pointer"
+                style="cursor: var(--cursor-action)"
               >
                 <rect
                   x={x - stepX / 2}
@@ -932,17 +932,16 @@
     background: transparent;
     color: var(--t4);
     font: 500 var(--fs-fine)/1 var(--font-ui);
-    cursor: pointer;
+    cursor: var(--cursor-action);
     transition:
       color var(--t-fast) ease,
-      background var(--t-fast) ease,
-      transform var(--t-fast) var(--ease-out);
+      background var(--t-fast) ease;
   }
   .total-chip:hover { color: var(--t3); background: var(--surface-2); }
   .total-chip.on { color: var(--t2); background: var(--surface-2); }
   .total-chip.on:hover { color: var(--t1); background: var(--surface-hover); }
-  .total-chip:active { transform: scale(0.96); }
-  .total-chip:focus-visible { outline: 1.5px solid var(--t2); outline-offset: 1px; }
+  .total-chip:active { background: var(--surface-press); }
+  .total-chip:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
   .total-swatch { flex-shrink: 0; overflow: visible; }
   /* The colour tokens are translucent, so no two swatch shapes may overlap at
      rest or the overlap reads darker. Each stroke is split between ink (the
@@ -1005,7 +1004,7 @@
     display: flex; align-items: center; justify-content: center;
     width: 20px; height: 16px;
     border: none; background: none;
-    color: var(--t3); cursor: pointer;
+    color: var(--t3); cursor: var(--cursor-action);
     border-radius: 4px;
     transition: color var(--t-fast) ease, background var(--t-fast) ease;
   }
@@ -1136,7 +1135,7 @@
   .pie-hit-sector {
     fill: transparent;
     pointer-events: fill;
-    cursor: pointer;
+    cursor: var(--cursor-action);
   }
   .pie-breakdown {
     flex: 1 1 auto;

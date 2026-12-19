@@ -1294,6 +1294,33 @@
   :global(:root:not([data-glass="true"])) .edge-fade {
     display: block;
   }
+  /* Glass mode fades the content itself into the bars, as the system's own
+     scroll edges do: a strip of any colour over glass reads as a slab, and a
+     backdrop-filter strip inside the scroller breaks WebKit's clipping (the
+     content showed through the header). The mask's fade lengths are driven by
+     the scroll, so it changes only over the first and last 24px and is a
+     static mask in between; without scroll timelines there is no fade. */
+  @supports (animation-timeline: scroll()) {
+    :global(:root[data-glass="true"]) .app-scroll {
+      -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top),
+        #000 calc(100% - var(--fade-bottom)), transparent 100%);
+      mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top),
+        #000 calc(100% - var(--fade-bottom)), transparent 100%);
+      animation-name: scrollFadeTop, scrollFadeBottom;
+      animation-timing-function: linear;
+      animation-fill-mode: both;
+      animation-timeline: scroll(self block), scroll(self block);
+      animation-range: 0px 24px, calc(100% - 24px) 100%;
+    }
+  }
+  @keyframes scrollFadeTop {
+    from { --fade-top: 0px; }
+    to { --fade-top: 24px; }
+  }
+  @keyframes scrollFadeBottom {
+    from { --fade-bottom: 24px; }
+    to { --fade-bottom: 0px; }
+  }
   .edge-fade.top {
     top: 0;
     margin-bottom: -24px;
@@ -1427,7 +1454,7 @@
     align-items: center;
     justify-content: center;
     color: var(--t3);
-    cursor: pointer;
+    cursor: var(--cursor-action);
     font-size: var(--fs-title);
     line-height: 1;
     border-radius: 3px;
@@ -1449,7 +1476,7 @@
     background: transparent;
     color: var(--t1);
     font: 500 var(--fs-small)/1 var(--font-ui);
-    cursor: pointer;
+    cursor: var(--cursor-action);
   }
   .usage-warning-retry:hover {
     background: var(--surface-hover);
@@ -1463,7 +1490,7 @@
     background: var(--accent, #6366f1);
     color: white;
     font: 500 var(--fs-label)/1 var(--font-ui);
-    cursor: pointer;
+    cursor: var(--cursor-action);
     transition: filter var(--t-fast) ease;
   }
   .rate-limit-cta:hover:not(:disabled) { filter: brightness(1.08); }
@@ -1487,17 +1514,15 @@
     color: var(--accent, var(--t1));
     font: 500 var(--fs-label)/1 var(--font-ui);
     letter-spacing: .15px;
-    cursor: pointer;
-    transition: background var(--t-fast) ease, transform var(--t-fast) ease,
-      border-color var(--t-fast) ease;
+    cursor: var(--cursor-action);
+    transition: background var(--t-fast) ease, border-color var(--t-fast) ease;
   }
   .kc-cta:hover:not(:disabled) {
     background: color-mix(in srgb, var(--accent, white) 18%, transparent);
     border-color: color-mix(in srgb, var(--accent, white) 30%, transparent);
-    transform: translateY(-1px);
   }
   .kc-cta:active:not(:disabled) {
-    transform: translateY(0);
+    background: color-mix(in srgb, var(--accent, white) 26%, transparent);
   }
   .kc-cta:disabled {
     opacity: 0.5;

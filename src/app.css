@@ -5,6 +5,18 @@
   inherits: true;
 }
 
+/* Fade lengths of the glass-mode scroll edges (App.svelte .app-scroll). */
+@property --fade-top {
+  syntax: '<length>';
+  initial-value: 0px;
+  inherits: false;
+}
+@property --fade-bottom {
+  syntax: '<length>';
+  initial-value: 0px;
+  inherits: false;
+}
+
 /* ── Typography ── */
 /* One UI face (SF Pro / PingFang on macOS, Segoe UI / Microsoft YaHei on
    Windows) and one size scale. Display Size scales text through --text-scale
@@ -73,6 +85,58 @@
   --btn-radius: 6px;
   --row-min-h: 34px;                       /* every settings row, collapsible or not */
   --status-dot: 5px;
+  /* Clickable things. macOS keeps the arrow below. */
+  --cursor-action: pointer;
+  --focus-ring: 2px solid var(--t2);
+  --surface-press: color-mix(in srgb, var(--t1) 9%, transparent);
+}
+
+/* ── macOS: read as a native panel, not a web page ──
+   Native controls keep the arrow cursor and draw the system focus ring in the
+   user's accent colour. The window rim is a 0.5px dark edge with a 0.5px light
+   highlight just inside it, as NSPopover and menu-bar extras draw; the shadow
+   around it is the system window shadow (enabled in lib.rs). */
+:root[data-platform="macos"] {
+  --cursor-action: default;
+  --focus-ring: auto 1px -webkit-focus-ring-color;
+  /* Dark outer edge, a faint light line inside it, and a soft glow that fades
+     in from the top and bottom edges, as the system menus draw their glass
+     lip. A single crisp line reads as a CSS border. */
+  --window-rim: inset 0 0 0 0.5px rgba(0,0,0,0.55), inset 0 0 0 1px rgba(255,255,255,0.09),
+    inset 0 3px 4px -2px rgba(255,255,255,0.16), inset 0 -3px 5px -2px rgba(255,255,255,0.08);
+}
+/* Glass on macOS is the system menu material, as the Battery and Wi-Fi menus
+   draw it. The dark menu material in a webview window comes out a step darker
+   than the system's own menus, so lift it slightly rather than tint it. */
+:root:root[data-platform="macos"][data-glass="true"] {
+  --surface: rgba(255,255,255,0.03);
+}
+:root:root[data-platform="macos"][data-glass="true"][data-theme="light"] {
+  --surface: transparent;
+}
+@media (prefers-color-scheme: light) {
+  :root:root[data-platform="macos"][data-glass="true"]:not([data-theme]) {
+    --surface: transparent;
+  }
+}
+:root[data-platform="macos"][data-theme="light"] {
+  --window-rim: inset 0 0 0 0.5px rgba(0,0,0,0.16), inset 0 0 0 1px rgba(255,255,255,0.6);
+}
+@media (prefers-color-scheme: light) {
+  :root[data-platform="macos"]:not([data-theme]) {
+    --window-rim: inset 0 0 0 0.5px rgba(0,0,0,0.16), inset 0 0 0 1px rgba(255,255,255,0.6);
+  }
+}
+/* On top of everything (sticky headers paint over #app's own shadow), and
+   never in the way of the pointer. */
+:root[data-platform="macos"]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  border-radius: 14px;
+  box-shadow: var(--window-rim);
+  pointer-events: none;
+  z-index: 2147483647;
 }
 
 :root[data-glass="true"] {
@@ -395,9 +459,10 @@
   --accent: #5A95F5;
 }
 
+/* Native panels fade in; they never grow into place. */
 @keyframes popIn {
-  from { opacity: 0; transform: scale(0.97); }
-  to { opacity: 1; transform: scale(1); }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 @keyframes fadeUp {
   from { opacity: 0; transform: translateY(4px); }
@@ -583,7 +648,7 @@ body {
   background: none;
   font: 500 var(--fs-small)/1 var(--font-ui);
   color: var(--t3);
-  cursor: pointer;
+  cursor: var(--cursor-action);
   position: relative;
   z-index: 1;
   letter-spacing: .2px;
@@ -647,12 +712,12 @@ body {
   text-align: left;
   background: none;
   border: none;
-  cursor: pointer;
+  cursor: var(--cursor-action);
   user-select: none;
 }
 :where(.settings) .collapsible-toggle:hover { background: var(--surface-hover); }
 :where(.settings) .collapsible-toggle:focus-visible {
-  outline: 2px solid var(--t2);
+  outline: var(--focus-ring);
   outline-offset: -2px;
 }
 :where(.settings) .collapsible-right {
@@ -707,7 +772,7 @@ body {
   background: var(--surface-hover);
   border: 1px solid var(--border);
   border-radius: var(--btn-radius);
-  cursor: pointer;
+  cursor: var(--cursor-action);
   white-space: nowrap;
   transition: background var(--t-fast) ease, color var(--t-fast) ease, border-color var(--t-fast) ease;
 }
@@ -716,7 +781,7 @@ body {
   border-color: var(--t3);
 }
 .btn:disabled { opacity: 0.55; cursor: default; }
-.btn:focus-visible { outline: 2px solid var(--t2); outline-offset: 2px; }
+.btn:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 .btn-primary {
   color: var(--accent);
   border-color: var(--accent-soft);

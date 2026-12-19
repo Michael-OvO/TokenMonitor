@@ -553,7 +553,7 @@
     border: 1px solid var(--border, rgba(127, 127, 127, 0.3));
     border-radius: 3px;
     padding: 1px 6px;
-    cursor: pointer;
+    cursor: var(--cursor-action);
   }
   .ub-signin:disabled {
     cursor: default;

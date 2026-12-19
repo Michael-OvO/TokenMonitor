@@ -352,7 +352,7 @@
   .agent-row {
     display: flex; align-items: center; width: 100%;
     min-height: 26px; padding: 6px 7px; gap: 7px;
-    border: none; background: none; border-radius: 6px; cursor: pointer;
+    border: none; background: none; border-radius: 6px; cursor: var(--cursor-action);
     font: inherit; color: inherit; text-align: left;
     transition: background var(--t-fast) ease;
   }
@@ -450,7 +450,7 @@
   .device-row {
     display: flex; align-items: center;
     width: 100%; min-height: 28px; padding: 4px 7px 4px 24px; gap: 4px;
-    border: none; background: none; border-radius: 6px; cursor: pointer;
+    border: none; background: none; border-radius: 6px; cursor: var(--cursor-action);
     font: inherit; color: inherit; text-align: left;
     transition: background var(--t-fast) ease;
   }
@@ -459,7 +459,7 @@
   .device-color-bar { width: 2px; height: 14px; border-radius: 1px; flex-shrink: 0; }
   .device-info {
     flex: 1; min-width: 0;
-    border: none; background: none; cursor: pointer;
+    border: none; background: none; cursor: var(--cursor-action);
     font: inherit; color: inherit; text-align: left; padding: 0;
     -webkit-app-region: no-drag;
   }
@@ -474,7 +474,7 @@
   .device-cost { font: 500 var(--fs-small)/1.2 var(--font-ui); color: var(--t1); flex-shrink: 0; }
   .device-more {
     display: block; width: 100%; padding: 4px 7px 4px 24px;
-    border: none; background: none; cursor: pointer;
+    border: none; background: none; cursor: var(--cursor-action);
     font: 400 var(--fs-fine)/1.2 var(--font-ui); color: var(--t3);
     text-align: left;
     transition: color var(--t-fast) ease;

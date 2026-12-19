@@ -281,7 +281,7 @@
     gap: 4px;
     background: none;
     border: none;
-    cursor: pointer;
+    cursor: var(--cursor-action);
     color: var(--t1);
     font: 600 var(--fs-strong)/1 var(--font-ui);
     padding: 0;
@@ -357,7 +357,7 @@
     padding: 10px 12px;
     margin-bottom: 8px;
     border: 1px solid transparent;
-    cursor: pointer;
+    cursor: var(--cursor-action);
     transition: border-color var(--t-fast) ease;
   }
   .device-card:hover {
@@ -502,7 +502,7 @@
     color: var(--t3);
     background: none;
     border: none;
-    cursor: pointer;
+    cursor: var(--cursor-action);
     padding: 4px 0;
     text-decoration: underline;
     text-underline-offset: 2px;
