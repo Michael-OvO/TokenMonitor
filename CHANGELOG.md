@@ -1,5 +1,33 @@
 # CHANGELOG
 
+## v0.25.0 — Native-feeling macOS popover, Claude profiles and directories / 原生质感的 macOS 弹窗、Claude 多账号与目录
+
+### English
+
+#### Added
+- **Native macOS popover**: the popover now has the system window shadow and a hairline rim with a soft highlight, so it reads as a menu-bar panel rather than a page. Clickable controls keep the arrow cursor, it fades in instead of scaling, buttons darken on press instead of moving, and keyboard focus uses the system focus ring. Windows and Linux are unchanged (#69)
+- **Glass uses the system menu material on macOS**: with Glass Effect on, the popover draws the same material as the Battery and Wi-Fi menus, with no extra tint, and content fades softly under the tab bar and footer instead of being cut off. Glass stays off by default (#69)
+- **Claude profiles**: when Claude logs come from more than one directory, the Claude breakdown gets a Profiles section with sessions, cost and share per directory; headless runs get their own row (thanks zzy-swimming, #65)
+- **Claude directories in Settings**: Settings → Integrations → Claude directories adds a Claude Code config directory (for example a second account) without setting `CLAUDE_CONFIG_DIR`. Its past usage is folded into history once; removing it keeps what was folded (thanks zzy-swimming, #67)
+
+#### Fixed
+- **Codex limits frozen for days**: a Codex meter at 100% stopped all Codex limit checks until its window reset, up to a week, so meters and resets showed a stale reading. A full meter no longer pauses checks, and resets that have expired are no longer counted as available (#70)
+- **Skipping an update**: Skip now asks for confirmation, and Settings always offers the available version, with Unskip for a skipped one (#66)
+- **Tabs, segmented choices and switches** have their v0.23 look back: square-ish corners, faint tracks and the glass treatment, instead of the opaque capsules from v0.24.0 (#64)
+
+### 中文
+
+#### 新增
+- **原生质感的 macOS 弹窗**：弹窗加上了系统窗口阴影和带柔和高光的细边，看起来是菜单栏面板而不是网页。可点击的控件保持箭头光标；弹窗淡入显示，不再缩放；按钮按下时变暗而不是位移；键盘焦点使用系统焦点环。Windows 和 Linux 不变（#69）
+- **macOS 上的玻璃效果改用系统菜单材质**：开启 玻璃效果 后，弹窗使用与电池、Wi-Fi 菜单相同的材质，不再额外叠色；内容滚到标签栏和底栏下方时柔和淡出，不再被生硬截断。玻璃效果仍默认关闭（#69）
+- **Claude 账号**：Claude 日志来自多个目录时，Claude 明细中新增 账号 一栏，按目录显示会话数、费用和占比；无日志的 claude -p 运行单独一行（感谢 zzy-swimming，#65）
+- **在设置中添加 Claude 目录**：设置 → 集成 → Claude 目录 可添加 Claude Code 配置目录（例如第二个账号的），无需设置 `CLAUDE_CONFIG_DIR`。添加后会一次性补入它过去的用量；移除目录时，已补入的用量会保留（感谢 zzy-swimming，#67）
+
+#### 修复
+- **Codex 限额数天不更新**：Codex 某项限额用满 100% 后，应用会停止检查 Codex 限额，直到该窗口重置（最长一周），期间限额和重置次数都停留在旧数据。现在限额用满不再暂停检查，已过期的重置也不再计入可用次数（#70）
+- **跳过更新**：点击跳过时会先确认；设置中始终显示可用的新版本，已跳过的版本可点 取消跳过（#66）
+- **标签、分段选项和开关** 恢复 v0.23 的样式：较方的圆角、淡淡的底槽和玻璃效果，不再是 v0.24.0 那种不透明的胶囊形（#64）
+
 ## v0.24.0 — Steadier Claude meters, much faster launches, multi-monitor float ball / 更稳的 Claude 限额、更快的启动、多显示器悬浮球
 
 ### English
