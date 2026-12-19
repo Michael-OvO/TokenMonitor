@@ -281,3 +281,14 @@ describe("chart bucket labels", () => {
     expect(ZH("Dec 1", "other")).toBe("Dec 1");
   });
 });
+
+describe("chart shareAria", () => {
+  it("words pie chart shareAria for both cost and token modes", () => {
+    const en = getMessages("en").chart;
+    const zh = getMessages("zh-Hans").chart;
+    expect(en.shareAria(false, en.nounModel)).toBe("Cost share by model");
+    expect(en.shareAria(true, en.nounProject)).toBe("Token share by project");
+    expect(zh.shareAria(false, zh.nounModel)).toBe("按模型的费用占比");
+    expect(zh.shareAria(true, zh.nounDevice)).toBe("按设备的 Token 占比");
+  });
+});
