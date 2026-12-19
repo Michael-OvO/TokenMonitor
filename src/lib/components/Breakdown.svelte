@@ -3,7 +3,17 @@
   import { tick } from "svelte";
   import { modelColor, formatCost, formatModelCost, formatTokens, deviceColor, deviceDisplayNames } from "../utils/format.js";
   import { settings } from "../stores/settings.js";
+  import { chartMetric } from "../stores/usage.js";
   import { logger } from "../utils/logger.js";
+  import {
+    isKeyInProjects,
+    projectKey,
+    scopePercent,
+    sharePercent,
+    sortDevices,
+    sortProfiles,
+    sortProjects,
+  } from "./breakdownMetric.js";
   import type { AccordionToggleDetail, DeviceSummary, ModelSummary, ProfileUsage, ProjectUsage, SessionUsage, SubagentStats } from "../types/index.js";
 
   const ACCORDION_TRANSITION_MS = 120;
@@ -12,6 +22,7 @@
 
   interface Props {
     models: ModelSummary[];
+    totalTokens?: number;
     onAccordionToggle?: (detail: AccordionToggleDetail) => void;
     subagentStats: SubagentStats | null;
     projectStats?: ProjectUsage[] | null;
@@ -20,25 +31,37 @@
     onDeviceSelect?: (device: string) => void;
     onShowAllDevices?: () => void;
   }
-  let { models, onAccordionToggle, subagentStats, projectStats, profileStats, deviceBreakdown, onDeviceSelect, onShowAllDevices }: Props = $props();
+  let { models, totalTokens, onAccordionToggle, subagentStats, projectStats, profileStats, deviceBreakdown, onDeviceSelect, onShowAllDevices }: Props = $props();
+
+  let byTokens = $derived($chartMetric === "tokens");
+  let subagentTotalTokens = $derived(
+    subagentStats ? subagentStats.main.tokens + subagentStats.subagents.tokens : 0,
+  );
 
   let projects = $derived(projectStats ?? []);
-  let visibleProjects = $derived(projects.slice(0, MAX_VISIBLE_PROJECTS));
-  let projectsTotalCost = $derived(projects.reduce((sum, p) => sum + p.cost, 0));
+  let sortedProjects = $derived(sortProjects(projects, $chartMetric));
+  let visibleProjects = $derived(sortedProjects.slice(0, MAX_VISIBLE_PROJECTS));
+  let projectsTotal = $derived(projects.reduce((sum, p) => sum + (byTokens ? p.tokens : p.cost), 0));
   // One project open at a time, keyed by path ("" = no project).
   let openProject = $state<string | null>(null);
 
+  $effect(() => {
+    if (openProject !== null && !isKeyInProjects(openProject, visibleProjects)) {
+      openProject = null;
+      void tick().then(() => {
+        onAccordionToggle?.({ durationMs: ACCORDION_TRANSITION_MS, expanding: false, scope: "projects" });
+      });
+    }
+  });
+
   let profiles = $derived(profileStats ?? []);
-  let profilesTotalCost = $derived(profiles.reduce((sum, p) => sum + p.cost, 0));
+  let sortedProfiles = $derived(sortProfiles(profiles, $chartMetric));
+  let profilesTotal = $derived(profiles.reduce((sum, p) => sum + (byTokens ? p.tokens : p.cost), 0));
 
   function profileName(p: ProfileUsage): string {
     if (p.kind === "headless") return $tr.settings.headlessClaudeCode;
     if (p.kind === "default") return p.name ?? $tr.breakdown.defaultProfile;
     return p.name ?? p.paths[0] ?? "";
-  }
-
-  function projectKey(p: ProjectUsage): string {
-    return p.path ?? "";
   }
 
   function sessionLabel(s: SessionUsage): string {
@@ -69,15 +92,9 @@
       .sort((a, b) => b.cost - a.cost)
   );
 
-  // Sort devices: local first, then by cost descending.
+  // Sort devices: local first, then by active metric descending.
   let sortedDevices = $derived(
-    deviceBreakdown
-      ? [...deviceBreakdown].sort((a, b) => {
-          if (a.is_local && !b.is_local) return -1;
-          if (!a.is_local && b.is_local) return 1;
-          return b.total_cost - a.total_cost;
-        })
-      : []
+    deviceBreakdown ? sortDevices(deviceBreakdown, $chartMetric) : [],
   );
 
   // Display names (raw `device` stays the identity used for color/selection/toggle).
@@ -85,7 +102,9 @@
 
   let visibleDevices = $derived(sortedDevices.slice(0, MAX_VISIBLE_DEVICES));
   let hasMoreDevices = $derived(sortedDevices.length > MAX_VISIBLE_DEVICES);
-  let devicesTotalCost = $derived(sortedDevices.reduce((sum, d) => sum + d.total_cost, 0));
+  let devicesTotal = $derived(
+    sortedDevices.reduce((sum, d) => sum + (byTokens ? d.total_tokens : d.total_cost), 0),
+  );
 
   type AccordionScope = "main" | "subagents" | "devices";
 
@@ -150,8 +169,8 @@
           {/each}
         </span>
       {/if}
-      <span class="agent-cost">{formatCost(subagentStats.main.cost)}</span>
-      <span class="agent-pct">{subagentStats.main.pct_of_total_cost?.toFixed(0) ?? "—"}%</span>
+      <span class="agent-cost">{byTokens ? formatTokens(subagentStats.main.tokens) : formatCost(subagentStats.main.cost)}</span>
+      <span class="agent-pct">{scopePercent(subagentStats.main, $chartMetric, totalTokens, subagentTotalTokens)?.toFixed(0) ?? "—"}%</span>
     </button>
     {#if accordionStates.main}
       <div class="sub-group">
@@ -188,8 +207,8 @@
           {/each}
         </span>
       {/if}
-      <span class="agent-cost">{formatCost(subagentStats.subagents.cost)}</span>
-      <span class="agent-pct">{subagentStats.subagents.pct_of_total_cost?.toFixed(0) ?? "—"}%</span>
+      <span class="agent-cost">{byTokens ? formatTokens(subagentStats.subagents.tokens) : formatCost(subagentStats.subagents.cost)}</span>
+      <span class="agent-pct">{scopePercent(subagentStats.subagents, $chartMetric, totalTokens, subagentTotalTokens)?.toFixed(0) ?? "—"}%</span>
     </button>
     {#if accordionStates.subagents}
       <div class="sub-group">
@@ -236,8 +255,8 @@
       >
         <span class="ind"><span class="ind-shape"></span></span>
         <span class="agent-name proj-name">{project.path ? project.name : $tr.breakdown.noProject} <span class="agent-meta">{project.session_count}</span></span>
-        <span class="agent-cost">{formatCost(project.cost)}</span>
-        <span class="agent-pct">{projectsTotalCost > 0 ? ((project.cost / projectsTotalCost) * 100).toFixed(0) : "—"}%</span>
+        <span class="agent-cost">{byTokens ? formatTokens(project.tokens) : formatCost(project.cost)}</span>
+        <span class="agent-pct">{sharePercent(byTokens ? project.tokens : project.cost, projectsTotal)?.toFixed(0) ?? "—"}%</span>
       </button>
       {#if open}
         <div class="sub-group">
@@ -267,13 +286,13 @@
   {/if}
 
   <!-- Profiles section (Claude log roots); rows are not expandable -->
-  {#if profiles.length > 0}
+  {#if sortedProfiles.length > 0}
     <div class="bd-sep">{$tr.breakdown.profiles}</div>
-    {#each profiles as profile (profile.kind + profile.paths.join("\n"))}
+    {#each sortedProfiles as profile (profile.kind + profile.paths.join("\n"))}
       <div class="model-row" title={profile.paths.join("\n")}>
         <span class="model-name">{profileName(profile)} <span class="agent-meta">{profile.session_count}</span></span>
-        <span class="model-cost">{formatCost(profile.cost)}</span>
-        <span class="agent-pct">{profilesTotalCost > 0 ? ((profile.cost / profilesTotalCost) * 100).toFixed(0) : "—"}%</span>
+        <span class="model-cost">{byTokens ? formatTokens(profile.tokens) : formatCost(profile.cost)}</span>
+        <span class="agent-pct">{sharePercent(byTokens ? profile.tokens : profile.cost, profilesTotal)?.toFixed(0) ?? "—"}%</span>
       </div>
     {/each}
   {/if}
@@ -302,12 +321,12 @@
     >
       <span class="ind"><span class="ind-shape"></span></span>
       <span class="agent-name">{$tr.breakdown.devices} <span class="agent-meta">{sortedDevices.length}</span></span>
-      <span class="agent-cost">{formatCost(devicesTotalCost)}</span>
+      <span class="agent-cost">{byTokens ? formatTokens(devicesTotal) : formatCost(devicesTotal)}</span>
     </button>
     {#if accordionStates.devices}
       <div class="sub-group">
         <div class="sub-inner">
-          {#each visibleDevices as device}
+          {#each visibleDevices as device (device.device)}
           <div class="device-row">
             <span class="device-color-bar" style="background:{deviceColor(device.device)}"></span>
             <button class="device-info" type="button" onclick={() => onDeviceSelect?.(device.device)}>
@@ -316,7 +335,7 @@
                 {#if device.is_local}
                   <span class="device-badge">{$tr.breakdown.thisDevice}</span>
                 {/if}
-                <span class="device-cost">{formatCost(device.total_cost)}</span>
+                <span class="device-cost">{byTokens ? formatTokens(device.total_tokens) : formatCost(device.total_cost)}</span>
               </span>
             </button>
           </div>
@@ -363,8 +382,8 @@
     color: var(--t2); flex: 1; min-width: 0;
   }
   .agent-meta { margin-left: 4px; font: 400 var(--fs-fine)/1 var(--font-ui); color: var(--t4); font-variant-numeric: tabular-nums; }
-  .agent-cost { font: 500 var(--fs-label)/1.2 var(--font-ui); color: var(--t1); }
-  .agent-pct { font: 400 var(--fs-small)/1.2 var(--font-ui); color: var(--t3); min-width: 28px; text-align: right; }
+  .agent-cost { font: 500 var(--fs-label)/1.2 var(--font-ui); color: var(--t1); font-variant-numeric: tabular-nums; }
+  .agent-pct { font: 400 var(--fs-small)/1.2 var(--font-ui); color: var(--t3); min-width: 28px; text-align: right; font-variant-numeric: tabular-nums; }
 
   /* ── Dot → line indicator ── */
   .ind {
@@ -471,7 +490,7 @@
     padding: 1px 4px; border-radius: 3px; flex-shrink: 0;
 
   }
-  .device-cost { font: 500 var(--fs-small)/1.2 var(--font-ui); color: var(--t1); flex-shrink: 0; }
+  .device-cost { font: 500 var(--fs-small)/1.2 var(--font-ui); color: var(--t1); flex-shrink: 0; font-variant-numeric: tabular-nums; }
   .device-more {
     display: block; width: 100%; padding: 4px 7px 4px 24px;
     border: none; background: none; cursor: pointer;
@@ -496,7 +515,7 @@
     color: var(--t2); flex: 1; min-width: 0;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  .model-cost { font: 500 var(--fs-label)/1.2 var(--font-ui); color: var(--t1); }
+  .model-cost { font: 500 var(--fs-label)/1.2 var(--font-ui); color: var(--t1); font-variant-numeric: tabular-nums; }
   .model-tokens {
     font: 400 var(--fs-small)/1.2 var(--font-ui);
     color: var(--t3); min-width: 32px; text-align: right;

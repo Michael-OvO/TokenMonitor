@@ -88,6 +88,7 @@ export function shallowPayloadEqual(a: UsagePayload, b: UsagePayload): boolean {
     (a.device_breakdown ?? []).every(
       (d, i) =>
         d.total_cost === b.device_breakdown?.[i]?.total_cost &&
+        d.total_tokens === b.device_breakdown?.[i]?.total_tokens &&
         d.include_in_stats === b.device_breakdown?.[i]?.include_in_stats,
     ) &&
     (a.device_chart_buckets?.length ?? 0) === (b.device_chart_buckets?.length ?? 0) &&
@@ -97,6 +98,7 @@ export function shallowPayloadEqual(a: UsagePayload, b: UsagePayload): boolean {
         p.kind === b.profile_stats?.[i]?.kind &&
         p.name === b.profile_stats?.[i]?.name &&
         p.cost === b.profile_stats?.[i]?.cost &&
+        p.tokens === b.profile_stats?.[i]?.tokens &&
         p.session_count === b.profile_stats?.[i]?.session_count &&
         p.paths.join("\n") === (b.profile_stats?.[i]?.paths ?? []).join("\n"),
     )
