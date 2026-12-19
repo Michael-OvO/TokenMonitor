@@ -1,5 +1,5 @@
 use crate::models::{CreditsInfo, ProviderRateLimits, UsageLimitReset, UsageLimitResets};
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Local};
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -313,35 +313,10 @@ pub(super) fn reading_from_snapshot(snapshot: &Value) -> ProviderRateLimits {
         .and_then(|v| serde_json::from_value::<CreditsSnapshot>(v).ok())
         .map(credits_from_snapshot);
 
-    let rate_limit_reached = snapshot
-        .get("rateLimitReachedType")
-        .or_else(|| snapshot.get("rate_limit_reached_type"))
-        .and_then(|v| match v {
-            Value::Null => None,
-            Value::String(s) if s.is_empty() => None,
-            other => Some(other.clone()),
-        })
-        .is_some();
-
-    let cooldown_until = if rate_limit_reached {
-        windows
-            .iter()
-            .filter_map(|w| w.resets_at.as_ref())
-            .min()
-            .cloned()
-    } else {
-        None
-    };
-
-    let retry_after_seconds = cooldown_until.as_deref().and_then(|raw| {
-        DateTime::parse_from_rfc3339(raw).ok().map(|dt| {
-            dt.with_timezone(&Utc)
-                .signed_duration_since(Utc::now())
-                .num_seconds()
-                .max(0) as u64
-        })
-    });
-
+    // A full meter is not a server cooldown: the probe is a local app-server
+    // call the refresh loop already spaces out, and redeeming a reset credit
+    // can lift the limit at any time. Holding fetches until the window resets
+    // froze the whole Codex reading, resets and all, for up to a week.
     ProviderRateLimits {
         provider: "codex".to_string(),
         plan_tier,
@@ -350,8 +325,8 @@ pub(super) fn reading_from_snapshot(snapshot: &Value) -> ProviderRateLimits {
         credits,
         stale: false,
         error: None,
-        retry_after_seconds,
-        cooldown_until,
+        retry_after_seconds: None,
+        cooldown_until: None,
         fetched_at: Local::now().to_rfc3339(),
     }
 }
@@ -581,11 +556,12 @@ mod tests {
     }
 
     #[test]
-    fn parses_rate_limit_reached_response() {
+    fn a_full_meter_sets_no_cooldown() {
         let json = r#"{"id":1,"result":{"rateLimits":{"primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1777276169},"secondary":{"usedPercent":46,"windowDurationMins":10080,"resetsAt":1777406032},"credits":null,"planType":"plus","rateLimitReachedType":"rate_limit_reached"}}}"#;
         let result = parse_rate_limits_response(json).unwrap();
 
-        assert!(result.cooldown_until.is_some());
+        assert!(result.cooldown_until.is_none());
+        assert!(result.retry_after_seconds.is_none());
         assert_eq!(result.windows[0].utilization, 100.0);
     }
 

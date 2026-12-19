@@ -147,8 +147,14 @@ export function resetTimelineLayout(
     };
   });
 
+  // The count is the provider's as of the last probe; a reset it listed that
+  // has since expired is no longer available, even if no probe has run since.
+  const expired = resets.resets.filter((reset) => {
+    const expiresMs = resetAtMs(reset.expiresAt);
+    return expiresMs !== null && expiresMs <= now;
+  }).length;
   return {
-    available: resets.available,
+    available: Math.max(0, resets.available - expired),
     nextLeftLabel: markers.length > 0 ? markers[0].leftLabel : null,
     horizonDays,
     weekTickPcts,
