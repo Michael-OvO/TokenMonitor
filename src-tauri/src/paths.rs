@@ -91,14 +91,15 @@ pub fn gemini_oauth_creds_file() -> Option<PathBuf> {
     gemini_home().map(|h| h.join("oauth_creds.json"))
 }
 
-/// Antigravity conversation databases (`<uuid>.db`), for the standalone app
-/// and the IDE flavor.
+/// Antigravity conversation databases (`<uuid>.db`), for the standalone app,
+/// the IDE flavor and the CLI (`agy`).
 pub fn antigravity_conversation_defaults() -> Vec<PathBuf> {
     gemini_home()
         .map(|h| {
             vec![
                 h.join("antigravity").join("conversations"),
                 h.join("antigravity-ide").join("conversations"),
+                h.join("antigravity-cli").join("conversations"),
             ]
         })
         .unwrap_or_default()
@@ -525,5 +526,17 @@ mod tests {
             claude_project_roots_default(),
             claude_project_roots_default()
         );
+    }
+
+    #[test]
+    fn antigravity_app_ide_and_cli_are_read_and_listed() {
+        let home = gemini_home().unwrap();
+        let roots = crate::usage::integrations::UsageIntegrationId::Gemini.detect_roots();
+        let listed: Vec<_> = accessed_paths().into_iter().map(|p| p.path).collect();
+        for dir in ["antigravity", "antigravity-ide", "antigravity-cli"] {
+            let path = home.join(dir).join("conversations");
+            assert!(roots.contains(&path), "not read: {dir}");
+            assert!(listed.contains(&path), "not listed: {dir}");
+        }
     }
 }
