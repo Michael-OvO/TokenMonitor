@@ -20,7 +20,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 use super::parser::ParsedEntry;
-use chrono::{Datelike, Local, NaiveDate, NaiveTime, TimeZone, Timelike};
+use chrono::{
+    Datelike, Duration, Local, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike,
+};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -795,10 +797,8 @@ impl ArchiveManager {
             // Use model_key as model field — normalize_model() recognizes it.
             let time = NaiveTime::from_hms_opt(record.h as u32, 0, 0).unwrap_or_default();
             let naive_dt = record_date.and_time(time);
-            let timestamp = Local
-                .from_local_datetime(&naive_dt)
-                .single()
-                .unwrap_or_else(Local::now);
+            let timestamp =
+                hour_start(naive_dt, |t| Local.from_local_datetime(&t)).unwrap_or_else(Local::now);
 
             entries.push(ParsedEntry {
                 timestamp,
@@ -1680,6 +1680,18 @@ impl ArchiveManager {
             _ => self.base_dir.join("other").join("invalid"),
         }
     }
+}
+
+/// When an archived hour starts. An hour the clock repeats is one bucket, dated
+/// at its first pass; one it skips (archived in another time zone) starts with
+/// the next hour.
+fn hour_start<T>(
+    hour: NaiveDateTime,
+    resolve: impl Fn(NaiveDateTime) -> LocalResult<T>,
+) -> Option<T> {
+    resolve(hour)
+        .earliest()
+        .or_else(|| resolve(hour + Duration::hours(1)).earliest())
 }
 
 /// Whether `d` is a plain `YYYY-MM-DD` day, the only shape a record's date may
@@ -2958,7 +2970,43 @@ mod tests {
 
 #[cfg(test)]
 mod day_tests {
-    use super::is_archive_day;
+    use super::{hour_start, is_archive_day};
+    use chrono::{FixedOffset, LocalResult, NaiveDate, TimeZone};
+
+    #[test]
+    fn an_hour_the_clock_repeats_or_skips_keeps_its_day() {
+        let edt = FixedOffset::west_opt(4 * 3600).unwrap();
+        let est = FixedOffset::west_opt(5 * 3600).unwrap();
+
+        // Clocks go back: 01:00 comes twice.
+        let repeated = NaiveDate::from_ymd_opt(2026, 11, 1)
+            .unwrap()
+            .and_hms_opt(1, 0, 0)
+            .unwrap();
+        let first = edt.from_local_datetime(&repeated).unwrap();
+        let second = est.from_local_datetime(&repeated).unwrap();
+        assert_eq!(
+            hour_start(repeated, |_| LocalResult::Ambiguous(first, second)),
+            Some(first)
+        );
+
+        // Clocks go forward: there is no 02:00.
+        let skipped = NaiveDate::from_ymd_opt(2026, 3, 8)
+            .unwrap()
+            .and_hms_opt(2, 0, 0)
+            .unwrap();
+        let next = edt
+            .from_local_datetime(&(skipped + chrono::Duration::hours(1)))
+            .unwrap();
+        assert_eq!(
+            hour_start(skipped, |t| if t == skipped {
+                LocalResult::None
+            } else {
+                edt.from_local_datetime(&t)
+            }),
+            Some(next)
+        );
+    }
 
     #[test]
     fn only_a_real_day_names_a_month_file() {
