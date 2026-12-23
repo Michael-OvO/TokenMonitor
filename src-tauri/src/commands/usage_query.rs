@@ -736,6 +736,19 @@ fn get_provider_data_for_interval(
     Ok(payload)
 }
 
+fn add_scope_usage(
+    into: &mut crate::stats::subagent::ScopeUsageSummary,
+    from: &crate::stats::subagent::ScopeUsageSummary,
+) {
+    into.cost += from.cost;
+    into.tokens += from.tokens;
+    into.input_tokens += from.input_tokens;
+    into.output_tokens += from.output_tokens;
+    into.cache_read_tokens += from.cache_read_tokens;
+    into.cache_write_5m_tokens += from.cache_write_5m_tokens;
+    into.cache_write_1h_tokens += from.cache_write_1h_tokens;
+}
+
 fn merge_payloads(mut c: UsagePayload, x: UsagePayload) -> UsagePayload {
     let mut bucket_map: BTreeMap<String, ChartBucket> = BTreeMap::new();
     let c_buckets = std::mem::take(&mut c.chart_buckets);
@@ -781,22 +794,25 @@ fn merge_payloads(mut c: UsagePayload, x: UsagePayload) -> UsagePayload {
 
     if let Some(ref mut c_stats) = c.subagent_stats {
         if let Some(x_stats) = x.subagent_stats {
-            c_stats.main.cost += x_stats.main.cost;
-            c_stats.main.input_tokens += x_stats.main.input_tokens;
-            c_stats.main.output_tokens += x_stats.main.output_tokens;
-            c_stats.main.cache_read_tokens += x_stats.main.cache_read_tokens;
-            c_stats.main.cache_write_5m_tokens += x_stats.main.cache_write_5m_tokens;
-            c_stats.main.cache_write_1h_tokens += x_stats.main.cache_write_1h_tokens;
-            c_stats.subagents.cost += x_stats.subagents.cost;
-            c_stats.subagents.input_tokens += x_stats.subagents.input_tokens;
-            c_stats.subagents.output_tokens += x_stats.subagents.output_tokens;
-            c_stats.subagents.cache_read_tokens += x_stats.subagents.cache_read_tokens;
-            c_stats.subagents.cache_write_5m_tokens += x_stats.subagents.cache_write_5m_tokens;
-            c_stats.subagents.cache_write_1h_tokens += x_stats.subagents.cache_write_1h_tokens;
-        } else if x.total_cost > 0.0 {
+            add_scope_usage(&mut c_stats.main, &x_stats.main);
+            add_scope_usage(&mut c_stats.subagents, &x_stats.subagents);
+        } else {
+            // Remote devices carry no agent scope: their usage counts as main.
             c_stats.main.cost += x.total_cost;
+            c_stats.main.tokens += x.total_tokens;
             c_stats.main.input_tokens += x.input_tokens;
             c_stats.main.output_tokens += x.output_tokens;
+            c_stats.main.cache_read_tokens += x.cache_read_tokens;
+            c_stats.main.cache_write_5m_tokens += x.cache_write_5m_tokens;
+            c_stats.main.cache_write_1h_tokens += x.cache_write_1h_tokens;
+        }
+        // Both shares are of the merged total, not of the local one.
+        for scope in [&mut c_stats.main, &mut c_stats.subagents] {
+            scope.pct_of_total_cost = if c.total_cost > 0.0 {
+                scope.cost / c.total_cost * 100.0
+            } else {
+                0.0
+            };
         }
     } else {
         c.subagent_stats = x.subagent_stats;
@@ -1764,6 +1780,53 @@ mod tests {
         assert_eq!(block.projected_cost, 25.0);
         assert_eq!(merged.five_hour_cost, 5.0);
         assert!(!merged.from_cache);
+    }
+
+    #[test]
+    fn merging_a_remote_payload_updates_agent_tokens_and_shares() {
+        use crate::stats::subagent::{ScopeUsageSummary, SubagentStats};
+        let scope = |cost: f64, tokens: u64, pct: f64| ScopeUsageSummary {
+            cost,
+            tokens,
+            input_tokens: tokens,
+            output_tokens: 0,
+            cache_write_5m_tokens: 0,
+            cache_write_1h_tokens: 0,
+            cache_read_tokens: 0,
+            session_count: 1,
+            pct_of_total_cost: pct,
+            top_models: vec![],
+            added_lines: 0,
+            removed_lines: 0,
+        };
+        let local = UsagePayload {
+            total_cost: 4.0,
+            total_tokens: 400,
+            subagent_stats: Some(SubagentStats {
+                main: scope(3.0, 300, 75.0),
+                subagents: scope(1.0, 100, 25.0),
+            }),
+            ..UsagePayload::default()
+        };
+        let remote = UsagePayload {
+            total_cost: 6.0,
+            total_tokens: 600,
+            input_tokens: 50,
+            output_tokens: 50,
+            cache_read_tokens: 500,
+            ..UsagePayload::default()
+        };
+
+        let merged = merge_payloads(local, remote);
+        let stats = merged.subagent_stats.unwrap();
+        assert_eq!(stats.main.tokens, 900);
+        assert_eq!(stats.main.cache_read_tokens, 500);
+        assert_eq!(
+            stats.main.tokens + stats.subagents.tokens,
+            merged.total_tokens
+        );
+        assert!((stats.main.pct_of_total_cost - 90.0).abs() < 1e-9);
+        assert!((stats.subagents.pct_of_total_cost - 10.0).abs() < 1e-9);
     }
 
     #[test]
