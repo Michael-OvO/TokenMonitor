@@ -736,6 +736,19 @@ fn get_provider_data_for_interval(
     Ok(payload)
 }
 
+fn add_scope_usage(
+    into: &mut crate::stats::subagent::ScopeUsageSummary,
+    from: &crate::stats::subagent::ScopeUsageSummary,
+) {
+    into.cost += from.cost;
+    into.tokens += from.tokens;
+    into.input_tokens += from.input_tokens;
+    into.output_tokens += from.output_tokens;
+    into.cache_read_tokens += from.cache_read_tokens;
+    into.cache_write_5m_tokens += from.cache_write_5m_tokens;
+    into.cache_write_1h_tokens += from.cache_write_1h_tokens;
+}
+
 fn merge_payloads(mut c: UsagePayload, x: UsagePayload) -> UsagePayload {
     let mut bucket_map: BTreeMap<String, ChartBucket> = BTreeMap::new();
     let c_buckets = std::mem::take(&mut c.chart_buckets);
@@ -781,22 +794,25 @@ fn merge_payloads(mut c: UsagePayload, x: UsagePayload) -> UsagePayload {
 
     if let Some(ref mut c_stats) = c.subagent_stats {
         if let Some(x_stats) = x.subagent_stats {
-            c_stats.main.cost += x_stats.main.cost;
-            c_stats.main.input_tokens += x_stats.main.input_tokens;
-            c_stats.main.output_tokens += x_stats.main.output_tokens;
-            c_stats.main.cache_read_tokens += x_stats.main.cache_read_tokens;
-            c_stats.main.cache_write_5m_tokens += x_stats.main.cache_write_5m_tokens;
-            c_stats.main.cache_write_1h_tokens += x_stats.main.cache_write_1h_tokens;
-            c_stats.subagents.cost += x_stats.subagents.cost;
-            c_stats.subagents.input_tokens += x_stats.subagents.input_tokens;
-            c_stats.subagents.output_tokens += x_stats.subagents.output_tokens;
-            c_stats.subagents.cache_read_tokens += x_stats.subagents.cache_read_tokens;
-            c_stats.subagents.cache_write_5m_tokens += x_stats.subagents.cache_write_5m_tokens;
-            c_stats.subagents.cache_write_1h_tokens += x_stats.subagents.cache_write_1h_tokens;
-        } else if x.total_cost > 0.0 {
+            add_scope_usage(&mut c_stats.main, &x_stats.main);
+            add_scope_usage(&mut c_stats.subagents, &x_stats.subagents);
+        } else {
+            // Remote devices carry no agent scope: their usage counts as main.
             c_stats.main.cost += x.total_cost;
+            c_stats.main.tokens += x.total_tokens;
             c_stats.main.input_tokens += x.input_tokens;
             c_stats.main.output_tokens += x.output_tokens;
+            c_stats.main.cache_read_tokens += x.cache_read_tokens;
+            c_stats.main.cache_write_5m_tokens += x.cache_write_5m_tokens;
+            c_stats.main.cache_write_1h_tokens += x.cache_write_1h_tokens;
+        }
+        // Both shares are of the merged total, not of the local one.
+        for scope in [&mut c_stats.main, &mut c_stats.subagents] {
+            scope.pct_of_total_cost = if c.total_cost > 0.0 {
+                scope.cost / c.total_cost * 100.0
+            } else {
+                0.0
+            };
         }
     } else {
         c.subagent_stats = x.subagent_stats;
@@ -1767,6 +1783,53 @@ mod tests {
     }
 
     #[test]
+    fn merging_a_remote_payload_updates_agent_tokens_and_shares() {
+        use crate::stats::subagent::{ScopeUsageSummary, SubagentStats};
+        let scope = |cost: f64, tokens: u64, pct: f64| ScopeUsageSummary {
+            cost,
+            tokens,
+            input_tokens: tokens,
+            output_tokens: 0,
+            cache_write_5m_tokens: 0,
+            cache_write_1h_tokens: 0,
+            cache_read_tokens: 0,
+            session_count: 1,
+            pct_of_total_cost: pct,
+            top_models: vec![],
+            added_lines: 0,
+            removed_lines: 0,
+        };
+        let local = UsagePayload {
+            total_cost: 4.0,
+            total_tokens: 400,
+            subagent_stats: Some(SubagentStats {
+                main: scope(3.0, 300, 75.0),
+                subagents: scope(1.0, 100, 25.0),
+            }),
+            ..UsagePayload::default()
+        };
+        let remote = UsagePayload {
+            total_cost: 6.0,
+            total_tokens: 600,
+            input_tokens: 50,
+            output_tokens: 50,
+            cache_read_tokens: 500,
+            ..UsagePayload::default()
+        };
+
+        let merged = merge_payloads(local, remote);
+        let stats = merged.subagent_stats.unwrap();
+        assert_eq!(stats.main.tokens, 900);
+        assert_eq!(stats.main.cache_read_tokens, 500);
+        assert_eq!(
+            stats.main.tokens + stats.subagents.tokens,
+            merged.total_tokens
+        );
+        assert!((stats.main.pct_of_total_cost - 90.0).abs() < 1e-9);
+        assert!((stats.subagents.pct_of_total_cost - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
     fn merge_payloads_marks_mixed_sources_and_combines_warnings() {
         let left = UsagePayload {
             usage_source: UsageSource::Mixed,
@@ -2422,6 +2485,135 @@ mod tests {
             let payload = get_provider_data(&parser, provider, "day", -1).unwrap();
             assert!(payload.profile_stats.is_none(), "{provider}");
         }
+    }
+
+    fn fold_state(
+        app: &std::path::Path,
+        codex: &std::path::Path,
+        roots: Vec<crate::usage::integrations::ClaudeRoot>,
+    ) -> crate::commands::AppState {
+        let mut state = crate::commands::AppState::new();
+        state.parser =
+            std::sync::Arc::new(UsageParser::with_claude_roots(roots, codex.to_path_buf()));
+        state
+            .parser
+            .set_archive(crate::usage::archive::ArchiveManager::new(app));
+        state
+    }
+
+    fn fold_root(p: &std::path::Path) -> crate::usage::integrations::ClaudeRoot {
+        crate::usage::integrations::ClaudeRoot::new(
+            p.to_path_buf(),
+            crate::usage::integrations::ClaudeRootKind::Root,
+        )
+    }
+
+    fn fold_horizon(day: chrono::NaiveDate) -> chrono::DateTime<Local> {
+        day.and_hms_opt(12, 30, 0)
+            .unwrap()
+            .and_local_timezone(Local)
+            .unwrap()
+    }
+
+    fn fold_line(day: chrono::NaiveDate, h: u32, r: &str, t: u64) -> String {
+        claude_entry_in_project("/nonexistent/p", &local_timestamp(day, h), r, t)
+    }
+
+    fn fold_total(state: &crate::commands::AppState) -> u64 {
+        get_provider_data(&state.parser, "claude", "day", -1)
+            .unwrap()
+            .total_tokens
+    }
+
+    #[test]
+    fn a_renamed_claude_root_is_not_folded_again() {
+        let day = Local::now().date_naive() - chrono::Duration::days(1);
+        let (d, codex, app) = (
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+        );
+        let (a, b, b2) = (
+            d.path().join("a/projects"),
+            d.path().join("b/projects"),
+            d.path().join("b2/projects"),
+        );
+        for x in [&a, &b] {
+            std::fs::create_dir_all(x).unwrap();
+        }
+        write_file(&a.join("a.jsonl"), &fold_line(day, 10, "a10", 1000));
+        write_file(&b.join("b.jsonl"), &fold_line(day, 10, "b10", 4000));
+        let state = fold_state(app.path(), codex.path(), vec![fold_root(&a), fold_root(&b)]);
+        crate::archive_local_usage(&state, fold_horizon(day));
+        let before = fold_total(&state);
+        std::fs::rename(d.path().join("b"), d.path().join("b2")).unwrap();
+        state.parser.set_claude_roots(vec![fold_root(&a)]);
+        crate::reconcile_claude_roots(&state).unwrap();
+        state
+            .parser
+            .set_claude_roots(vec![fold_root(&a), fold_root(&b2)]);
+        crate::reconcile_claude_roots(&state).unwrap();
+        assert_eq!(before, fold_total(&state));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_claude_root_reached_by_another_path_is_not_folded_again() {
+        let day = Local::now().date_naive() - chrono::Duration::days(1);
+        let (d, codex, app) = (
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+        );
+        let (a, b, l) = (
+            d.path().join("a/projects"),
+            d.path().join("b/projects"),
+            d.path().join("link/projects"),
+        );
+        for x in [&a, &b] {
+            std::fs::create_dir_all(x).unwrap();
+        }
+        std::os::unix::fs::symlink(d.path().join("b"), d.path().join("link")).unwrap();
+        write_file(&a.join("a.jsonl"), &fold_line(day, 10, "a10", 1000));
+        write_file(&b.join("b.jsonl"), &fold_line(day, 10, "b10", 4000));
+        let state = fold_state(app.path(), codex.path(), vec![fold_root(&a), fold_root(&l)]);
+        crate::archive_local_usage(&state, fold_horizon(day));
+        let before = fold_total(&state);
+        state
+            .parser
+            .set_claude_roots(vec![fold_root(&a), fold_root(&b)]);
+        crate::reconcile_claude_roots(&state).unwrap();
+        assert_eq!(before, fold_total(&state));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_claude_root_that_cannot_be_read_is_folded_once_it_can() {
+        use std::os::unix::fs::PermissionsExt;
+        let day = Local::now().date_naive() - chrono::Duration::days(1);
+        let (d, codex, app) = (
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+        );
+        let (a, b) = (d.path().join("a/projects"), d.path().join("b/projects"));
+        for x in [&a, &b] {
+            std::fs::create_dir_all(x).unwrap();
+        }
+        write_file(&a.join("a.jsonl"), &fold_line(day, 10, "a10", 1000));
+        write_file(&b.join("b.jsonl"), &fold_line(day, 10, "b10", 4000));
+        let state = fold_state(app.path(), codex.path(), vec![fold_root(&a)]);
+        crate::archive_local_usage(&state, fold_horizon(day));
+        std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o000)).unwrap();
+        state
+            .parser
+            .set_claude_roots(vec![fold_root(&a), fold_root(&b)]);
+        crate::reconcile_claude_roots(&state).unwrap();
+        std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // relaunch
+        let state = fold_state(app.path(), codex.path(), vec![fold_root(&a), fold_root(&b)]);
+        crate::reconcile_claude_roots(&state).unwrap();
+        assert_eq!(fold_total(&state), 1010 + 4010);
     }
 
     #[test]

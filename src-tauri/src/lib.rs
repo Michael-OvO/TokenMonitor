@@ -682,9 +682,15 @@ fn reconcile_claude_roots_held(
     archive: &usage::archive::ArchiveManager,
 ) -> Result<bool, ()> {
     let roots = state.parser.claude_roots();
+    let recorded = archive.claude_roots_recorded();
     let keys: Vec<String> = roots
         .iter()
         .filter(|root| root.kind != usage::integrations::ClaudeRootKind::Headless)
+        // One that cannot be read now (an unplugged drive, no permission) has
+        // no rows to fold or archive: it counts as gone until it is back, and
+        // the hours archived without it are folded then. Not at the first
+        // check, which takes the archive to hold every root in use.
+        .filter(|root| !recorded || usage::integrations::claude_root_readable(&root.path))
         .map(usage::integrations::ClaudeRoot::key)
         .collect();
     let plan = match archive.plan_claude_roots(&keys) {

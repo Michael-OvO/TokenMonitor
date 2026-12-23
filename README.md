@@ -124,7 +124,7 @@ Nothing leaves your machine. If no logs exist yet, the app stays idle until a pr
 | Cursor IDE | Cursor workspace storage `state.vscdb` | Auto-detected from Cursor's local data directory |
 | Kimi Code | `~/.kimi-code/sessions/**/wire.jsonl`, `~/.kimi/sessions/**/wire.jsonl` | Also respects `$KIMI_DATA_DIR` (comma-separated) |
 | Gemini CLI | `~/.gemini/tmp/*/chats/session-*.json` (or `.jsonl`) | Also respects `$GEMINI_CLI_HOME` |
-| Antigravity | `~/.gemini/antigravity/conversations/*.db` | Older encrypted `.pb` conversations are not readable |
+| Antigravity | `~/.gemini/antigravity{,-ide,-cli}/conversations/*.db` | Older encrypted `.pb` conversations are not readable |
 
 Rate limits are read separately: Claude from statusline events with OAuth and CLI probes as fallbacks, Codex from recent session metadata, Cursor from its API using a stored key or the IDE's own login, Kimi from its usage API with the same token refresh the Kimi CLI performs, Gemini CLI from the Code Assist quota API using the CLI's Google sign-in, and Antigravity from the running app's local server (so only while Antigravity is open). Completed hours are persisted to a usage archive, so history survives log deletion.
 

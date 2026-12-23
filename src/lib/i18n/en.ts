@@ -436,7 +436,7 @@ export const en = {
     noData: "No data",
     otherProjects: "Other projects",
     bucketLabel: (label, _sortKey) => label,
-    costShareAria: (noun) => `Cost share by ${noun}`,
+    shareAria: (byTokens, noun) => `${byTokens ? "Token" : "Cost"} share by ${noun}`,
   },
 
   calendar: {

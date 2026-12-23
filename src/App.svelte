@@ -1175,6 +1175,7 @@
             <div class="hr"></div>
             <Breakdown
               models={period !== "5h" ? data.model_breakdown : []}
+              totalTokens={data.total_tokens}
               onAccordionToggle={(detail) => resizeOrch?.handleBreakdownAccordionToggle(detail)}
               subagentStats={data.subagent_stats}
               projectStats={$settings.showProjects ? data.project_stats : null}

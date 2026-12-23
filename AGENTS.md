@@ -85,7 +85,7 @@ the last probe's resets. Kimi
 limits use the Kimi usage API and refresh their token like the Kimi CLI does. Gemini CLI usage comes from
 `~/.gemini/tmp/*/chats/session-*.json(l)`; its quotas from the Code Assist API (`retrieveUserQuota`) with the
 CLI's OAuth file, renewed in memory only. Antigravity usage comes from its per-conversation SQLite files
-(`~/.gemini/antigravity/conversations/*.db`, schema-free protobuf read; the older `.pb` files are encrypted);
+(`~/.gemini/antigravity{,-ide,-cli}/conversations/*.db`, schema-free protobuf read; the older `.pb` files are encrypted);
 its quotas from the running app's local server (`daemon/hub_*.json` → `RetrieveUserQuotaSummary` for grouped
 5h and weekly buckets, with `GetUserStatus` for plan tier and fallback). Both are one
 source, `gemini` (one Google account): logs share its tab and archive, and the two quota readings merge into one
