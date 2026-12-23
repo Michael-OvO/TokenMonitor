@@ -493,7 +493,7 @@ export const zhHans = {
     noData: "暂无数据",
     otherProjects: "其他项目",
     bucketLabel: (label, sortKey) => zhBucketLabel(label, sortKey),
-    costShareAria: (noun) => `按${noun}的费用占比`,
+    shareAria: (byTokens, noun) => `按${noun}的${byTokens ? " Token " : "费用"}占比`,
   },
 
   calendar: {

@@ -443,7 +443,7 @@ export interface Messages {
     otherProjects: string;
     /** Axis and tooltip label of a bucket. Rust writes `label` in English; `sortKey` is its machine-readable time. */
     bucketLabel: (label: string, sortKey: string | undefined) => string;
-    costShareAria: (noun: string) => string;
+    shareAria: (byTokens: boolean, noun: string) => string;
   };
 
   /** Calendar heatmap screen. */

@@ -608,6 +608,29 @@ describe("shallowPayloadEqual", () => {
     // The same row moved to another directory (shown on hover).
     const moved = { ...profile(1), paths: ["/home/u/AccountB2"] };
     expect(shallowPayloadEqual(a, makePayload({ profile_stats: [moved, profile(2)] }))).toBe(false);
+    // Token-only change on a profile row.
+    const moreTokens = { ...profile(1), tokens: 200 };
+    expect(shallowPayloadEqual(a, makePayload({ profile_stats: [moreTokens, profile(2)] }))).toBe(false);
+  });
+
+  it("returns false when only a device's token count differs", async () => {
+    const { shallowPayloadEqual } = await loadUsageModule();
+    const dev = (total_tokens: number) => ({
+      device: "local",
+      total_cost: 1,
+      total_tokens,
+      model_breakdown: [],
+      is_local: true,
+      status: "online" as const,
+      last_synced: null,
+      error_message: null,
+      cost_percentage: 100,
+      include_in_stats: true,
+      remote_tz: null,
+    });
+    const a = makePayload({ device_breakdown: [dev(100)] });
+    expect(shallowPayloadEqual(a, makePayload({ device_breakdown: [dev(100)] }))).toBe(true);
+    expect(shallowPayloadEqual(a, makePayload({ device_breakdown: [dev(250)] }))).toBe(false);
   });
 });
 
