@@ -274,6 +274,38 @@ struct ClaudeRootRecord {
     /// was archived.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     covered_to: Option<String>,
+    /// Which directory it is, whatever its path: see [`root_identity`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    identity: Option<String>,
+}
+
+impl ClaudeRootRecord {
+    fn held(key: &str) -> Self {
+        Self {
+            active: true,
+            covered_to: None,
+            identity: root_identity(key),
+        }
+    }
+}
+
+/// What stays the same when a root is renamed or reached by another path (a
+/// symlink, another case): its inode and creation time. The device number is
+/// left out, as it can change between boots. `None` when the directory cannot
+/// be read, or its file system keeps no creation time (inodes alone are reused).
+fn root_identity(key: &str) -> Option<String> {
+    let meta = fs::metadata(key).ok().filter(fs::Metadata::is_dir)?;
+    let created = meta
+        .created()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .filter(|age| !age.is_zero())?;
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&meta);
+    #[cfg(not(unix))]
+    let inode = 0;
+    Some(format!("{inode}:{}", created.as_nanos()))
 }
 
 fn frontier_string(frontier: ArchiveFrontier) -> String {
@@ -1319,6 +1351,17 @@ impl ArchiveManager {
     // keeps what was folded or archived with it; if it comes back, the hours
     // archived without it are folded then.
 
+    /// Whether the roots were checked before (see [`Self::plan_claude_roots`]).
+    pub fn claude_roots_recorded(&self) -> bool {
+        self.load_state().claude_roots.is_some()
+    }
+
+    /// The last fold into `local:claude`. A fold changes hours behind the
+    /// frontier, so what was copied from the archive before it is out of date.
+    pub fn last_claude_fold(&self) -> Option<String> {
+        self.load_state().last_fold
+    }
+
     fn fold_backup_dir(&self) -> PathBuf {
         self.base_dir.join(".fold-backup")
     }
@@ -1339,17 +1382,36 @@ impl ArchiveManager {
         let roots = state.claude_roots.get_or_insert_with(|| {
             changed = true;
             keys.iter()
-                .map(|key| {
-                    (
-                        key.clone(),
-                        ClaudeRootRecord {
-                            active: true,
-                            covered_to: None,
-                        },
-                    )
-                })
+                .map(|key| (key.clone(), ClaudeRootRecord::held(key)))
                 .collect()
         });
+        for key in keys {
+            let Some(identity) = root_identity(key) else {
+                continue;
+            };
+            if let Some(record) = roots.get_mut(key) {
+                if record.active && record.identity.as_ref() != Some(&identity) {
+                    record.identity = Some(identity);
+                    changed = true;
+                }
+                continue;
+            }
+            // A directory the archive knows by another path, renamed or
+            // spelled otherwise: the same root, not a new one to fold.
+            let known = roots
+                .iter()
+                .find(|(old, record)| {
+                    !keys.contains(old)
+                        && (record.identity.as_ref() == Some(&identity)
+                            || root_identity(old).as_ref() == Some(&identity))
+                })
+                .map(|(old, _)| old.clone());
+            if let Some(mut record) = known.and_then(|old| roots.remove(&old)) {
+                record.identity = Some(identity);
+                roots.insert(key.clone(), record);
+                changed = true;
+            }
+        }
         // A root that left: the archive holds its hours up to now.
         for (key, record) in roots.iter_mut() {
             if record.active && !keys.contains(key) {
@@ -1373,13 +1435,7 @@ impl ArchiveManager {
                 }
                 // Nothing archived since it left (or ever): held as it is.
                 _ => {
-                    roots.insert(
-                        key.clone(),
-                        ClaudeRootRecord {
-                            active: true,
-                            covered_to: None,
-                        },
-                    );
+                    roots.insert(key.clone(), ClaudeRootRecord::held(key));
                     changed = true;
                 }
             }
@@ -1517,13 +1573,7 @@ impl ArchiveManager {
         let mut state = self.load_state();
         let roots = state.claude_roots.get_or_insert_with(HashMap::new);
         for key in keys {
-            roots.insert(
-                key.clone(),
-                ClaudeRootRecord {
-                    active: true,
-                    covered_to: None,
-                },
-            );
+            roots.insert(key.clone(), ClaudeRootRecord::held(key));
         }
         if let Some(fold) = fold {
             state.last_fold = Some(fold.to_string());

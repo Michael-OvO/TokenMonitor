@@ -2424,6 +2424,135 @@ mod tests {
         }
     }
 
+    fn fold_state(
+        app: &std::path::Path,
+        codex: &std::path::Path,
+        roots: Vec<crate::usage::integrations::ClaudeRoot>,
+    ) -> crate::commands::AppState {
+        let mut state = crate::commands::AppState::new();
+        state.parser =
+            std::sync::Arc::new(UsageParser::with_claude_roots(roots, codex.to_path_buf()));
+        state
+            .parser
+            .set_archive(crate::usage::archive::ArchiveManager::new(app));
+        state
+    }
+
+    fn fold_root(p: &std::path::Path) -> crate::usage::integrations::ClaudeRoot {
+        crate::usage::integrations::ClaudeRoot::new(
+            p.to_path_buf(),
+            crate::usage::integrations::ClaudeRootKind::Root,
+        )
+    }
+
+    fn fold_horizon(day: chrono::NaiveDate) -> chrono::DateTime<Local> {
+        day.and_hms_opt(12, 30, 0)
+            .unwrap()
+            .and_local_timezone(Local)
+            .unwrap()
+    }
+
+    fn fold_line(day: chrono::NaiveDate, h: u32, r: &str, t: u64) -> String {
+        claude_entry_in_project("/nonexistent/p", &local_timestamp(day, h), r, t)
+    }
+
+    fn fold_total(state: &crate::commands::AppState) -> u64 {
+        get_provider_data(&state.parser, "claude", "day", -1)
+            .unwrap()
+            .total_tokens
+    }
+
+    #[test]
+    fn a_renamed_claude_root_is_not_folded_again() {
+        let day = Local::now().date_naive() - chrono::Duration::days(1);
+        let (d, codex, app) = (
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+        );
+        let (a, b, b2) = (
+            d.path().join("a/projects"),
+            d.path().join("b/projects"),
+            d.path().join("b2/projects"),
+        );
+        for x in [&a, &b] {
+            std::fs::create_dir_all(x).unwrap();
+        }
+        write_file(&a.join("a.jsonl"), &fold_line(day, 10, "a10", 1000));
+        write_file(&b.join("b.jsonl"), &fold_line(day, 10, "b10", 4000));
+        let state = fold_state(app.path(), codex.path(), vec![fold_root(&a), fold_root(&b)]);
+        crate::archive_local_usage(&state, fold_horizon(day));
+        let before = fold_total(&state);
+        std::fs::rename(d.path().join("b"), d.path().join("b2")).unwrap();
+        state.parser.set_claude_roots(vec![fold_root(&a)]);
+        crate::reconcile_claude_roots(&state).unwrap();
+        state
+            .parser
+            .set_claude_roots(vec![fold_root(&a), fold_root(&b2)]);
+        crate::reconcile_claude_roots(&state).unwrap();
+        assert_eq!(before, fold_total(&state));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_claude_root_reached_by_another_path_is_not_folded_again() {
+        let day = Local::now().date_naive() - chrono::Duration::days(1);
+        let (d, codex, app) = (
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+        );
+        let (a, b, l) = (
+            d.path().join("a/projects"),
+            d.path().join("b/projects"),
+            d.path().join("link/projects"),
+        );
+        for x in [&a, &b] {
+            std::fs::create_dir_all(x).unwrap();
+        }
+        std::os::unix::fs::symlink(d.path().join("b"), d.path().join("link")).unwrap();
+        write_file(&a.join("a.jsonl"), &fold_line(day, 10, "a10", 1000));
+        write_file(&b.join("b.jsonl"), &fold_line(day, 10, "b10", 4000));
+        let state = fold_state(app.path(), codex.path(), vec![fold_root(&a), fold_root(&l)]);
+        crate::archive_local_usage(&state, fold_horizon(day));
+        let before = fold_total(&state);
+        state
+            .parser
+            .set_claude_roots(vec![fold_root(&a), fold_root(&b)]);
+        crate::reconcile_claude_roots(&state).unwrap();
+        assert_eq!(before, fold_total(&state));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_claude_root_that_cannot_be_read_is_folded_once_it_can() {
+        use std::os::unix::fs::PermissionsExt;
+        let day = Local::now().date_naive() - chrono::Duration::days(1);
+        let (d, codex, app) = (
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+        );
+        let (a, b) = (d.path().join("a/projects"), d.path().join("b/projects"));
+        for x in [&a, &b] {
+            std::fs::create_dir_all(x).unwrap();
+        }
+        write_file(&a.join("a.jsonl"), &fold_line(day, 10, "a10", 1000));
+        write_file(&b.join("b.jsonl"), &fold_line(day, 10, "b10", 4000));
+        let state = fold_state(app.path(), codex.path(), vec![fold_root(&a)]);
+        crate::archive_local_usage(&state, fold_horizon(day));
+        std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o000)).unwrap();
+        state
+            .parser
+            .set_claude_roots(vec![fold_root(&a), fold_root(&b)]);
+        crate::reconcile_claude_roots(&state).unwrap();
+        std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // relaunch
+        let state = fold_state(app.path(), codex.path(), vec![fold_root(&a), fold_root(&b)]);
+        crate::reconcile_claude_roots(&state).unwrap();
+        assert_eq!(fold_total(&state), 1010 + 4010);
+    }
+
     #[test]
     fn a_claude_root_added_later_has_its_archived_hours_folded_in_once() {
         use crate::usage::integrations::{ClaudeRoot, ClaudeRootKind};

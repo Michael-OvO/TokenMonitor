@@ -102,6 +102,9 @@ pub struct AutoExportRuntime {
     /// Per-source high-water frontier already written to the file. Drives both
     /// the cheap "nothing changed" skip and the incremental append window.
     pub cursors: HashMap<String, ArchiveFrontier>,
+    /// The archive's last Claude fold when the file was written: a later one
+    /// changed hours behind the cursors, so the file is rewritten whole.
+    pub claude_fold: Option<String>,
 }
 
 // ── Export wire types (serialize-only) ───────────────────────────────────────
@@ -792,8 +795,13 @@ async fn auto_export_pass(state: &AppState, own_file: &str, app_version: &str) -
     let own_file_present = scan.own_file_present;
 
     // ── 2. Merge them, and build this machine's file: archive work ──
-    let (merged, own_write) = {
+    let (merged, own_write, claude_fold) = {
         let _gate = state.compute.lock().await;
+        // Read before the records: a fold landing meanwhile is seen next pass.
+        let claude_fold = archive.last_claude_fold();
+        if rt.claude_fold != claude_fold {
+            rt.synced = false;
+        }
         let merged_before = peer_mtimes.clone();
         let merged = merge_peer_files(&archive, scan, &ssh_aliases, &mut peer_mtimes);
         if peer_mtimes != merged_before {
@@ -830,7 +838,7 @@ async fn auto_export_pass(state: &AppState, own_file: &str, app_version: &str) -
                 own_file_present,
             )
         });
-        (merged, own_write)
+        (merged, own_write, claude_fold)
     };
 
     // ── 3. Write it: folder I/O again ──
@@ -844,6 +852,7 @@ async fn auto_export_pass(state: &AppState, own_file: &str, app_version: &str) -
             match folder_io(state, move || write_own_file(&path, &write)).await {
                 Some(Ok(())) => {
                     rt.cursors = cursors;
+                    rt.claude_fold = claude_fold;
                     rt.synced = true;
                     tracing::debug!(records, "Auto-export wrote this machine's file");
                 }
@@ -2424,6 +2433,38 @@ mod tests {
                 .export_folder_busy
                 .load(std::sync::atomic::Ordering::SeqCst),
             "the folder is free again"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_fold_reaches_the_export_file_on_the_next_pass() {
+        use crate::usage::integrations::{ClaudeRoot, ClaudeRootKind};
+        let dir = tempfile::TempDir::new().unwrap();
+        let st = archive_state(dir.path());
+        append_claude_line(dir.path(), completed_hour(10));
+        let archive = st.parser.archive().unwrap();
+        let folder = dir.path().join("sync");
+        {
+            let mut cfg = st.auto_export.write().await;
+            cfg.enabled = true;
+            cfg.folder = Some(folder.to_string_lossy().into_owned());
+        }
+        crate::reconcile_claude_roots(&st).unwrap();
+        let day = completed_hour(10).date_naive();
+        let (e, _, _) = st.parser.load_entries("claude", None);
+        archive.archive_completed_hours(&e, "local:claude", "claude", day, 11);
+        auto_export_pass(&st, &own_file(), "0.0.0").await;
+        let b = dir.path().join("b");
+        std::fs::create_dir_all(b.join("claude")).unwrap();
+        append_claude_line(&b, completed_hour(9));
+        let mut roots = st.parser.claude_roots().to_vec();
+        roots.push(ClaudeRoot::new(b.join("claude"), ClaudeRootKind::Root));
+        assert!(st.parser.set_claude_roots(roots));
+        assert_eq!(crate::reconcile_claude_roots(&st), Ok(true));
+        auto_export_pass(&st, &own_file(), "0.0.0").await;
+        assert_eq!(
+            archive.read_raw("local:claude").len(),
+            own_file_records(&folder).len()
         );
     }
 

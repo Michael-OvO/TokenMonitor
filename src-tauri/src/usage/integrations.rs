@@ -371,6 +371,21 @@ pub fn claude_root_key(path: &std::path::Path) -> String {
     }
 }
 
+/// Whether a root's logs can be listed now. A config directory with no
+/// `projects` yet counts: it has no logs.
+pub(crate) fn claude_root_readable(path: &std::path::Path) -> bool {
+    match std::fs::read_dir(path) {
+        Ok(_) => true,
+        // `symlink_metadata`: a link to an unplugged drive is there, unread.
+        Err(e) => {
+            e.kind() == std::io::ErrorKind::NotFound
+                && path.symlink_metadata().is_err()
+                && path.ends_with("projects")
+                && path.parent().is_some_and(std::path::Path::is_dir)
+        }
+    }
+}
+
 /// The Claude log roots, at startup: the `CLAUDE_CONFIG_DIR` entries if it is
 /// set, else the default directories; then the OTel ledger.
 pub(crate) fn detect_claude_roots() -> Vec<ClaudeRoot> {
