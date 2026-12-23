@@ -538,12 +538,13 @@ mod tests {
 
         let claude_project = claude_dir.path().join("test-project");
         fs::create_dir_all(&claude_project).unwrap();
-        let claude_entry = r#"{"type":"assistant","timestamp":"2026-03-05T10:00:00-04:00","message":{"model":"claude-sonnet-4-6-20260301","usage":{"input_tokens":1000,"output_tokens":500},"stop_reason":"end_turn"}}"#;
+        // Noon UTC is still day 5 in every zone from UTC-12 to UTC+11.
+        let claude_entry = r#"{"type":"assistant","timestamp":"2026-03-05T12:00:00Z","message":{"model":"claude-sonnet-4-6-20260301","usage":{"input_tokens":1000,"output_tokens":500},"stop_reason":"end_turn"}}"#;
         write_file(&claude_project.join("session.jsonl"), claude_entry);
 
         let day_dir = codex_dir.path().join("2026").join("03").join("05");
         fs::create_dir_all(&day_dir).unwrap();
-        let codex_entry = r#"{"type":"event_msg","timestamp":"2026-03-05T14:00:00-04:00","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":500,"output_tokens":250,"reasoning_output_tokens":0,"cached_input_tokens":0}}}}"#;
+        let codex_entry = r#"{"type":"event_msg","timestamp":"2026-03-05T12:00:00Z","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":500,"output_tokens":250,"reasoning_output_tokens":0,"cached_input_tokens":0}}}}"#;
         write_file(&day_dir.join("session.jsonl"), codex_entry);
 
         let parser = UsageParser::with_dirs(
