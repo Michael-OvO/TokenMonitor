@@ -79,8 +79,10 @@ function makeSettings(overrides: Partial<Settings> = {}): Settings {
     codexResetWatch: false,
     codexResetDot: false,
     dailyQuotaCapPercent: 25,
+    announcedResets: false,
     showProjects: true,
     showDailyPlan: true,
+    celebratedResets: {},
     ...overrides,
   };
 }

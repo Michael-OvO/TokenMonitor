@@ -15,15 +15,16 @@
     rateLimitWindowResetLabel,
     resetTimelineLayout,
   } from "../views/rateLimits.js";
-  import type { CreditsInfo, PlanBudget, ProviderRateLimits, RateLimitWindow, ResetWatch } from "../types/index.js";
+  import type { AnnouncedReset, CreditsInfo, PlanBudget, ProviderRateLimits, RateLimitWindow, ResetWatch } from "../types/index.js";
   import { settings } from "../stores/settings.js";
   import { invoke } from "@tauri-apps/api/core";
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import { untrack } from "svelte";
   import { budgetAsks, budgetRange, untrackedLabel, untrackedTitle, windowSpan, windowStart, type BudgetAsk } from "../views/planBudget.js";
   import { activeResetForecast, planToday, startOfLocalDay, type DailyPlan } from "../views/dailyQuota.js";
+  import { RESET_TRACKERS } from "../views/resetTrackers.js";
   import { popoverVisible } from "../visibility.js";
   import { fetchRateLimits } from "../stores/rateLimits.js";
+  import ResetBadges from "./ResetBadges.svelte";
   import ResetTimeline from "./ResetTimeline.svelte";
 
   interface Props {
@@ -106,6 +107,36 @@
   function resetWatchTitle(w: ResetWatch): string {
     const observed = new Date(w.observedAt).toLocaleString($tr.time.intlLocale);
     return $tr.rateLimits.resetForecastTitle(w.resetChance24hPercent, w.resetChance48hPercent, observed, w.confidence);
+  }
+
+  // The last reset the vendor announced: why a meter may be back at zero early.
+  let resetTracker = $derived.by(() => {
+    const { provider } = rateLimits;
+    const tracked = provider === "claude" || provider === "gemini";
+    return $settings.announcedResets && tracked ? RESET_TRACKERS[provider] : undefined;
+  });
+  let announcedReset = $state<AnnouncedReset | null>(null);
+  $effect(() => {
+    const provider = rateLimits.provider;
+    void refreshTick;
+    if (!resetTracker) {
+      announcedReset = null;
+      return;
+    }
+    if (!$popoverVisible) return;
+    let cancelled = false;
+    invoke<AnnouncedReset | null>("get_announced_reset", { provider })
+      .then((reset) => { if (!cancelled) announcedReset = reset; })
+      .catch(() => { if (!cancelled) announcedReset = null; });
+    return () => { cancelled = true; };
+  });
+
+  function announcedResetBadges(reset: AnnouncedReset): string[] {
+    const at = new Date(reset.claimBy ?? reset.announcedAt).toLocaleString($tr.time.intlLocale, {
+      month: "short", day: "numeric",
+      ...(reset.claimBy ? { hour: "numeric", minute: "2-digit" } as const : {}),
+    });
+    return reset.claimBy ? $tr.rateLimits.resetToClaim(at) : $tr.rateLimits.resetAnnounced(at);
   }
 
   function budgetFor(w: RateLimitWindow): PlanBudget | undefined {
@@ -326,10 +357,23 @@
   {/if}
 
   {#if currentResetWatch}
-    <div class="ub-watch" title={resetWatchTitle(currentResetWatch)}>
-      <span>{$tr.rateLimits.resetForecast(currentResetWatch.resetChance24hPercent, currentResetWatch.resetChance48hPercent, currentResetWatch.confidence)}</span>
-      <a href="https://codex-reset.com/" onclick={(event) => { event.preventDefault(); void openUrl("https://codex-reset.com/").catch(() => {}); }}>{$tr.rateLimits.resetForecastSource}</a>
-    </div>
+    <ResetBadges
+      badges={$tr.rateLimits.resetForecast(currentResetWatch.resetChance24hPercent, currentResetWatch.resetChance48hPercent)}
+      source={RESET_TRACKERS.codex.name}
+      url={RESET_TRACKERS.codex.url}
+      title={resetWatchTitle(currentResetWatch)}
+    />
+  {/if}
+
+  {#if resetTracker && announcedReset}
+    {@const { name, url } = resetTracker}
+    <ResetBadges
+      badges={announcedResetBadges(announcedReset)}
+      source={name}
+      {url}
+      title={$tr.rateLimits.announcedResetTitle(name)}
+      strong={announcedReset.claimBy !== null}
+    />
   {/if}
 
   {#if notice && viewState === "ready"}
@@ -479,23 +523,6 @@
     padding: 2px 5px;
     border-radius: 3px;
   }
-  .ub-watch {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-    align-self: flex-start;
-    max-width: 100%;
-    white-space: nowrap;
-    margin-bottom: 4px;
-    font: 500 var(--fs-small)/1.4 var(--font-ui);
-    color: var(--t2);
-    background: var(--surface-2);
-    padding: 3px 6px;
-    border-radius: 3px;
-    cursor: help;
-  }
-  .ub-watch span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .ub-watch a { flex-shrink: 0; color: inherit; }
   .ub-row {
     display: flex;
     flex-direction: column;

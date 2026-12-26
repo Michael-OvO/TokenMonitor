@@ -301,6 +301,13 @@ export interface ProviderRateLimits {
   fetchedAt: string;
 }
 
+/** The last early reset a vendor announced (`announced_resets.rs`). */
+export interface AnnouncedReset {
+  announcedAt: string;
+  /** Set for a reset each user has to claim: the last moment to do so. */
+  claimBy: string | null;
+}
+
 export interface ResetWatch {
   resetChance24hPercent: number;
   resetChance48hPercent: number;

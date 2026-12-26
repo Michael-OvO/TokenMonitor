@@ -126,6 +126,11 @@ export const en = {
       why: "Reads SSH host config only when remote devices are configured, so remote usage can be shown separately.",
       requestCopy: "No SSH config is read for remote devices until hosts are configured.",
     },
+    announcedResets: {
+      title: "Announced resets",
+      why: "Reads the last early limit reset Anthropic or Google announced from claude-reset.com and gemini-resets.com, two third-party trackers, and shows it above that provider's limits with a link to its source. A new one is announced once with confetti, as is a Codex one with Codex Reset Watch on.",
+      requestCopy: "Off until you turn it on in Settings. At most one GET per site every 10 minutes, only while the popover is shown; identifies TokenMonitor but sends no account or usage data.",
+    },
     codexResetWatch: {
       title: "Codex reset watch",
       why: "Reads codex-reset.com's third-party 24h/48h reset forecast, shows its probabilities and source, and adjusts Codex daily recommendations. Unavailable or expired forecasts use the normal plan.",
@@ -278,6 +283,9 @@ export const en = {
     scriptsIsolateHintBefore: "Runs started with ",
     scriptsIsolateHintMiddle: " ignore ",
     scriptsIsolateHintAfter: ". Pass these variables to their child processes instead:",
+    announcedResets: "Announced Resets",
+    announcedResetsHint:
+      "Shows the last early limit reset Anthropic or Google announced above the Claude and Gemini limits, for 7 days or until it can no longer be claimed, and celebrates a new one once (Codex's too with Codex Reset Watch on). From claude-reset.com and gemini-resets.com, checked at most every 10 min while shown; no usage or account data is sent.",
     codexResetWatch: "Codex Reset Watch",
     codexResetWatchHint:
       "Uses codex-reset.com's 24h/48h reset forecast to adjust Codex daily recommendations. Checks at most every 10 min while shown; unavailable or expired forecasts use the normal plan. Community estimates, not announcements; no usage or account data is sent.",
@@ -521,8 +529,14 @@ export const en = {
     waitingForBrowser: "Waiting for browser…",
     signInTitle:
       "Opens Claude Code's sign-in in your browser. Same as running `claude auth login`; works when you use Claude Code only from the desktop app.",
-    resetForecast: (p24, p48, confidence) => `Reset: 24h ${p24}%, 48h ${p48}%, ${confidence}`,
-    resetForecastSource: "Data: codex-reset.com",
+    resetAnnounced: (at) => ["Reset", at],
+    resetToClaim: (by) => ["Claim reset", `by ${by}`],
+    announcedResetTitle: (tracker) => `The last early limit reset the vendor announced, as tracked by ${tracker}, a third party. It may not apply to every plan.`,
+    newReset: (provider) => `${provider} limits were reset`,
+    newResetToClaim: (provider) => `A ${provider} limit reset is yours to claim`,
+    newResetClaimBy: (by) => `Claim by ${by}`,
+    newResetDismiss: "Dismiss",
+    resetForecast: (p24, p48) => ["Reset odds", `24h ${p24}%`, `48h ${p48}%`],
     resetForecastTitle: (p24, p48, observed, confidence) =>
       `Community reset forecast: ${p24}% within 24h, ${p48}% within 48h of ${observed}. Confidence: ${confidence}. An estimate, not an announcement. Daily recommendations account for this forecast; unavailable or expired forecasts use the normal plan.`,
     today: "today",

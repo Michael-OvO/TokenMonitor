@@ -146,6 +146,10 @@ export interface Settings {
   codexResetDot: boolean;
   /** Most of a weekly limit one day's plan asks for (percent; 100 = no cap). */
   dailyQuotaCapPercent: number;
+  /** The last reset Anthropic or Google announced, above their meters. */
+  announcedResets: boolean;
+  /** Per provider, when the reset last celebrated was announced. */
+  celebratedResets: Record<string, string>;
   /** Projects in the breakdown and the chart's "by project" split. */
   showProjects: boolean;
   /** Weekly bars pace against today's plan (else against elapsed time). */
@@ -234,6 +238,8 @@ const DEFAULTS: Settings = {
   codexResetWatch: false,
   codexResetDot: false,
   dailyQuotaCapPercent: 25,
+  announcedResets: false,
+  celebratedResets: {},
   showProjects: true,
   showDailyPlan: true,
 };
@@ -593,6 +599,10 @@ export function normalizeSettings(saved?: Partial<Settings> | null): Settings {
       saved.dailyQuotaCapPercent <= 100
         ? saved.dailyQuotaCapPercent
         : DEFAULTS.dailyQuotaCapPercent,
+    announcedResets: normalizeBoolean(saved?.announcedResets, DEFAULTS.announcedResets),
+    celebratedResets: Object.fromEntries(
+      Object.entries(saved?.celebratedResets ?? {}).filter(([, at]) => typeof at === "string"),
+    ),
     showProjects: normalizeBoolean(saved?.showProjects, DEFAULTS.showProjects),
     showDailyPlan: normalizeBoolean(saved?.showDailyPlan, DEFAULTS.showDailyPlan),
   };

@@ -1,9 +1,9 @@
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
-const CACHE_TTL: Duration = Duration::from_secs(10 * 60);
+pub(crate) const CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 const MAX_AGE_MINUTES: i64 = 30;
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -22,6 +22,7 @@ struct ForecastResponse {
     probabilities: Probabilities,
     confidence: String,
     updated_at: String,
+    last_reset_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -57,7 +58,11 @@ fn retry_delay(header: Option<&str>, now: DateTime<Utc>) -> Duration {
     Duration::from_secs(seconds.unwrap_or_default()).max(CACHE_TTL)
 }
 
-async fn fetch(url: &str) -> Result<(Option<ResetWatch>, Duration), String> {
+/// GET a tracker's JSON, with how long to keep the answer: none and the
+/// server's Retry-After on a 429, else [`CACHE_TTL`].
+pub(crate) async fn get_json<T: DeserializeOwned>(
+    url: &str,
+) -> Result<(Option<T>, Duration), String> {
     let client = reqwest::Client::builder()
         .timeout(TIMEOUT)
         .user_agent(concat!(
@@ -82,13 +87,37 @@ async fn fetch(url: &str) -> Result<(Option<ResetWatch>, Duration), String> {
         );
         return Ok((None, delay));
     }
-    let forecast: ForecastResponse = response
+    let body = response
         .error_for_status()
         .map_err(|error| error.to_string())?
         .json()
         .await
         .map_err(|error| error.to_string())?;
-    Ok((active_forecast(forecast, Utc::now()), CACHE_TTL))
+    Ok((Some(body), CACHE_TTL))
+}
+
+/// When the tracker last saw a Codex reset, from its latest answer. Kept apart
+/// from the forecast: it stays true when the probabilities expire.
+static LAST_RESET: std::sync::Mutex<Option<DateTime<Utc>>> = std::sync::Mutex::new(None);
+
+pub(crate) async fn last_codex_reset() -> Option<DateTime<Utc>> {
+    get_codex_reset_watch().await;
+    *LAST_RESET.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn last_reset(raw: &ForecastResponse) -> Option<DateTime<Utc>> {
+    raw.last_reset_at.as_deref()?.parse().ok()
+}
+
+async fn fetch(url: &str) -> Result<(Option<ResetWatch>, Duration), String> {
+    let (raw, keep_for) = get_json::<ForecastResponse>(url).await?;
+    if let Some(raw) = &raw {
+        *LAST_RESET.lock().unwrap_or_else(|e| e.into_inner()) = last_reset(raw);
+    }
+    Ok((
+        raw.and_then(|raw| active_forecast(raw, Utc::now())),
+        keep_for,
+    ))
 }
 
 struct CachedForecast {
@@ -157,6 +186,24 @@ mod tests {
         let json = serde_json::to_value(forecast).unwrap();
         assert_eq!(json["resetChance24hPercent"], 22);
         assert_eq!(json["resetChance48hPercent"], 39);
+    }
+
+    #[test]
+    fn the_last_reset_outlives_the_forecast_and_a_bad_one_does_not_break_it() {
+        let read = |last_reset_at: serde_json::Value| {
+            let mut raw = forecast();
+            raw["updated_at"] = "2026-10-20T00:00:00Z".into();
+            raw["last_reset_at"] = last_reset_at;
+            assert!(parse(raw.clone()).is_none(), "the forecast expired");
+            last_reset(&serde_json::from_value(raw).unwrap())
+        };
+        assert_eq!(
+            read("2026-10-19T22:49:12.000Z".into()),
+            Some("2026-10-19T22:49:12Z".parse().unwrap())
+        );
+        assert_eq!(read("soon".into()), None);
+        assert_eq!(read(serde_json::Value::Null), None);
+        assert!(serde_json::from_value::<ForecastResponse>(forecast()).is_ok());
     }
 
     #[test]

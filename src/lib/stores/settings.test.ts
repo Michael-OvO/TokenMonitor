@@ -140,6 +140,8 @@ describe("loadSettings", () => {
       codexResetWatch: false,
       codexResetDot: false,
       dailyQuotaCapPercent: 25,
+      announcedResets: false,
+      celebratedResets: {},
       showProjects: true,
       showDailyPlan: true,
     });
@@ -216,6 +218,8 @@ describe("loadSettings", () => {
       codexResetWatch: false,
       codexResetDot: false,
       dailyQuotaCapPercent: 25,
+      announcedResets: false,
+      celebratedResets: {},
       showProjects: true,
       showDailyPlan: true,
     });
