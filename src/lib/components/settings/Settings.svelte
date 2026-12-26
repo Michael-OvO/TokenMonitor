@@ -1017,6 +1017,17 @@
                 onChange={(checked) => updateSetting("codexResetWatch", checked)}
               />
             </div>
+            {#if current.codexResetWatch}
+              <div class="row reset-watch-switch">
+                <span class="label">{$tr.settings.codexResetDot}</span>
+                <ToggleSwitch
+                  label={$tr.settings.codexResetDot}
+                  checked={current.codexResetDot}
+                  onChange={(checked) => updateSetting("codexResetDot", checked)}
+                />
+              </div>
+              <div class="hint">{$tr.settings.codexResetDotHint}</div>
+            {/if}
           </div>
         </SettingsDisclosure>
       </div>

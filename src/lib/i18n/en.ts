@@ -134,7 +134,7 @@ export const en = {
     codexResetWatch: {
       title: "Codex reset watch",
       why: "Reads codex-reset.com's third-party 24h/48h reset forecast, shows its probabilities and source, and adjusts Codex daily recommendations. Unavailable or expired forecasts use the normal plan.",
-      requestCopy: "Off until you turn it on in Settings. At most one GET every 10 minutes while the popover is shown; identifies TokenMonitor but sends no account or usage data.",
+      requestCopy: "Off until you turn it on in Settings. At most one GET every 10 minutes while the popover is shown, or all the time with Tray Dot on; identifies TokenMonitor but sends no account or usage data.",
     },
     updates: {
       title: "Updates",
@@ -289,6 +289,9 @@ export const en = {
     codexResetWatch: "Codex Reset Watch",
     codexResetWatchHint:
       "Uses codex-reset.com's 24h/48h reset forecast to adjust Codex daily recommendations. Checks at most every 10 min while shown; unavailable or expired forecasts use the normal plan. Community estimates, not announcements; no usage or account data is sent.",
+    codexResetDot: "Tray Dot",
+    codexResetDotHint:
+      "A red dot on the tray icon when a reset within 48h is at least 50% likely, gray once you've seen the forecast, gone when the reset is detected or the chance falls below 40%. Also checks while the popover is closed.",
 
     // System
     system: "System",

@@ -405,7 +405,9 @@ pub(crate) async fn run_cycle(app: Option<&AppHandle>, state: &AppState, first: 
                 }
             }
             Step::CursorToday => cursor_changed = refresh_cursor_today(state).await,
-            Step::RateLimits => refresh_rate_limits(state).await,
+            Step::RateLimits => {
+                tokio::join!(refresh_rate_limits(state), refresh_reset_forecast(state));
+            }
             Step::Sample => sampled = sample(state, first, cursor_changed).await,
             Step::Tray => {
                 let _gate = state.compute.lock().await;
@@ -482,8 +484,21 @@ async fn refresh_rate_limits(state: &AppState) {
     let mut merged = merge_rate_limits(fresh, cached.as_ref());
     crate::rate_limits::estimate_missing_claude(state, selection, &mut merged).await;
     crate::plan_budget::record(&merged);
+    if let Some(codex) = &merged.codex {
+        crate::reset_dot::observe_meters(codex);
+    }
     *state.cached_rate_limits.write().await = Some(merged.clone());
     patch_tray_utilization(state, tray_utilization_from_rate_limits(Some(&merged))).await;
+}
+
+/// With the tray dot on, keep its Codex reset forecast current while the
+/// popover is closed; the forecast's own cache spaces the requests.
+async fn refresh_reset_forecast(state: &AppState) {
+    if crate::reset_dot::enabled()
+        && enabled_integrations(state).contains(&UsageIntegrationId::Codex)
+    {
+        crate::reset_watch::get_codex_reset_watch().await;
+    }
 }
 
 fn probe_budget(interval_secs: u64) -> Duration {

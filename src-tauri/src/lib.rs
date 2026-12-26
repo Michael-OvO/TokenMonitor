@@ -10,6 +10,7 @@ mod plan_budget;
 mod platform;
 mod rate_limits;
 mod refresh;
+mod reset_dot;
 mod reset_watch;
 mod secrets;
 mod stats;
@@ -455,6 +456,7 @@ pub fn run() {
                 );
 
                 plan_budget::init(&app_data);
+                reset_dot::init();
 
                 // Initialize payload disk cache for instant cold-start.
                 let disk_cache = usage::payload_disk_cache::PayloadDiskCache::new(&app_data);
@@ -528,6 +530,8 @@ pub fn run() {
             plan_budget::get_meter_reading_at,
             announced_resets::get_announced_reset,
             reset_watch::get_codex_reset_watch,
+            reset_dot::set_codex_reset_dot,
+            reset_dot::codex_reset_forecast_seen,
             commands::config::get_last_usage_debug,
             commands::config::set_dock_icon_visible,
             commands::config::suppress_next_auto_hide,

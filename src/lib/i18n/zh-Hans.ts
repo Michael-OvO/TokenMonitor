@@ -194,7 +194,7 @@ export const zhHans = {
     codexResetWatch: {
       title: "Codex 重置预测",
       why: "读取 codex-reset.com 提供的第三方24小时/48小时重置预测，显示其概率和来源，并据此调整 Codex 每日建议用量。预测不可用或过期时使用常规计划。",
-      requestCopy: "默认关闭，需在设置中开启。弹窗显示期间最多每10分钟发起一次 GET 请求；请求会标明来自 TokenMonitor，但不发送任何账号或用量数据。",
+      requestCopy: "默认关闭，需在设置中开启。弹窗显示期间（开启 托盘圆点 后则始终）最多每10分钟发起一次 GET 请求；请求会标明来自 TokenMonitor，但不发送任何账号或用量数据。",
     },
     updates: {
       title: "版本更新",
@@ -349,6 +349,9 @@ export const zhHans = {
     codexResetWatch: "Codex 重置预测",
     codexResetWatchHint:
       "参考 codex-reset.com 的24小时/48小时重置预测调整 Codex 每日建议用量（显示时最多每10分钟检查一次，预测不可用或过期时回退至常规计划；仅社区估算，不上传任何用量或账号数据）。",
+    codexResetDot: "托盘圆点",
+    codexResetDotHint:
+      "48小时内重置概率达到50%时，托盘图标显示红点；看过预测后变灰；检测到重置或概率低于40%后消失。弹窗关闭时也会检查预测。",
 
     // System
     system: "系统",
