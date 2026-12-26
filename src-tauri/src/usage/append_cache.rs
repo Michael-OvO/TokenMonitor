@@ -1,14 +1,18 @@
-//! Resume stateful JSONL decoders only after verifying every previously consumed
-//! byte. Size growth, timestamps, and even file identity do not prove an append.
-//! A rewrite with a longer replacement must give exactly the cold parser's result.
+//! Resume stateful JSONL decoders where they stopped, reading only what a log
+//! gained. Size growth and timestamps do not prove an append, so the bytes just
+//! before the stop are compared first: an edit anywhere earlier that changes a
+//! length shifts them. Only a same-length edit further back passes, and
+//! [`REREAD_EVERY`] bounds how long one can go unseen. Reading the whole prefix
+//! again to rule it out cost a live session's full size at every refresh.
 
 use std::collections::VecDeque;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Seek};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
-use ring::digest::{Context, Digest, SHA256};
+use ring::digest::{digest, Digest, SHA256};
 
 use super::claude_parser::ClaudeSessionState;
 use super::codex_parser::CodexSessionState;
@@ -61,20 +65,74 @@ impl State {
     }
 }
 
+/// A log is read from its start again once its last whole read is this old,
+/// and as long again for every [`REREAD_BYTES`] it holds: a session can grow
+/// to gigabytes, which take many seconds to read.
+pub(crate) const REREAD_EVERY: Duration = Duration::from_secs(3_600);
+const REREAD_BYTES: u64 = 256 * 1024 * 1024;
+
+/// How much of a log is compared before its reading resumes.
+const TAIL: u64 = 64 * 1024;
+
+/// Where reading a log stopped, and what the bytes before that were.
+pub(crate) struct ResumePoint {
+    offset: u64,
+    tail: Digest,
+    /// When the log was last read from its start.
+    read_whole: Instant,
+}
+
+impl ResumePoint {
+    /// The point at `offset` of `file`; `after` is the one reading resumed
+    /// from, if it did not start over.
+    pub(crate) fn at(file: &mut File, offset: u64, after: Option<&Self>) -> io::Result<Self> {
+        Ok(Self {
+            offset,
+            tail: tail_digest(file, offset)?,
+            read_whole: after.map_or_else(Instant::now, |point| point.read_whole),
+        })
+    }
+
+    /// Moves `file` to where the reading stopped. `false`, with the file at
+    /// its start, when it no longer holds what was read or is due a re-read.
+    pub(crate) fn resume(&self, file: &mut File) -> io::Result<bool> {
+        let due = REREAD_EVERY * (1 + self.offset / REREAD_BYTES) as u32;
+        let holds = self.read_whole.elapsed() < due
+            && file.metadata()?.len() >= self.offset
+            && tail_digest(file, self.offset)?.as_ref() == self.tail.as_ref();
+        file.seek(SeekFrom::Start(if holds { self.offset } else { 0 }))?;
+        Ok(holds)
+    }
+
+    pub(crate) fn offset(&self) -> u64 {
+        self.offset
+    }
+}
+
+fn tail_digest(file: &mut File, offset: u64) -> io::Result<Digest> {
+    let start = offset.saturating_sub(TAIL);
+    file.seek(SeekFrom::Start(start))?;
+    let mut tail = vec![0; (offset - start) as usize];
+    file.read_exact(&mut tail)?;
+    Ok(digest(&SHA256, &tail))
+}
+
 struct Checkpoint {
     path: PathBuf,
     format: Format,
-    offset: u64,
-    digest: Digest,
+    resume: ResumePoint,
     state: State,
+    used_at: Instant,
 }
+
+/// Logs resumed at once: several sessions, each with its subagents.
+const MAX_CHECKPOINTS: usize = 32;
 
 // These states supplement the ordinary file cache. Limit admission on disk
 // size and age at the caller, plus a small LRU here; never retain raw logs.
 #[derive(Default)]
 pub(super) struct AppendCache {
     checkpoints: Mutex<VecDeque<Checkpoint>>,
-    recent: Mutex<VecDeque<(Format, PathBuf)>>,
 }
 
 impl AppendCache {
@@ -83,28 +141,18 @@ impl AppendCache {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
-        self.recent
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
     }
 
-    /// The first read is often the only one. Start paying for a digest and
-    /// a second decoder state only after this file actually changes.
-    pub(super) fn seen_before(&self, format: Format, path: &Path) -> bool {
-        let mut recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
-        let existing = recent.iter().position(|(f, p)| *f == format && p == path);
-        if let Some(i) = existing {
-            recent.remove(i);
-        } else if recent.len() == 64 {
-            recent.pop_front();
-        }
-        recent.push_back((format, path.to_owned()));
-        existing.is_some()
+    /// Drops the states of logs that stopped growing.
+    pub(super) fn evict_idle(&self) {
+        self.checkpoints
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|c| c.used_at.elapsed() < REREAD_EVERY);
     }
 
     pub(super) fn parse(&self, format: Format, path: &Path) -> io::Result<SessionParseResult> {
-        let mut reader = BufReader::with_capacity(128 * 1024, File::open(path)?);
+        let mut file = File::open(path)?;
         let previous = {
             let mut cache = self.checkpoints.lock().unwrap_or_else(|e| e.into_inner());
             cache
@@ -112,28 +160,16 @@ impl AppendCache {
                 .position(|c| c.path == path && c.format == format)
                 .and_then(|i| cache.remove(i))
         };
-        let mut digest = Context::new(&SHA256);
-        let mut state = None;
-        let mut offset = 0;
-        if let Some(previous) = previous {
-            let mut prefix = (&mut reader).take(previous.offset);
-            loop {
-                let bytes = prefix.fill_buf()?;
-                if bytes.is_empty() {
-                    break;
-                }
-                digest.update(bytes);
-                let n = bytes.len();
-                prefix.consume(n);
-            }
-            if prefix.limit() == 0 && digest.clone().finish().as_ref() == previous.digest.as_ref() {
-                state = Some(previous.state);
-                offset = previous.offset;
-            } else {
-                reader.rewind()?;
-                digest = Context::new(&SHA256);
-            }
-        }
+        let previous = match previous {
+            Some(p) if p.resume.resume(&mut file)? => Some(p),
+            _ => None,
+        };
+        let (state, after) = match previous {
+            Some(p) => (Some(p.state), Some(p.resume)),
+            None => (None, None),
+        };
+        let mut offset = after.as_ref().map_or(0, ResumePoint::offset);
+        let mut reader = BufReader::with_capacity(128 * 1024, file);
         if state.is_none() && format == Format::GeminiLines && !proven_jsonl(reader.fill_buf()?) {
             // Even a .jsonl file can contain one pretty-printed document.
             // If its format is ambiguous, use the normal document parser.
@@ -154,20 +190,19 @@ impl AppendCache {
                 break;
             }
             state.push_line(&line);
-            digest.update(&line);
             offset += line.len() as u64;
         }
         let checkpoint = Checkpoint {
             path: path.to_owned(),
             format,
-            offset,
-            digest: digest.finish(),
+            resume: ResumePoint::at(reader.get_mut(), offset, after.as_ref())?,
             state: state.clone(),
+            used_at: Instant::now(),
         };
         {
             let mut cache = self.checkpoints.lock().unwrap_or_else(|e| e.into_inner());
             cache.retain(|c| c.path != path || c.format != format);
-            if cache.len() >= 4 {
+            if cache.len() >= MAX_CHECKPOINTS {
                 cache.pop_front();
             }
             cache.push_back(checkpoint);
@@ -237,5 +272,51 @@ mod tests {
         verify(format!("{b}\n"), &[2], 1);
         cache.clear();
         verify(format!("{b}\n{a}\n"), &[2, 1], 2);
+    }
+
+    #[test]
+    fn resume_reads_only_what_a_long_log_gained_and_sees_a_line_removed_far_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let cache = AppendCache::default();
+        let turn = |n: usize| {
+            format!(r#"{{"type":"usage.record","time":1780410897480,"usage":{{"output":{n}}}}}"#)
+                + "\n"
+        };
+        // Several times the compared tail.
+        let lines: Vec<String> = (1..=4000).map(turn).collect();
+        fs::write(&path, lines.concat()).unwrap();
+        assert!(fs::metadata(&path).unwrap().len() > 4 * TAIL);
+        assert_eq!(cache.parse(Format::Kimi, &path).unwrap().2, 4000);
+        fs::write(&path, lines.concat() + &turn(5000)).unwrap();
+        let (entries, _, decoded, _) = cache.parse(Format::Kimi, &path).unwrap();
+        assert_eq!((entries.len(), decoded), (4001, 1));
+        // The second line gone, and more logged since.
+        let rewritten =
+            lines[0].clone() + &lines[2..].concat() + &(5001..5010).map(turn).collect::<String>();
+        fs::write(&path, rewritten).unwrap();
+        let (entries, _, decoded, _) = cache.parse(Format::Kimi, &path).unwrap();
+        assert_eq!((entries.len(), decoded), (4008, 4008));
+        assert_eq!(entries[1].output_tokens, 3);
+    }
+
+    #[test]
+    fn a_checkpoint_is_not_resumed_once_a_whole_read_is_due() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log");
+        fs::write(&path, "one\ntwo\n").unwrap();
+        let mut file = File::open(&path).unwrap();
+        let mut point = ResumePoint::at(&mut file, 4, None).unwrap();
+        assert!(point.resume(&mut file).unwrap());
+        assert_eq!(file.stream_position().unwrap(), 4);
+        let Some(long_ago) = Instant::now().checked_sub(REREAD_EVERY) else {
+            return;
+        };
+        point.read_whole = long_ago;
+        assert!(!point.resume(&mut file).unwrap());
+        assert_eq!(file.stream_position().unwrap(), 0);
+        // Resuming does not put the whole read off.
+        let next = ResumePoint::at(&mut file, 8, Some(&point)).unwrap();
+        assert!(!next.resume(&mut file).unwrap());
     }
 }
