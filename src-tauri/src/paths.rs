@@ -340,6 +340,12 @@ pub fn claude_otel_setup_file() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join(APP_IDENTIFIER).join("claude-otel-setup.json"))
 }
 
+/// Whether the user has seen the Codex reset forecast the tray dot is about
+/// (`reset_dot`), so a restart does not turn it red again.
+pub fn codex_reset_dot_file() -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join(APP_IDENTIFIER).join("codex-reset-dot.json"))
+}
+
 /// Where the Claude desktop app keeps the copies of Claude Code it bundles
 /// (`<version>/<build>/claude.app/Contents/MacOS/claude` on macOS). Used to
 /// run `/usage`, `auth status` and `auth login` when no Claude CLI is
@@ -415,6 +421,13 @@ pub fn accessed_paths() -> Vec<AccessedPath> {
     if let Some(p) = parse_store_file() {
         out.push(AccessedPath {
             purpose: "Parsed Claude and Codex session logs kept between launches",
+            path: p,
+            env_override: None,
+        });
+    }
+    if let Some(p) = codex_reset_dot_file() {
+        out.push(AccessedPath {
+            purpose: "Whether the Codex reset forecast behind the tray dot was seen",
             path: p,
             env_override: None,
         });

@@ -77,9 +77,12 @@ function makeSettings(overrides: Partial<Settings> = {}): Settings {
     weekStart: "mon",
     rollingPeriods: false,
     codexResetWatch: false,
+    codexResetDot: false,
     dailyQuotaCapPercent: 25,
+    announcedResets: false,
     showProjects: true,
     showDailyPlan: true,
+    celebratedResets: {},
     ...overrides,
   };
 }

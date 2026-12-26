@@ -142,8 +142,14 @@ export interface Settings {
    */
   rollingPeriods: boolean;
   codexResetWatch: boolean;
+  /** A dot on the tray icon for a likely Codex reset; needs codexResetWatch. */
+  codexResetDot: boolean;
   /** Most of a weekly limit one day's plan asks for (percent; 100 = no cap). */
   dailyQuotaCapPercent: number;
+  /** The last reset Anthropic or Google announced, above their meters. */
+  announcedResets: boolean;
+  /** Per provider, when the reset last celebrated was announced. */
+  celebratedResets: Record<string, string>;
   /** Projects in the breakdown and the chart's "by project" split. */
   showProjects: boolean;
   /** Weekly bars pace against today's plan (else against elapsed time). */
@@ -230,7 +236,10 @@ const DEFAULTS: Settings = {
   weekStart: "mon",
   rollingPeriods: false,
   codexResetWatch: false,
+  codexResetDot: false,
   dailyQuotaCapPercent: 25,
+  announcedResets: false,
+  celebratedResets: {},
   showProjects: true,
   showDailyPlan: true,
 };
@@ -583,12 +592,17 @@ export function normalizeSettings(saved?: Partial<Settings> | null): Settings {
     weekStart: "mon",
     rollingPeriods: normalizeBoolean(saved?.rollingPeriods, DEFAULTS.rollingPeriods),
     codexResetWatch: normalizeBoolean(saved?.codexResetWatch, DEFAULTS.codexResetWatch),
+    codexResetDot: normalizeBoolean(saved?.codexResetDot, DEFAULTS.codexResetDot),
     dailyQuotaCapPercent:
       typeof saved?.dailyQuotaCapPercent === "number" &&
       saved.dailyQuotaCapPercent > 0 &&
       saved.dailyQuotaCapPercent <= 100
         ? saved.dailyQuotaCapPercent
         : DEFAULTS.dailyQuotaCapPercent,
+    announcedResets: normalizeBoolean(saved?.announcedResets, DEFAULTS.announcedResets),
+    celebratedResets: Object.fromEntries(
+      Object.entries(saved?.celebratedResets ?? {}).filter(([, at]) => typeof at === "string"),
+    ),
     showProjects: normalizeBoolean(saved?.showProjects, DEFAULTS.showProjects),
     showDailyPlan: normalizeBoolean(saved?.showDailyPlan, DEFAULTS.showDailyPlan),
   };
@@ -781,6 +795,11 @@ export async function setLastWindowHeight(height: number): Promise<void> {
 
 let claudeDirsSent: Promise<void> = Promise.resolve();
 
+/** The tray dot is part of Codex Reset Watch: off with it, its own choice kept. */
+export function codexResetDotOn(s: Pick<Settings, "codexResetWatch" | "codexResetDot">): boolean {
+  return s.codexResetWatch && s.codexResetDot;
+}
+
 export async function updateSetting<K extends keyof Settings>(
   key: K,
   value: Settings[K],
@@ -811,6 +830,12 @@ export async function updateSetting<K extends keyof Settings>(
       () => undefined,
     );
     await sent.catch((error) => logger.warn("settings", `set_claude_extra_dirs failed: ${error}`));
+  }
+
+  if (key === "codexResetWatch" || key === "codexResetDot") {
+    invoke("set_codex_reset_dot", { enabled: codexResetDotOn(updated) }).catch((error) =>
+      logger.warn("settings", `set_codex_reset_dot failed: ${error}`),
+    );
   }
 
   if (key === "weekStart" || key === "rollingPeriods") {

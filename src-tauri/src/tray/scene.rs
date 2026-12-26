@@ -3,11 +3,12 @@
 //! This is the one place the menu bar figure is defined: the avatar face
 //! (`docs/assets/avatar.svg`: a disc with two eye cutouts, the right eye a
 //! single path that morphs into a closed smiling arc for the wink), the usage
-//! bars beside it and the update badge. Each platform backend only fills these
+//! bars beside it, the update badge and the Codex reset dot. Each platform backend only fills these
 //! paths: AppKit on macOS (`platform::macos::tray_image`), the scanline
 //! rasterizer in `tray::raster` elsewhere.
 
 use crate::commands::tray::{BarDisplay, TrayConfig, TrayUtilization};
+use crate::reset_dot::ResetDot;
 
 /// Image height in points; the status bar centres an 18 pt image.
 pub const HEIGHT: f32 = 18.0;
@@ -48,6 +49,10 @@ const KIMI: Rgb = Rgb(139, 111, 212);
 const GEMINI: Rgb = Rgb(66, 133, 244);
 /// #E8B06F, warm amber.
 const BADGE: Rgb = Rgb(232, 176, 111);
+const RESET_NEW: Rgb = Rgb(226, 72, 61);
+const RESET_SEEN: Rgb = Rgb(142, 142, 147);
+/// Room the reset dot takes after the bars when there is no face to sit on.
+const DOT_SLOT: f32 = 2.0 * BADGE_R + 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
@@ -97,6 +102,9 @@ pub struct TrayScene {
     pub face: bool,
     pub bars: Vec<Bar>,
     pub badge: bool,
+    /// A likely Codex reset: on the face's lower right, clear of the update
+    /// badge above it, or after the bars when the face is hidden.
+    pub reset_dot: Option<ResetDot>,
     /// 0 = eyes open, 1 = right eye closed in the wink.
     pub wink: f32,
 }
@@ -107,6 +115,7 @@ impl Default for TrayScene {
             face: true,
             bars: Vec::new(),
             badge: false,
+            reset_dot: None,
             wink: 0.0,
         }
     }
@@ -159,8 +168,14 @@ impl TrayScene {
             bars,
             // The update dot sits on the face.
             badge: badge && face,
+            reset_dot: None,
             wink: 0.0,
         }
+    }
+
+    pub fn with_reset_dot(mut self, dot: Option<ResetDot>) -> Self {
+        self.reset_dot = dot;
+        self
     }
 
     pub fn with_wink(mut self, wink: f32) -> Self {
@@ -172,22 +187,30 @@ impl TrayScene {
     /// for the menu bar itself (light, dark, highlighted, inactive display).
     #[cfg(any(target_os = "macos", test))]
     pub fn is_template(&self) -> bool {
-        self.bars.is_empty() && !self.badge
+        self.bars.is_empty() && !self.badge && self.reset_dot.is_none()
     }
 
     /// Image size in points.
     pub fn size(&self) -> (f32, f32) {
-        let width = match (self.face, self.bars.len()) {
+        let width = match self.reset_dot {
+            Some(_) if !self.face && self.bars.is_empty() => DOT_SLOT,
+            Some(_) if !self.face => self.base_width() + DOT_SLOT,
+            _ => self.base_width(),
+        };
+        (width, HEIGHT)
+    }
+
+    fn base_width(&self) -> f32 {
+        match (self.face, self.bars.len()) {
             (true, 0) => FACE,
             (true, n) => FACE + BAR_GAP + bar_width(n),
             // A title-only tray still needs an image: one point of nothing.
             (false, 0) => 1.0,
             (false, n) => bar_width(n),
-        };
-        (width, HEIGHT)
+        }
     }
 
-    /// Layers in paint order: face, then each bar's track and fill, then the badge.
+    /// Layers in paint order: face, then each bar's track and fill, then the dots.
     pub fn layers(&self) -> Vec<Layer> {
         let mut layers = Vec::new();
         if self.face {
@@ -228,6 +251,20 @@ impl TrayScene {
             layers.push(Layer {
                 path: ellipse(pt(c, BADGE_INSET), BADGE_R, BADGE_R),
                 paint: Paint::Color(BADGE),
+            });
+        }
+        if let Some(dot) = self.reset_dot {
+            let center = if self.face {
+                pt(FACE - BADGE_INSET, HEIGHT - BADGE_INSET)
+            } else {
+                pt(self.size().0 - BADGE_R, HEIGHT / 2.0)
+            };
+            layers.push(Layer {
+                path: ellipse(center, BADGE_R, BADGE_R),
+                paint: Paint::Color(match dot {
+                    ResetDot::New => RESET_NEW,
+                    ResetDot::Seen => RESET_SEEN,
+                }),
             });
         }
         layers
@@ -460,7 +497,15 @@ mod tests {
         config.bar_providers = ["claude", "codex", "cursor", "kimi", "gemini"]
             .map(String::from)
             .to_vec();
-        let scene = TrayScene::new(&config, util(Some(50.0), Some(50.0)), true, false);
+        for show_icon in [true, false] {
+            config.show_icon = show_icon;
+            let scene = TrayScene::new(&config, util(Some(50.0), Some(50.0)), true, false)
+                .with_reset_dot(Some(ResetDot::New));
+            assert_layers_fit(&scene);
+        }
+    }
+
+    fn assert_layers_fit(scene: &TrayScene) {
         let (w, h) = scene.size();
         for layer in scene.layers() {
             for seg in layer.path {
@@ -511,6 +556,32 @@ mod tests {
         let scene = TrayScene::new(&config(BarDisplay::Off), util(None, None), true, false);
         assert!(!scene.is_template());
         assert_eq!(scene.layers().last().unwrap().paint, Paint::Color(BADGE));
+    }
+
+    #[test]
+    fn the_reset_dot_shows_with_or_without_the_face() {
+        let scene = |config: &TrayConfig, dot| {
+            TrayScene::new(config, util(None, None), false, true).with_reset_dot(dot)
+        };
+        let last = |scene: &TrayScene| scene.layers().last().map(|layer| layer.paint);
+        let face = config(BarDisplay::Off);
+        let red = scene(&face, Some(ResetDot::New));
+        assert!(!red.is_template());
+        assert_eq!(last(&red), Some(Paint::Color(RESET_NEW)));
+        assert_eq!(red.size(), (FACE, HEIGHT), "it sits on the face");
+        assert_eq!(
+            last(&scene(&face, Some(ResetDot::Seen))),
+            Some(Paint::Color(RESET_SEEN))
+        );
+
+        let title_only = TrayConfig {
+            show_icon: false,
+            ..face
+        };
+        let red = scene(&title_only, Some(ResetDot::New));
+        assert_eq!(last(&red), Some(Paint::Color(RESET_NEW)));
+        assert_layers_fit(&red);
+        assert_eq!(scene(&title_only, None).size().0, 1.0);
     }
 
     #[test]

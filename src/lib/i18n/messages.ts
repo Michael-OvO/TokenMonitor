@@ -134,6 +134,7 @@ export interface Messages {
     claudeOtel: PermissionCopy;
     loginItem: PermissionCopy;
     sshConfig: PermissionCopy;
+    announcedResets: PermissionCopy;
     codexResetWatch: PermissionCopy;
     updates: PermissionCopy;
     /** Paths with a note; the path part must stay exactly as written. */
@@ -279,8 +280,12 @@ export interface Messages {
     scriptsIsolateHintBefore: string;
     scriptsIsolateHintMiddle: string;
     scriptsIsolateHintAfter: string;
+    announcedResets: string;
+    announcedResetsHint: string;
     codexResetWatch: string;
     codexResetWatchHint: string;
+    codexResetDot: string;
+    codexResetDotHint: string;
 
     // System
     system: string;
@@ -529,8 +534,15 @@ export interface Messages {
     signInToClaude: string;
     waitingForBrowser: string;
     signInTitle: string;
-    resetForecast: (p24: number, p48: number, confidence: string) => string;
-    resetForecastSource: string;
+    resetAnnounced: (at: string) => string[];
+    resetToClaim: (by: string) => string[];
+    announcedResetTitle: (tracker: string) => string;
+    newReset: (provider: string) => string;
+    newResetToClaim: (provider: string) => string;
+    newResetClaimBy: (by: string) => string;
+    newResetDismiss: string;
+    /** Reset badges: the kind of reset, then its facts. */
+    resetForecast: (p24: number, p48: number) => string[];
     resetForecastTitle: (p24: number, p48: number, observed: string, confidence: string) => string;
     today: string;
     /** After today's used share: " of 17%". */

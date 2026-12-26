@@ -27,7 +27,10 @@
       "allow": [
         { "url": "https://github.com/Michael-OvO/TokenMonitor/releases/**" },
         { "url": "https://github.com/*/TokenMonitor/releases/**" },
-        { "url": "https://cursor.com/dashboard" }
+        { "url": "https://cursor.com/dashboard" },
+        { "url": "https://codex-reset.com/" },
+        { "url": "https://claude-reset.com/*" },
+        { "url": "https://gemini-resets.com/*" }
       ]
     }
   ]

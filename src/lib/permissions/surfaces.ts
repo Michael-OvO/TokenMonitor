@@ -7,6 +7,7 @@ export type PermissionSurfaceId =
   | "claude_otel"
   | "login_item"
   | "ssh_config"
+  | "announced_resets"
   | "codex_reset_watch"
   | "updates";
 
@@ -37,6 +38,7 @@ export interface PermissionPlatform {
 type PermissionSettings = Pick<
   Settings,
   "hasSeenWelcome" | "rateLimitsEnabled" | "statuslineInstalled" | "claudeOtelEnabled" | "launchAtLogin" | "sshHosts"
+  | "announcedResets"
   | "codexResetWatch"
 >;
 
@@ -108,6 +110,14 @@ export function getPermissionSurfaces(
       tone: sshConfigured ? "ok" : "neutral",
       requestPolicy: "configured_only",
       paths: ["~/.ssh/config", copy.paths.sshIncludes],
+    },
+    {
+      id: "announced_resets",
+      ...copy.announcedResets,
+      status: settings.announcedResets ? status.enabled : status.off,
+      tone: settings.announcedResets ? "ok" : "neutral",
+      requestPolicy: "explicit_toggle",
+      paths: [],
     },
     {
       id: "codex_reset_watch",

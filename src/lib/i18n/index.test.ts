@@ -247,10 +247,13 @@ describe("rate-limit words", () => {
   });
 
   it("words the forecast confidence and keeps unknown values", () => {
-    expect(EN.rateLimits.resetForecast(10, 20, "low")).toBe("Reset: 24h 10%, 48h 20%, low");
-    expect(ZH.rateLimits.resetForecast(10, 20, "low")).toBe("重置预测：24小时 10%，48小时 20%，可信度低");
-    expect(ZH.rateLimits.resetForecast(10, 20, "High")).toContain("可信度高");
-    expect(ZH.rateLimits.resetForecast(10, 20, "0.4")).toContain("可信度0.4");
+    const at = "Dec 26";
+    expect(EN.rateLimits.resetForecast(10, 20)).toEqual(["Reset odds", "24h 10%", "48h 20%"]);
+    expect(ZH.rateLimits.resetForecast(10, 20)).toEqual(["重置概率", "24小时 10%", "48小时 20%"]);
+    expect(EN.rateLimits.resetForecastTitle(10, 20, at, "low")).toContain("Confidence: low");
+    expect(ZH.rateLimits.resetForecastTitle(10, 20, at, "low")).toContain("可信度：低");
+    expect(ZH.rateLimits.resetForecastTitle(10, 20, at, "High")).toContain("可信度：高");
+    expect(ZH.rateLimits.resetForecastTitle(10, 20, at, "0.4")).toContain("可信度：0.4");
   });
 });
 
