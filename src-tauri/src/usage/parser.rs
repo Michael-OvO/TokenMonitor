@@ -227,10 +227,28 @@ const HOT_FILE_AGE: std::time::Duration = std::time::Duration::from_secs(7 * 86_
 #[derive(Clone)]
 struct CachedFileEntries {
     stamp: FileStamp,
-    entries: Arc<[ParsedEntry]>,
+    /// `None` once released to the parse store: the merges that took the rows
+    /// in no longer need them, and any other load reads them back.
+    entries: Option<Arc<[ParsedEntry]>>,
     change_events: Arc<[ParsedChangeEvent]>,
     earliest_date: Option<NaiveDate>,
     last_accessed_at: Instant,
+    /// Whether the parse store holds this parse; `None` for a kind it never
+    /// keeps.
+    saved: Option<bool>,
+}
+
+/// `rows` as a load merges them, one per request. Claude Code logs a request
+/// again for each content block. Only for a file gone quiet: rows appended to
+/// a live one must follow the ones merged before.
+fn one_row_per_request(rows: &[ParsedEntry]) -> Vec<ParsedEntry> {
+    let mut kept = Vec::new();
+    let mut index = super::claude_parser::ClaudeDedupeIndex::default();
+    for row in rows {
+        let _ = upsert_claude_entry(&mut kept, &mut index, row);
+    }
+    kept.shrink_to_fit();
+    kept
 }
 
 #[derive(Clone, Copy)]
@@ -364,7 +382,7 @@ impl UsageIntegrationConfig {
 struct MergeState {
     files: rustc_hash::FxHashMap<String, MergedFile>,
     index: super::claude_parser::ClaudeDedupeIndex,
-    entries: Vec<ParsedEntry>,
+    entries: Arc<Vec<ParsedEntry>>,
     /// The report (root) each row in `entries` came from.
     entry_report_indices: Vec<usize>,
     /// Rows in `entries` per report.
@@ -375,6 +393,8 @@ struct MergeState {
 /// How many of a file's rows a [`MergeState`] merged, and marks of the
 /// first and last of them.
 struct MergedFile {
+    /// The file's stamp as merged: at the same one, it has nothing to add.
+    stamp: Option<FileStamp>,
     rows: usize,
     first: Option<RowMark>,
     last: Option<RowMark>,
@@ -412,8 +432,9 @@ impl RowMark {
 }
 
 impl MergedFile {
-    fn of(rows: &[ParsedEntry]) -> Self {
+    fn of(rows: &[ParsedEntry], stamp: Option<FileStamp>) -> Self {
         Self {
+            stamp,
             rows: rows.len(),
             first: rows.first().map(RowMark::of),
             last: rows.last().map(RowMark::of),
@@ -433,11 +454,20 @@ impl MergeState {
         Self {
             files: Default::default(),
             index: Default::default(),
-            entries: Vec::new(),
+            entries: Arc::default(),
             entry_report_indices: Vec::new(),
             emitted: vec![0; reports],
             used_at: Instant::now(),
         }
+    }
+
+    /// Whether the file at `key` was merged as it is at `stamp`.
+    fn holds(&self, key: &str, stamp: Option<&FileStamp>) -> bool {
+        stamp.is_some()
+            && self
+                .files
+                .get(key)
+                .is_some_and(|f| f.stamp.as_ref() == stamp)
     }
 
     /// Whether `loads` (the files a load read, with their reports) are the
@@ -449,7 +479,10 @@ impl MergeState {
         let mut seen = 0;
         for (_, load) in loads {
             if let Some(merged) = self.files.get(&load.key) {
-                if !merged.extended_by(&load.entries) {
+                let extended = |rows: &Arc<[ParsedEntry]>| merged.extended_by(rows);
+                if !self.holds(&load.key, load.stamp.as_ref())
+                    && !load.entries.as_ref().is_some_and(extended)
+                {
                     return false;
                 }
                 seen += 1;
@@ -463,7 +496,9 @@ impl MergeState {
 struct CachedFileLoad {
     /// The file's `file_cache` key.
     key: String,
-    entries: Arc<[ParsedEntry]>,
+    stamp: Option<FileStamp>,
+    /// `None` when released: the merge kept from last time holds them.
+    entries: Option<Arc<[ParsedEntry]>>,
     change_events: Arc<[ParsedChangeEvent]>,
     earliest_date: Option<NaiveDate>,
     lines_read: usize,
@@ -475,7 +510,8 @@ struct CachedFileLoad {
 /// the same IPC request scope.
 #[derive(Clone, Default)]
 pub(crate) struct LoadedEntries {
-    pub entries: Vec<ParsedEntry>,
+    /// Shared with the merge kept for the next load, when they are its rows.
+    pub entries: Arc<Vec<ParsedEntry>>,
     pub change_events: Vec<ParsedChangeEvent>,
     #[allow(dead_code)]
     pub reports: Vec<ProviderReadDebug>,
@@ -1060,7 +1096,7 @@ pub(crate) fn entry_archive_hour(entry: &ParsedEntry) -> (NaiveDate, u8) {
 /// One integration's live rows, change events and per-root reports, with,
 /// for Claude, the root (`config.roots` index) each row came from.
 type RootedLoad = (
-    Vec<ParsedEntry>,
+    Arc<Vec<ParsedEntry>>,
     Vec<ParsedChangeEvent>,
     Vec<ProviderReadDebug>,
     Option<Vec<Option<u16>>>,
@@ -1082,12 +1118,12 @@ struct ArchiveSplit {
 fn merge_archived_and_live_entries(
     out: &mut Vec<ParsedEntry>,
     archived: Vec<ParsedEntry>,
-    live: Vec<ParsedEntry>,
+    live: &[ParsedEntry],
     live_roots: Option<Vec<Option<u16>>>,
     frontier: Option<super::archive::ArchiveFrontier>,
 ) -> ArchiveSplit {
     let Some(frontier) = frontier else {
-        out.extend(live);
+        out.extend_from_slice(live);
         return ArchiveSplit {
             out_roots: live_roots.unwrap_or_default(),
             ..ArchiveSplit::default()
@@ -1111,7 +1147,7 @@ fn merge_archived_and_live_entries(
     let mut replaced = Vec::new();
     for entry in live {
         let root = roots.next().flatten();
-        let hour = entry_archive_hour(&entry);
+        let hour = entry_archive_hour(entry);
         let keep = if frontier.covers(hour.0, hour.1) {
             let model_key = crate::models::normalized_model_key(&entry.model);
             match archived_keys_by_hour.get(&hour) {
@@ -1134,12 +1170,12 @@ fn merge_archived_and_live_entries(
             true
         };
         if keep {
-            live_to_add.push(entry);
+            live_to_add.push(entry.clone());
             if track {
                 live_to_add_roots.push(root);
             }
         } else {
-            replaced.push(entry);
+            replaced.push(entry.clone());
             if track {
                 replaced_roots.push(root);
             }
@@ -1219,7 +1255,9 @@ pub(crate) fn cursor_idle_backoff(current: u64, base: u64, changed: bool) -> u64
     }
 }
 const MAX_PAYLOAD_CACHE_ENTRIES: usize = 256;
-const MAX_FILE_CACHE_ENTRIES: usize = 4096;
+/// Above the files a year of heavy use leaves: past it, opening Year pushed
+/// out the files every refresh reads. Age and idleness bound it in practice.
+const MAX_FILE_CACHE_ENTRIES: usize = 32_768;
 
 pub struct UsageParser {
     /// Replaced whole when the Claude roots change ([`UsageParser::set_claude_roots`]);
@@ -2098,10 +2136,12 @@ impl UsageParser {
             match parts.as_slice() {
                 [part] if part_matches(provider, part) => part.clone(),
                 _ => Arc::new(LoadedEntries {
-                    entries: parts
-                        .iter()
-                        .flat_map(|part| part.entries.iter().filter(|e| keep(e)).cloned())
-                        .collect(),
+                    entries: Arc::new(
+                        parts
+                            .iter()
+                            .flat_map(|part| part.entries.iter().filter(|e| keep(e)).cloned())
+                            .collect(),
+                    ),
                     change_events: parts
                         .iter()
                         .flat_map(|part| part.change_events.iter().cloned())
@@ -2210,6 +2250,8 @@ impl UsageParser {
     /// Drop the loads unused for `max_idle`, then the least recently used
     /// past [`MAX_ENTRIES_CACHE_LOADS`]: a year's rows are tens of MB.
     pub(crate) fn evict_idle_entries(&self, max_idle: std::time::Duration) {
+        self.append_cache.evict_idle();
+        self.release_quiet_rows(SystemTime::now());
         if let Ok(mut states) = self.merge_states.lock() {
             states.retain(|_, state| state.used_at.elapsed() < max_idle);
             while states.len() > MAX_ENTRIES_CACHE_LOADS {
@@ -2238,6 +2280,45 @@ impl UsageParser {
             c.remove(&oldest);
         }
     }
+
+    /// Drop the parsed rows the store holds, and hand it those of the logs
+    /// gone quiet since they were parsed, to drop next time. The same request
+    /// is in many files (a resumed session copies its history), so the files'
+    /// rows run to several times the merged ones; reading all of them back
+    /// takes well under a tenth of a second.
+    fn release_quiet_rows(&self, now: SystemTime) {
+        let Some(store) = self.parse_store.lock().ok().and_then(|s| s.clone()) else {
+            return;
+        };
+        let Ok(mut files) = self.file_cache.lock() else {
+            return;
+        };
+        let mut quiet: Vec<super::parse_store::ToSave> = Vec::new();
+        for (key, file) in files.iter_mut() {
+            match (file.saved, &file.entries) {
+                (Some(true), Some(_)) => file.entries = None,
+                (Some(false), Some(rows))
+                    if super::parse_store::is_quiet(file.stamp.modified, now) =>
+                {
+                    let stamp = super::parse_store::Stamp {
+                        len: file.stamp.len,
+                        modified: file.stamp.modified,
+                    };
+                    quiet.push((
+                        PathBuf::from(key),
+                        stamp,
+                        rows.clone(),
+                        file.change_events.clone(),
+                    ));
+                    file.saved = Some(true);
+                }
+                _ => {}
+            }
+        }
+        drop(files);
+        store.save_in_background(quiet);
+    }
+
     pub fn clear_payload_cache_prefix(&self, prefix: &str) {
         if let Ok(mut c) = self.cache.lock() {
             c.retain(|key, _| !key.starts_with(prefix));
@@ -2591,13 +2672,12 @@ impl UsageParser {
             }
             _ => return kind.parse(path),
         };
-        // A second copy of decoder state is worthwhile only for sizable hot
-        // logs. Never keep a checkpoint for every file in a cold history walk.
+        // A second copy of decoder state is worthwhile only for sizable logs
+        // being written. Never keep a checkpoint for every file in a cold
+        // history walk.
         if stamp.is_some_and(|s| {
-            (256 * 1024..=128 * 1024 * 1024).contains(&s.len)
-                && s.modified.elapsed().unwrap_or_default() < HOT_FILE_AGE
-        }) && self.append_cache.seen_before(format, path)
-        {
+            s.len >= 256 * 1024 && !super::parse_store::is_quiet(s.modified, SystemTime::now())
+        }) {
             if let Ok(snapshot) = self.append_cache.parse(format, path) {
                 return snapshot;
             }
@@ -2610,7 +2690,7 @@ impl UsageParser {
         config: &UsageIntegrationConfig,
         since: Option<NaiveDate>,
     ) -> (
-        Vec<ParsedEntry>,
+        Arc<Vec<ParsedEntry>>,
         Vec<ParsedChangeEvent>,
         Vec<ProviderReadDebug>,
     ) {
@@ -2645,6 +2725,24 @@ impl UsageParser {
         let mut processed_change_keys = HashMap::new();
         // Every root's file loads, merged after the last root.
         let mut gathered: Vec<(usize, CachedFileLoad)> = Vec::new();
+        // The merge this integration and `since` left last time, if any.
+        let state_key = (config.id, since);
+        let kept = keep
+            .then(|| {
+                self.merge_states
+                    .lock()
+                    .ok()
+                    .and_then(|mut states| states.remove(&state_key))
+            })
+            .flatten();
+        // A cached file is no hit when its rows were released and the kept
+        // merge lacks them.
+        let usable = |key: &str, cached: &CachedFileEntries| {
+            cached.entries.is_some()
+                || kept
+                    .as_ref()
+                    .is_some_and(|m| m.holds(key, Some(&cached.stamp)))
+        };
         let kind = config.file_kind();
         let _prof_t0 = std::time::Instant::now();
 
@@ -2725,11 +2823,14 @@ impl UsageParser {
                             .as_ref()
                             .and_then(|m| m.get(path.as_os_str()).copied());
                         let cached = cache.get_mut(&cache_key);
-                        if let Some(cached) = cached.filter(|c| Some(&c.stamp) == listed) {
+                        if let Some(cached) =
+                            cached.filter(|c| Some(&c.stamp) == listed && usable(&cache_key, c))
+                        {
                             cached.last_accessed_at = now;
                             reports[report_idx].cache_hits += 1;
                             cache_hits.push(CachedFileLoad {
                                 key: cache_key.clone(),
+                                stamp: Some(cached.stamp.clone()),
                                 entries: cached.entries.clone(),
                                 change_events: cached.change_events.clone(),
                                 earliest_date: cached.earliest_date,
@@ -2763,10 +2864,11 @@ impl UsageParser {
                     let cache_key = path_to_string(path);
                     let hit = stamp.as_ref().and_then(|s| {
                         cache.get_mut(&cache_key).and_then(|cached| {
-                            if &cached.stamp == s {
+                            if &cached.stamp == s && usable(&cache_key, cached) {
                                 cached.last_accessed_at = now;
                                 Some(CachedFileLoad {
                                     key: cache_key.clone(),
+                                    stamp: Some(cached.stamp.clone()),
                                     entries: cached.entries.clone(),
                                     change_events: cached.change_events.clone(),
                                     earliest_date: cached.earliest_date,
@@ -2831,11 +2933,17 @@ impl UsageParser {
                         let stored = super::parse_store::decode(&body)?;
                         let at = wanted[i].0;
                         let earliest_date = earliest_entry_date(&stored.entries);
+                        let entries = if config.dedupe_entry_hashes() {
+                            one_row_per_request(&stored.entries)
+                        } else {
+                            stored.entries
+                        };
                         Some((
                             at,
                             CachedFileLoad {
                                 key: path_to_string(&to_parse[at].1),
-                                entries: stored.entries.into(),
+                                stamp: to_parse[at].2.clone(),
+                                entries: Some(entries.into()),
                                 change_events: stored.change_events.into(),
                                 earliest_date,
                                 lines_read: 0,
@@ -2867,7 +2975,8 @@ impl UsageParser {
                     let earliest_date = earliest_entry_date(&raw_entries);
                     let loaded = CachedFileLoad {
                         key: path_to_string(path),
-                        entries: raw_entries.into(),
+                        stamp: stamp.clone(),
+                        entries: Some(raw_entries.into()),
                         change_events: raw_change_events.into(),
                         earliest_date,
                         lines_read,
@@ -2877,24 +2986,26 @@ impl UsageParser {
                     (path.clone(), stamp.clone(), loaded)
                 })
                 .collect();
+            let wall_now = SystemTime::now();
+            let has_store = store.is_some();
             if let Some(store) = store {
-                // Off the query's path: the next launch is what reads them.
-                let wall_now = SystemTime::now();
+                // Off the query's path: a later load is what reads them.
                 let quiet: Vec<super::parse_store::ToSave> = freshly
                     .iter()
                     .filter_map(|(path, stamp, loaded)| {
                         let stamp = stamp.as_ref().filter(|_| loaded.opened)?;
-                        super::parse_store::is_quiet(stamp.modified, wall_now).then(|| {
-                            (
-                                path.clone(),
-                                super::parse_store::Stamp {
-                                    len: stamp.len,
-                                    modified: stamp.modified,
-                                },
-                                loaded.entries.clone(),
-                                loaded.change_events.clone(),
-                            )
-                        })
+                        if !super::parse_store::is_quiet(stamp.modified, wall_now) {
+                            return None;
+                        }
+                        Some((
+                            path.clone(),
+                            super::parse_store::Stamp {
+                                len: stamp.len,
+                                modified: stamp.modified,
+                            },
+                            loaded.entries.clone()?,
+                            loaded.change_events.clone(),
+                        ))
                     })
                     .collect();
                 store.save_in_background(quiet);
@@ -2922,6 +3033,14 @@ impl UsageParser {
                                     change_events: loaded.change_events.clone(),
                                     earliest_date: loaded.earliest_date,
                                     last_accessed_at: now,
+                                    saved: kind.stored().then_some(
+                                        loaded.from_cache
+                                            || has_store
+                                                && super::parse_store::is_quiet(
+                                                    stamp.modified,
+                                                    wall_now,
+                                                ),
+                                    ),
                                 },
                             );
                         } else {
@@ -2966,31 +3085,21 @@ impl UsageParser {
         // Phase 6: Merge entries + dedup (sequential, CPU-bound), root by root
         // in listing order. The rows this integration and `since` merged last
         // time are kept: when the files are the same and each only grew, just
-        // the rows they gained are merged. Otherwise the merge starts over,
-        // with the index sized for every row so it never rehashes.
+        // the rows they gained are merged. Otherwise the merge starts over.
+        // Its index grows with the rows kept, a fraction of those read: sized
+        // for every row, each kept merge held tens of MB of empty slots.
         let loads: Vec<&(usize, CachedFileLoad)> = gathered
             .iter()
             .filter(|(_, loaded)| loaded.opened || loaded.from_cache)
             .collect();
-        let state_key = (config.id, since);
-        let kept = keep
-            .then(|| {
-                self.merge_states
-                    .lock()
-                    .ok()
-                    .and_then(|mut states| states.remove(&state_key))
-            })
-            .flatten();
-        let mut state = kept
-            .filter(|state| state.extends_to(&loads, reports.len()))
-            .unwrap_or_else(|| {
-                let mut state = MergeState::new(reports.len());
-                if config.dedupe_entry_hashes() {
-                    let rows: usize = loads.iter().map(|(_, l)| l.entries.len()).sum();
-                    state.index.reserve(rows + rows / 8);
-                }
-                state
-            });
+        let kept = kept.filter(|state| state.extends_to(&loads, reports.len()));
+        if kept.is_none() && loads.iter().any(|(_, load)| load.entries.is_none()) {
+            // The merge that held the released rows no longer fits, and is
+            // dropped: load again, reading them back.
+            return self.load_rooted(config, since, keep);
+        }
+        let afresh = kept.is_none();
+        let mut state = kept.unwrap_or_else(|| MergeState::new(reports.len()));
         let mut first_rows: Vec<Option<usize>> = vec![None; reports.len()];
         for (report_idx, loaded) in &loads {
             let report_idx = *report_idx;
@@ -3015,17 +3124,24 @@ impl UsageParser {
                 change_events.push(cev.clone());
             }
 
+            let Some(file_rows) = loaded.entries.as_ref() else {
+                continue;
+            };
+            if state.holds(&loaded.key, loaded.stamp.as_ref()) {
+                continue;
+            }
             let merged = state.files.get(&loaded.key).map_or(0, |file| file.rows);
-            let rows = &loaded.entries[merged..];
-            state
-                .files
-                .insert(loaded.key.clone(), MergedFile::of(&loaded.entries));
+            let rows = &file_rows[merged..];
+            state.files.insert(
+                loaded.key.clone(),
+                MergedFile::of(file_rows, loaded.stamp.clone()),
+            );
             // No dedupe and every row passes the date filter: size the output
             // for this file once and account for its emitted rows in bulk.
             if !config.dedupe_entry_hashes()
                 && since.is_none_or(|cutoff| loaded.earliest_date >= Some(cutoff))
             {
-                state.entries.extend_from_slice(rows);
+                Arc::make_mut(&mut state.entries).extend_from_slice(rows);
                 state.emitted[report_idx] += rows.len();
                 continue;
             }
@@ -3035,10 +3151,14 @@ impl UsageParser {
                 }
                 if !config.dedupe_entry_hashes() {
                     state.emitted[report_idx] += 1;
-                    state.entries.push(entry.clone());
+                    Arc::make_mut(&mut state.entries).push(entry.clone());
                     continue;
                 }
-                match upsert_claude_entry(&mut state.entries, &mut state.index, entry) {
+                match upsert_claude_entry(
+                    Arc::make_mut(&mut state.entries),
+                    &mut state.index,
+                    entry,
+                ) {
                     ClaudeDedupeAction::Inserted => {
                         state.entry_report_indices.push(report_idx);
                         state.emitted[report_idx] += 1;
@@ -3057,6 +3177,13 @@ impl UsageParser {
         }
         for (report, emitted) in reports.iter_mut().zip(&state.emitted) {
             report.emitted_entries = *emitted;
+        }
+        if afresh {
+            // Growing left up to half of it unused; a live log adds little.
+            let rows = state.entries.len();
+            if let Some(entries) = Arc::get_mut(&mut state.entries) {
+                entries.shrink_to(rows + rows / 16);
+            }
         }
         let entries = state.entries.clone();
         // Only Claude's merge keeps a root per row (every row goes through the
@@ -3116,7 +3243,7 @@ impl UsageParser {
             .min()
             .copied()
             .unwrap_or(entries.len());
-        entries
+        Arc::unwrap_or_clone(entries)
             .into_iter()
             .zip(entry_roots)
             .skip(split)
@@ -3152,7 +3279,11 @@ impl UsageParser {
     fn load_codex_entries_with_debug(
         &self,
         since: Option<NaiveDate>,
-    ) -> (Vec<ParsedEntry>, Vec<ParsedChangeEvent>, ProviderReadDebug) {
+    ) -> (
+        Arc<Vec<ParsedEntry>>,
+        Vec<ParsedChangeEvent>,
+        ProviderReadDebug,
+    ) {
         let config = self
             .integration_config(UsageIntegrationId::Codex)
             .expect("codex integration should be configured");
@@ -3165,7 +3296,11 @@ impl UsageParser {
     fn load_kimi_entries_with_debug(
         &self,
         since: Option<NaiveDate>,
-    ) -> (Vec<ParsedEntry>, Vec<ParsedChangeEvent>, ProviderReadDebug) {
+    ) -> (
+        Arc<Vec<ParsedEntry>>,
+        Vec<ParsedChangeEvent>,
+        ProviderReadDebug,
+    ) {
         let config = self
             .integration_config(UsageIntegrationId::Kimi)
             .expect("kimi integration should be configured");
@@ -3178,7 +3313,7 @@ impl UsageParser {
     fn load_cursor_local_entries_with_debug(
         &self,
         since: Option<NaiveDate>,
-    ) -> (Vec<ParsedEntry>, ProviderReadDebug) {
+    ) -> (Arc<Vec<ParsedEntry>>, ProviderReadDebug) {
         let config = self
             .integration_config(UsageIntegrationId::Cursor)
             .expect("cursor integration should be configured");
@@ -3187,14 +3322,18 @@ impl UsageParser {
         // the sweep.
         let (mut entries, _change_events, reports) =
             self.load_integration_entries_with_debug(&config, since);
-        entries.sort_by_key(|entry| entry.timestamp);
+        Arc::make_mut(&mut entries).sort_by_key(|entry| entry.timestamp);
         (entries, reports.into_iter().next().unwrap_or_default())
     }
 
     fn load_cursor_entries_with_debug(
         &self,
         since: Option<NaiveDate>,
-    ) -> (Vec<ParsedEntry>, Vec<ParsedChangeEvent>, ProviderReadDebug) {
+    ) -> (
+        Arc<Vec<ParsedEntry>>,
+        Vec<ParsedChangeEvent>,
+        ProviderReadDebug,
+    ) {
         // The account feed wins whenever the cache covers this range. Local
         // chats are a fallback for a range the remote cache does not cover.
         if let Some(entries) = self.cursor_remote_for(since) {
@@ -3208,7 +3347,7 @@ impl UsageParser {
                 ..ProviderReadDebug::default()
             };
             set_cursor_warning(None);
-            return (entries, Vec::new(), report);
+            return (Arc::new(entries), Vec::new(), report);
         }
 
         let (local_entries, mut report) = self.load_cursor_local_entries_with_debug(since);
@@ -3220,7 +3359,7 @@ impl UsageParser {
         // No cache for this range and no local entries — signal that async
         // fetch is needed. The caller (usage_query) will spawn a background task.
         report.strategy = format!("{}+cursor-remote-pending", report.strategy);
-        (Vec::new(), Vec::new(), report)
+        (Arc::default(), Vec::new(), report)
     }
 
     /// Returns `true` when Cursor remote auth is configured and the cache is
@@ -3324,7 +3463,7 @@ impl UsageParser {
         let mut reports = Vec::new();
         for integration_id in selection.integration_ids() {
             let part = self.load_integration(integration_id, since, with_archive);
-            entries.extend(part.entries);
+            entries.extend_from_slice(&part.entries);
             change_events.extend(part.change_events);
             reports.extend(part.reports);
         }
@@ -3391,9 +3530,23 @@ impl UsageParser {
             claude_roots = Arc::default();
         }
 
-        let mut entries = Vec::new();
-        let split =
-            merge_archived_and_live_entries(&mut entries, archived, live, live_roots, frontier);
+        let (entries, split) = if frontier.is_some() {
+            let mut entries = Vec::new();
+            let split = merge_archived_and_live_entries(
+                &mut entries,
+                archived,
+                &live,
+                live_roots,
+                frontier,
+            );
+            (Arc::new(entries), split)
+        } else {
+            let split = ArchiveSplit {
+                out_roots: live_roots.unwrap_or_default(),
+                ..ArchiveSplit::default()
+            };
+            (live, split)
+        };
         LoadedEntries {
             entries,
             change_events,
@@ -3625,7 +3778,7 @@ impl UsageParser {
         // Group by NaiveDate using a BTreeMap so dates are ordered
         let mut day_map: std::collections::BTreeMap<NaiveDate, Vec<&ParsedEntry>> =
             std::collections::BTreeMap::new();
-        for e in entries {
+        for e in entries.iter() {
             day_map.entry(e.timestamp.date_naive()).or_default().push(e);
         }
 
@@ -3728,7 +3881,7 @@ impl UsageParser {
         // Group by YYYY-MM string using a BTreeMap for order
         let mut month_map: std::collections::BTreeMap<String, Vec<&ParsedEntry>> =
             std::collections::BTreeMap::new();
-        for e in entries {
+        for e in entries.iter() {
             let key = e.timestamp.format("%Y-%m").to_string();
             month_map.entry(key).or_default().push(e);
         }
@@ -4383,7 +4536,7 @@ mod tests {
         };
 
         let mut merged = Vec::new();
-        merge_archived_and_live_entries(&mut merged, archived, live, None, Some(frontier));
+        merge_archived_and_live_entries(&mut merged, archived, &live, None, Some(frontier));
 
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].model, "claude-fable-5".into());
@@ -4406,13 +4559,13 @@ mod tests {
         let archived_live_entries = merge_archived_and_live_entries(
             &mut entries,
             vec![archived],
-            vec![replaced, current],
+            &[replaced, current],
             None,
             Some(frontier),
         )
         .replaced;
         let loaded = LoadedEntries {
-            entries,
+            entries: Arc::new(entries),
             change_events: Vec::new(),
             reports: Vec::new(),
             archived_live_entries,
@@ -4441,7 +4594,7 @@ mod tests {
         };
 
         let mut merged = Vec::new();
-        merge_archived_and_live_entries(&mut merged, archived, live, None, Some(frontier));
+        merge_archived_and_live_entries(&mut merged, archived, &live, None, Some(frontier));
 
         let hours: Vec<u32> = merged.iter().map(|e| e.timestamp.hour()).collect();
         assert!(hours.contains(&10), "archived hour 10 should remain");
@@ -5836,13 +5989,87 @@ mod tests {
     }
 
     #[test]
+    fn released_rows_still_count_in_every_load() {
+        let dir = TempDir::new().unwrap();
+        let line = |id: usize, output: usize| {
+            format!(
+                r#"{{"type":"assistant","timestamp":"2026-03-21T10:00:00+00:00","requestId":"r{id}","message":{{"id":"m{id}","model":"claude-opus-4-6","role":"assistant","content":[],"usage":{{"input_tokens":1,"output_tokens":{output}}}}}}}"#
+            ) + "\n"
+        };
+        let (quiet, other) = (dir.path().join("quiet.jsonl"), dir.path().join("b.jsonl"));
+        let live = dir.path().join("live.jsonl");
+        // A request logged again as it streams, and one both files hold.
+        write_file(&quiet, &[line(1, 5), line(1, 9), line(2, 3)].concat());
+        write_file(&other, &line(3, 4));
+        write_file(&live, &line(2, 3));
+        for path in [&quiet, &other] {
+            let hour_ago = SystemTime::now() - std::time::Duration::from_secs(3_600);
+            let file = fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(hour_ago).unwrap();
+        }
+        let parser = UsageParser::with_claude_dir(dir.path().to_path_buf());
+        let store = crate::usage::parse_store::ParseStore::open_in_memory().unwrap();
+        parser.set_parse_store_for_test(store.clone());
+        let outputs = |parser: &UsageParser, since: &str| {
+            let loaded = parser.load_entries_cached("claude", parse_since_date(since));
+            let mut rows: Vec<(String, u64)> = loaded
+                .entries
+                .iter()
+                .map(|e| {
+                    (
+                        e.unique_hash.as_deref().unwrap().to_owned(),
+                        e.output_tokens,
+                    )
+                })
+                .collect();
+            rows.sort();
+            rows
+        };
+        let matches_a_fresh_parse = |since: &str| {
+            let fresh = UsageParser::with_claude_dir(dir.path().to_path_buf());
+            assert_eq!(outputs(&parser, since), outputs(&fresh, since));
+        };
+        let released = || {
+            let held = |f: &&CachedFileEntries| f.entries.is_none();
+            parser
+                .file_cache
+                .lock()
+                .unwrap()
+                .values()
+                .filter(held)
+                .count()
+        };
+        matches_a_fresh_parse("");
+        let idle = std::time::Duration::from_secs(600);
+        parser.evict_idle_entries(idle);
+        assert_eq!(released(), 2, "the live log's rows stay");
+
+        // The kept merge goes on without them, only the new rows added.
+        write_file(&live, &[line(2, 3), line(1, 12), line(4, 1)].concat());
+        parser.sweep(true);
+        matches_a_fresh_parse("");
+        assert_eq!(released(), 2);
+        // Another view reads them back, from the store or the log.
+        matches_a_fresh_parse("20260101");
+        assert_eq!(released(), 0);
+        // A file gone: the kept merge no longer fits and is made again.
+        parser.evict_idle_entries(idle);
+        assert_eq!(released(), 2);
+        fs::remove_file(&other).unwrap();
+        parser.sweep(true);
+        matches_a_fresh_parse("");
+        matches_a_fresh_parse("20260101");
+    }
+
+    #[test]
     fn file_cache_drops_old_files_no_load_read_for_an_hour() {
         let (now, wall) = (Instant::now(), SystemTime::now());
         let entry = |modified: SystemTime, read_at: Instant| CachedFileEntries {
             stamp: FileStamp { modified, len: 0 },
-            entries: Vec::new().into(),
+            entries: Some(Vec::new().into()),
             change_events: Vec::new().into(),
             earliest_date: None,
+            saved: None,
             last_accessed_at: read_at,
         };
         let old = wall - std::time::Duration::from_secs(40 * 86_400);
@@ -7099,7 +7326,7 @@ mod tests {
         let split = merge_archived_and_live_entries(
             &mut merged,
             archived,
-            live,
+            &live,
             Some(vec![Some(0), Some(1), Some(2)]),
             Some(frontier),
         );
