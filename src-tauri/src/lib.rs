@@ -564,6 +564,7 @@ pub fn run() {
             commands::config::set_window_size_and_align,
             commands::config::get_window_anchor_edge,
             commands::config::get_rate_limits,
+            rate_limits::claude_profiles::get_claude_profile_limits,
             commands::float_ball::create_float_ball,
             commands::float_ball::destroy_float_ball,
             commands::float_ball::set_float_ball_expanded,

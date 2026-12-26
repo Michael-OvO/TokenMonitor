@@ -432,14 +432,59 @@ pub(super) fn parse_usage_output(output: &str, now: DateTime<Local>) -> Vec<Rate
 
 // ── Probe ──
 
+/// Whose limits a probe asks for: the config directory Claude Code runs on.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ProbeDir<'a> {
+    /// The one TokenMonitor's own environment names, as every other call.
+    Main,
+    /// `~/.claude`, whatever that environment says. Without the variable
+    /// rather than named in it: Claude Code would then look for `.claude.json`
+    /// inside the directory instead of beside it.
+    Home,
+    Dir(&'a std::path::Path),
+}
+
+/// The sign-in an environment can carry (the desktop app's children have it).
+/// It wins over a directory's own login, so a probe would read that account's
+/// meters, and Claude Code would write it into the directory's `.claude.json`.
+const SIGN_IN_ENV: [&str; 6] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_ACCOUNT_UUID",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_ORGANIZATION_UUID",
+    "CLAUDE_CODE_USER_EMAIL",
+];
+
+impl ProbeDir<'_> {
+    fn apply(self, command: &mut TokioCommand) {
+        if !matches!(self, Self::Main) {
+            for name in SIGN_IN_ENV {
+                command.env_remove(name);
+            }
+        }
+        match self {
+            Self::Main => {}
+            Self::Home => {
+                command.env_remove("CLAUDE_CONFIG_DIR");
+            }
+            Self::Dir(dir) => {
+                command.env("CLAUDE_CONFIG_DIR", dir);
+            }
+        }
+    }
+}
+
 /// Run one probe and return its parsed rows, whether the CLI rejected a flag
 /// (`Error: unknown option '--safe-mode'`), and whether it exited with a
 /// failure.
 async fn run_usage_command(
     cli: &PathBuf,
     form: ProbeForm,
+    dir: ProbeDir<'_>,
 ) -> Result<(Vec<RateLimitWindow>, bool, bool), RateLimitFetchError> {
     let mut command = claude_command(cli);
+    dir.apply(&mut command);
     command.arg("-p").arg("/usage").args(form.args());
     command.stdout(std::process::Stdio::piped());
     // Captured, not discarded: a bad session id or a logged-out CLI only
@@ -469,12 +514,13 @@ async fn run_usage_command(
 }
 
 pub(super) async fn fetch_claude_rate_limits_via_cli(
+    dir: ProbeDir<'_>,
 ) -> Result<ProviderRateLimits, RateLimitFetchError> {
     let cli = resolve_claude_cli_path().map_err(RateLimitFetchError::message)?;
 
     let mut form = ProbeForm::from_u8(PROBE_FORM.load(Ordering::Relaxed));
     let windows = loop {
-        let (windows, unknown_option, failed) = run_usage_command(&cli, form).await?;
+        let (windows, unknown_option, failed) = run_usage_command(&cli, form, dir).await?;
         if !windows.is_empty() {
             // A fresh session only exists once; the next probe resumes it.
             let learned = match form {
@@ -536,6 +582,30 @@ What's contributing to your limits usage?
 Last 24h · 827 requests · 8 sessions
   90% of your usage came from subagent-heavy sessions
 ";
+
+    #[test]
+    fn a_probe_runs_on_the_directory_asked_for_and_its_own_login() {
+        let env = |dir: ProbeDir| -> std::collections::HashMap<String, Option<String>> {
+            let mut command = TokioCommand::new("claude");
+            dir.apply(&mut command);
+            let text = |value: &std::ffi::OsStr| value.to_string_lossy().into_owned();
+            let set = command.as_std().get_envs();
+            set.map(|(key, value)| (text(key), value.map(text)))
+                .collect()
+        };
+        assert!(
+            env(ProbeDir::Main).is_empty(),
+            "the main probe is as before"
+        );
+
+        let work = env(ProbeDir::Dir(std::path::Path::new("/accounts/work")));
+        assert_eq!(work["CLAUDE_CONFIG_DIR"].as_deref(), Some("/accounts/work"));
+        let home = env(ProbeDir::Home);
+        assert_eq!(home["CLAUDE_CONFIG_DIR"], None);
+        for name in SIGN_IN_ENV {
+            assert_eq!((&work[name], &home[name]), (&None, &None), "{name}");
+        }
+    }
 
     #[test]
     fn parses_every_usage_row_with_its_reset_time() {
@@ -685,7 +755,7 @@ Last 24h · 827 requests · 8 sessions
     #[tokio::test]
     #[ignore]
     async fn live_cli_probe_returns_windows() {
-        let rate_limits = fetch_claude_rate_limits_via_cli()
+        let rate_limits = fetch_claude_rate_limits_via_cli(ProbeDir::Main)
             .await
             .expect("CLI probe failed");
         assert!(!rate_limits.windows.is_empty());

@@ -368,7 +368,26 @@ pub(super) fn claude_code_cached_usage() -> Option<ProviderRateLimits> {
     reading
 }
 
-fn reading_from_claude_config(config: &Value) -> Option<ProviderRateLimits> {
+/// The account and organization a Claude Code config is signed in to. Two
+/// directories with the same pair draw on one subscription.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct ClaudeAccount {
+    pub account: String,
+    pub organization: Option<String>,
+}
+
+impl ClaudeAccount {
+    pub fn from_config(config: &Value) -> Option<Self> {
+        let account = config.get("oauthAccount")?;
+        let id = |key: &str| account.get(key)?.as_str().map(str::to_string);
+        Some(Self {
+            account: id("accountUuid")?,
+            organization: id("organizationUuid"),
+        })
+    }
+}
+
+pub(super) fn reading_from_claude_config(config: &Value) -> Option<ProviderRateLimits> {
     let cached = config.get("cachedUsageUtilization")?;
     // The cache outlives a switch of account; only the signed-in one counts.
     let account = config.pointer("/oauthAccount/accountUuid")?;

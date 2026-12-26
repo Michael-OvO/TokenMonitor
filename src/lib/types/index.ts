@@ -316,6 +316,13 @@ export interface ResetWatch {
   expiresAt: string;
 }
 
+/** The limits of a Claude account besides the main one (`claude_profiles.rs`). */
+export interface ClaudeProfileLimits {
+  name: string;
+  path: string;
+  rateLimits: ProviderRateLimits;
+}
+
 export type RateLimitsPayload =Record<RateLimitProviderId, ProviderRateLimits | null>;
 
 export type BarDisplay = 'off' | 'single' | 'both' | 'custom';

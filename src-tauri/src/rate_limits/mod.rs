@@ -1,6 +1,7 @@
 mod antigravity;
 mod claude;
 mod claude_cli;
+pub(crate) mod claude_profiles;
 mod codex;
 mod codex_cli;
 mod cursor;
@@ -467,7 +468,7 @@ async fn probe_claude_rich(
     cached: Option<&ProviderRateLimits>,
     now: DateTime<Utc>,
 ) -> ProviderRateLimits {
-    match claude_cli::fetch_claude_rate_limits_via_cli().await {
+    match claude_cli::fetch_claude_rate_limits_via_cli(claude_cli::ProbeDir::Main).await {
         Ok(rate_limits) => {
             tracing::debug!("Claude rate limits served from CLI /usage");
             return rate_limits;
@@ -586,7 +587,7 @@ async fn first_reading_after_sign_in() -> ProviderRateLimits {
         Ok(reading) => reading,
         Err(api) => {
             tracing::debug!(error = %api.message, "Claude API after sign-in failed; trying the CLI");
-            claude_cli::fetch_claude_rate_limits_via_cli()
+            claude_cli::fetch_claude_rate_limits_via_cli(claude_cli::ProbeDir::Main)
                 .await
                 .unwrap_or_else(|_| provider_rate_limit_error("claude", api))
         }

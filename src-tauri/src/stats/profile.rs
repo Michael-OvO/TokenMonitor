@@ -129,7 +129,7 @@ pub fn aggregate_profile_stats<'a>(
 }
 
 /// A Claude root's config directory: the root without its `projects` folder.
-fn config_dir(root: &Path) -> &Path {
+pub(crate) fn config_dir(root: &Path) -> &Path {
     match (root.file_name(), root.parent()) {
         (Some(name), Some(parent)) if name == "projects" && !parent.as_os_str().is_empty() => {
             parent
@@ -140,7 +140,7 @@ fn config_dir(root: &Path) -> &Path {
 
 /// Each directory's last component, with parents added while two names are
 /// the same (ignoring ASCII case); the full path when the parents run out.
-fn distinct_names(dirs: &[&Path]) -> Vec<String> {
+pub(crate) fn distinct_names(dirs: &[&Path]) -> Vec<String> {
     let parts: Vec<Vec<String>> = dirs
         .iter()
         .map(|dir| {

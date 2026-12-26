@@ -291,6 +291,24 @@ pub fn claude_global_config_file() -> Option<PathBuf> {
     }
 }
 
+/// Whether `dir` is `~/.claude`, which Claude Code uses without
+/// `CLAUDE_CONFIG_DIR`.
+pub fn is_claude_home(dir: &std::path::Path) -> bool {
+    use crate::usage::integrations::claude_root_key;
+    home().is_some_and(|h| claude_root_key(&h.join(".claude")) == claude_root_key(dir))
+}
+
+/// The global config of the config directory `dir`, one of the Claude
+/// directories in Settings or `CLAUDE_CONFIG_DIR`: `.claude.json` inside it,
+/// except for `~/.claude`, whose file sits beside it. Known only at run time,
+/// so `accessed_paths` cannot list these.
+pub fn claude_config_file_in(dir: &std::path::Path) -> PathBuf {
+    match home() {
+        Some(home) if is_claude_home(dir) => home.join(".claude.json"),
+        _ => dir.join(".claude.json"),
+    }
+}
+
 /// TokenMonitor's own ledger of Claude Code API requests received over the
 /// local OpenTelemetry endpoint (`usage::claude_otel`). Lives in the app data
 /// directory — Tauri resolves `app_data_dir()` to `dirs::data_dir()/<identifier>`

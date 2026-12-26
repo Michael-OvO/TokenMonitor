@@ -327,7 +327,7 @@ export const zhHans = {
     openCursorToRefresh: "打开 Cursor 刷新令牌",
     claudeDirs: "Claude 目录",
     claudeDirsHint:
-      "除 CLAUDE_CONFIG_DIR 或默认目录外，还要统计的 Claude Code 配置目录，例如第二个账号的。添加后会一次性补入它过去的用量；移除目录时，已补入的用量会保留。",
+      "除 CLAUDE_CONFIG_DIR 或默认目录外，还要统计的 Claude Code 配置目录，例如第二个账号的。添加后会一次性补入它过去的用量；移除目录时，已补入的用量会保留。5小时视图会在主账号限额下方显示其他账号的限额。",
     claudeDirAdd: "添加目录",
     claudeDirAlias: "名称（可选）",
     claudeDirAliasAria: (path) => `${path} 的名称`,

@@ -83,6 +83,7 @@
   import MetricsRow from "./lib/components/MetricsRow.svelte";
   import Chart from "./lib/components/Chart.svelte";
   import UsageBars from "./lib/components/UsageBars.svelte";
+  import ClaudeProfileLimits from "./lib/components/ClaudeProfileLimits.svelte";
   import Breakdown from "./lib/components/Breakdown.svelte";
   import Footer from "./lib/components/Footer.svelte";
   import SetupScreen from "./lib/components/SetupScreen.svelte";
@@ -1088,6 +1089,9 @@
                   providerLabel={provider === ALL_USAGE_PROVIDER_ID ? getUsageProviderLabel(rateLimitProvider) : undefined}
                   rateLimits={providerPayload(rateLimits, rateLimitProvider)!}
                 />
+                {#if rateLimitProvider === "claude"}
+                  <ClaudeProfileLimits fetchedAt={providerPayload(rateLimits, "claude")!.fetchedAt} />
+                {/if}
                 {#if index < visibleUsableRateLimitProviders.length - 1}
                   <div class="hr"></div>
                 {/if}

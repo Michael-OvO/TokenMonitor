@@ -141,6 +141,14 @@ order (`cycle_steps`):
 5. **Publish**: store the tray cost, publish staged plan budgets, paint the tray, and
    emit one `data-updated`, so the tray, FloatBall and popover change together.
 
+The Claude meters follow the main config directory. Every other one (Settings → Claude
+directories, or further `CLAUDE_CONFIG_DIR` entries) signed in to another account gets
+its own bars under them (`rate_limits/claude_profiles.rs`), read from the usage response
+in its `.claude.json` while fresh, else by `claude -p /usage` with that directory as
+`CLAUDE_CONFIG_DIR`, at most every 5 minutes and only while the popover shows them.
+Directories sharing an account and organization share its limits, so they show once.
+These readings never reach the tray, the meter samples, plan budgets or estimates.
+
 Independent jobs then run in evenly spaced slots until 1 s before the next tick
 (`plan_slots` / `slot_offsets`): archive (then a detached auto-export pass),
 plan-budget recomputes (one per provider, skipped while its data version, meter
