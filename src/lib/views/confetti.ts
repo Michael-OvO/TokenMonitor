@@ -4,9 +4,9 @@
 const GRAVITY = 480;
 /** Paper is nearly all drag: it falls at GRAVITY / drag, some 130-200 px/s. */
 const DRAG = [2.4, 3.7] as const;
-const STEP = 1 / 120;
+export const STEP = 1 / 120;
 export const CONFETTI_SECONDS = 5;
-const FADE_SECONDS = 0.7;
+export const FADE_SECONDS = 0.7;
 
 /** Front and back of each paper. */
 const PAPERS = [
@@ -54,7 +54,7 @@ export function burst(width: number, height: number, count: number, random = Mat
     return {
       shape,
       colors: PAPERS[Math.floor(random() * PAPERS.length)],
-      width: shape === "ribbon" ? 2.5 * near : size,
+      width: shape === "ribbon" ? 9 * near : size,
       height: shape === "ribbon" ? between(20, 30) * near : shape === "dot" ? size : size * between(1.2, 1.9),
       x: fromLeft ? -6 : width + 6,
       y: height + 6,
@@ -72,7 +72,7 @@ export function burst(width: number, height: number, count: number, random = Mat
   });
 }
 
-function step(p: Piece, dt: number): void {
+export function step(p: Piece, dt: number): void {
   if (p.wait > 0) {
     p.wait -= dt;
     return;
@@ -88,55 +88,34 @@ function step(p: Piece, dt: number): void {
   p.tumble += p.tumbleSpeed * dt;
 }
 
-/** Moves every piece on by `seconds`, in small steps so a slow frame lands
- * where fast ones would. A long pause counts as a tenth of a second. */
-export function advance(pieces: Piece[], seconds: number): void {
-  const span = Math.min(seconds, 0.1);
-  const steps = Math.ceil(span / STEP);
-  for (let i = 0; i < steps; i += 1) for (const piece of pieces) step(piece, span / steps);
-}
-
-/** Whether any piece has yet to fall out of view. */
-export function inPlay(pieces: Piece[], height: number): boolean {
-  return pieces.some((p) => p.wait > 0 || p.vy < 0 || p.y < height + 30);
-}
-
-export function draw(ctx: CanvasRenderingContext2D, pieces: Piece[], elapsed: number): void {
-  const fade = Math.min(Math.max((CONFETTI_SECONDS - elapsed) / FADE_SECONDS, 0), 1);
-  for (const p of pieces) {
-    if (p.wait > 0) continue;
-    const facing = Math.cos(p.tumble);
-    ctx.save();
-    ctx.translate(p.x, p.y);
-    ctx.rotate(p.angle);
-    ctx.globalAlpha = fade;
-    if (p.shape === "ribbon") {
-      // A curl that travels along the ribbon as it turns.
-      ctx.strokeStyle = p.colors[facing > 0 ? 0 : 1];
-      ctx.lineWidth = p.width;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      for (let i = 0; i <= 14; i += 1) {
-        const along = i / 14;
-        const x = Math.sin(along * Math.PI * 3 + p.tumble * 0.7) * 3.5;
-        ctx.lineTo(x, (along - 0.5) * p.height);
-      }
-      ctx.stroke();
-    } else {
-      // Seen edge-on a paper is a thin line; its back is the darker side.
-      ctx.scale(1, Math.max(Math.abs(facing), 0.08));
-      ctx.fillStyle = p.colors[facing > 0 ? 0 : 1];
-      ctx.beginPath();
-      if (p.shape === "dot") ctx.arc(0, 0, p.width / 2, 0, Math.PI * 2);
-      else ctx.rect(-p.width / 2, -p.height / 2, p.width, p.height);
-      ctx.fill();
-      // Light catches a paper as it turns to face the viewer.
-      if (facing > 0.8) {
-        ctx.globalAlpha = fade * (facing - 0.8) * 1.6;
-        ctx.fillStyle = "#fff";
-        ctx.fill();
-      }
-    }
-    ctx.restore();
+/** The whole flight of a piece as keyframes for one animation, worked out
+ * ahead so the compositor can play it: at the display's own rate (WebKit runs
+ * scripted frames at 60 Hz even on a 120 Hz screen) and whatever the page is
+ * busy with. It ends where the piece falls out of view. */
+export function flight(piece: Piece, height: number): { keyframes: Keyframe[]; delay: number; duration: number } {
+  const p = { ...piece, wait: 0 };
+  const transforms = [transform(p)];
+  const times = [0];
+  let time = 0;
+  while (time < CONFETTI_SECONDS && (p.vy < 0 || p.y < height + 30)) {
+    // Straight lines between keyframes: close together while drag bends the
+    // burst sharply, further apart once it only drifts.
+    const steps = time < 1 ? 4 : 10;
+    for (let i = 0; i < steps; i += 1) step(p, STEP);
+    time += steps * STEP;
+    transforms.push(transform(p));
+    times.push(time);
   }
+  return {
+    keyframes: transforms.map((t, i) => ({ transform: t, offset: Math.min(times[i] / time, 1) })),
+    delay: piece.wait * 1000,
+    duration: time * 1000,
+  };
+}
+
+/** The same functions in the same order every time, so angles past half a turn
+ * interpolate as turns. A ribbon spins around its length, like a coil. */
+function transform(p: Piece): string {
+  const flip = p.shape === "ribbon" ? "rotateY" : "rotateX";
+  return `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) rotate(${p.angle.toFixed(3)}rad) ${flip}(${p.tumble.toFixed(3)}rad)`;
 }

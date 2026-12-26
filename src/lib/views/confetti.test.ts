@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { advance, burst, CONFETTI_SECONDS, inPlay, type Piece } from "./confetti.js";
+import { burst, CONFETTI_SECONDS, flight, step, STEP, type Piece } from "./confetti.js";
 
 const W = 360;
 const H = 520;
@@ -9,8 +9,8 @@ function seeded(seed = 7) {
   return () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 }
 
-function run(pieces: Piece[], seconds: number, fps = 60) {
-  for (let i = 0; i < seconds * fps; i += 1) advance(pieces, 1 / fps);
+function run(pieces: Piece[], seconds: number) {
+  for (let i = 0; i < seconds / STEP; i += 1) for (const piece of pieces) step(piece, STEP);
   return pieces;
 }
 
@@ -40,17 +40,41 @@ describe("confetti", () => {
   it("has nearly all fallen by the time it fades", () => {
     const pieces = run(burst(W, H, 90, seeded()), CONFETTI_SECONDS);
     expect(pieces.filter((p) => p.y < H).length).toBeLessThan(9);
-    expect(inPlay(run(pieces, 5), H)).toBe(false);
   });
 
-  it("takes the same path at any frame rate, and a pause does not skip it", () => {
-    const slow = run(burst(W, H, 20, seeded()), 1, 30);
-    for (const fps of [60, 144, 240]) {
-      const smooth = run(burst(W, H, 20, seeded()), 1, fps);
-      smooth.forEach((p, i) => expect(Math.abs(p.y - slow[i].y)).toBeLessThan(8));
+  it("plays each flight as ordered keyframes that end out of view or at the fade", () => {
+    for (const piece of burst(W, H, 90, seeded())) {
+      const before = { ...piece };
+      const { keyframes, duration } = flight(piece, H);
+      expect(piece).toEqual(before);
+      const offsets = keyframes.map((k) => k.offset as number);
+      expect(offsets[0]).toBe(0);
+      expect(offsets.at(-1)).toBe(1);
+      expect(offsets.every((o, i) => i === 0 || o > offsets[i - 1])).toBe(true);
+      expect(duration).toBeLessThanOrEqual((CONFETTI_SECONDS + 0.1) * 1000);
+      // One list of functions throughout, or browsers interpolate matrices.
+      const shape = (k: Keyframe) => String(k.transform).replace(/-?[\d.]+(?=px|rad)/g, "#");
+      expect(new Set(keyframes.map(shape)).size).toBe(1);
+      const y = Number(/, (-?[\d.]+)px, 0/.exec(String(keyframes.at(-1)!.transform))![1]);
+      expect(y > H + 25 || duration >= CONFETTI_SECONDS * 1000 - 1).toBe(true);
     }
-    const paused = burst(W, H, 20, seeded());
-    advance(paused, 60);
-    expect(inPlay(paused, H)).toBe(true);
+  });
+
+  it("keeps the straight lines between keyframes within a pixel or two of the path", () => {
+    for (const piece of burst(W, H, 30, seeded())) {
+      const { keyframes, duration } = flight(piece, H);
+      const at = (k: Keyframe) => /\((-?[\d.]+)px, (-?[\d.]+)px/.exec(String(k.transform))!.slice(1).map(Number);
+      const p = { ...piece, wait: 0 };
+      let k = 0;
+      for (let t = STEP; t * 1000 < duration; t += STEP) {
+        step(p, STEP);
+        const where = (t * 1000) / duration;
+        while ((keyframes[k + 1].offset as number) < where) k += 1;
+        const [from, to] = [keyframes[k], keyframes[k + 1]];
+        const share = (where - (from.offset as number)) / ((to.offset as number) - (from.offset as number));
+        const [a, b] = [at(from), at(to)];
+        expect(Math.hypot(a[0] + (b[0] - a[0]) * share - p.x, a[1] + (b[1] - a[1]) * share - p.y)).toBeLessThan(2);
+      }
+    }
   });
 });
