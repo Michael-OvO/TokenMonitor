@@ -301,19 +301,19 @@ export interface ProviderRateLimits {
   fetchedAt: string;
 }
 
-/** The limits of a Claude account besides the main one (`claude_profiles.rs`). */
-export interface ClaudeProfileLimits {
-  name: string;
-  path: string;
-  rateLimits: ProviderRateLimits;
-}
-
 export interface ResetWatch {
   resetChance24hPercent: number;
   resetChance48hPercent: number;
   confidence: string;
   observedAt: string;
   expiresAt: string;
+}
+
+/** The limits of a Claude account besides the main one (`claude_profiles.rs`). */
+export interface ClaudeProfileLimits {
+  name: string;
+  path: string;
+  rateLimits: ProviderRateLimits;
 }
 
 export type RateLimitsPayload =Record<RateLimitProviderId, ProviderRateLimits | null>;
