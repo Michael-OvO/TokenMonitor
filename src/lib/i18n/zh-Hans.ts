@@ -186,6 +186,11 @@ export const zhHans = {
       why: "只有在配置了远程设备时才读取 SSH 主机配置，以便单独显示远程用量。",
       requestCopy: "配置主机之前，不会为远程设备读取任何 SSH 配置。",
     },
+    announcedResets: {
+      title: "重置公告",
+      why: "从 claude-reset.com 和 gemini-resets.com 两个第三方网站读取 Anthropic 或 Google 最近一次公布的提前重置，显示在对应限额上方，并附来源链接。",
+      requestCopy: "默认关闭，需在设置中开启。仅在弹窗显示对应限额时请求，每个网站最多每10分钟发起一次 GET 请求；请求会标明来自 TokenMonitor，但不发送任何账号或用量数据。",
+    },
     codexResetWatch: {
       title: "Codex 重置预测",
       why: "读取 codex-reset.com 提供的第三方24小时/48小时重置预测，显示其概率和来源，并据此调整 Codex 每日建议用量。预测不可用或过期时使用常规计划。",
@@ -338,6 +343,9 @@ export const zhHans = {
     scriptsIsolateHintBefore: "使用 ",
     scriptsIsolateHintMiddle: " 启动的命令会忽略 ",
     scriptsIsolateHintAfter: "，请改为向子进程传入以下环境变量：",
+    announcedResets: "重置公告",
+    announcedResetsHint:
+      "在 Claude 和 Gemini 限额上方显示 Anthropic 或 Google 最近一次公布的提前重置，保留7天，需领取的则显示到领取截止。数据来自 claude-reset.com 和 gemini-resets.com，显示时最多每10分钟检查一次；不上传任何用量或账号数据。",
     codexResetWatch: "Codex 重置预测",
     codexResetWatchHint:
       "参考 codex-reset.com 的24小时/48小时重置预测调整 Codex 每日建议用量（显示时最多每10分钟检查一次，预测不可用或过期时回退至常规计划；仅社区估算，不上传任何用量或账号数据）。",
@@ -573,6 +581,9 @@ export const zhHans = {
     signInToClaude: "登录 Claude Code",
     waitingForBrowser: "等待浏览器…",
     signInTitle: "在浏览器中打开 Claude Code 的登录页，与运行 `claude auth login` 相同；只在桌面应用中使用 Claude Code 时也可用。",
+    resetAnnounced: (at) => `官方重置：${at}`,
+    resetToClaim: (by) => `有重置可领取，截止 ${by}`,
+    announcedResetTitle: (tracker) => `厂商最近一次公布的提前重置，由第三方网站 ${tracker} 整理，不一定适用于所有套餐。`,
     resetForecast: (p24, p48, confidence) => `重置预测：24小时 ${p24}%，48小时 ${p48}%，可信度${zhConfidence(confidence)}`,
     resetForecastSource: "数据：codex-reset.com",
     resetForecastTitle: (p24, p48, observed, confidence) =>

@@ -150,6 +150,13 @@ whose host key fails verification is left out for an hour, doubling to a day, un
 manual sync, a passing Test or an SSH host change. Results that arrive in the
 background are shown at the next publish.
 
+Announced Resets (`announced_resets.rs`, off by default) shows the last early reset
+Anthropic or Google announced above the Claude and Gemini limits, from
+`claude-reset.com` and `gemini-resets.com` (`/api/v1/status`, CC BY 4.0: keep the
+source link). It shares Reset Watch's client, 10-minute cache time and Retry-After
+handling. A reset shows for 7 days, a `banked` one until `usable_until`. It feeds no
+plan. Links the popover opens must be listed in `src-tauri/capabilities/default.json`.
+
 Codex Reset Watch is an opt-in forecast used by the popover's daily plan. It reads
 `https://codex-reset.com/api/forecast` with an identifying User-Agent, caches requests
 for 10 minutes, and honors longer HTTP 429 Retry-After delays. Concurrent readers

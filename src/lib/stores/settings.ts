@@ -144,6 +144,8 @@ export interface Settings {
   codexResetWatch: boolean;
   /** Most of a weekly limit one day's plan asks for (percent; 100 = no cap). */
   dailyQuotaCapPercent: number;
+  /** The last reset Anthropic or Google announced, above their meters. */
+  announcedResets: boolean;
   /** Projects in the breakdown and the chart's "by project" split. */
   showProjects: boolean;
   /** Weekly bars pace against today's plan (else against elapsed time). */
@@ -231,6 +233,7 @@ const DEFAULTS: Settings = {
   rollingPeriods: false,
   codexResetWatch: false,
   dailyQuotaCapPercent: 25,
+  announcedResets: false,
   showProjects: true,
   showDailyPlan: true,
 };
@@ -589,6 +592,7 @@ export function normalizeSettings(saved?: Partial<Settings> | null): Settings {
       saved.dailyQuotaCapPercent <= 100
         ? saved.dailyQuotaCapPercent
         : DEFAULTS.dailyQuotaCapPercent,
+    announcedResets: normalizeBoolean(saved?.announcedResets, DEFAULTS.announcedResets),
     showProjects: normalizeBoolean(saved?.showProjects, DEFAULTS.showProjects),
     showDailyPlan: normalizeBoolean(saved?.showDailyPlan, DEFAULTS.showDailyPlan),
   };

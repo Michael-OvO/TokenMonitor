@@ -29,6 +29,8 @@ struct Urls {
     openrouter_models: String,
     litellm_prices: String,
     frankfurter_latest: String,
+    claude_announced_resets: String,
+    gemini_announced_resets: String,
     codex_reset_forecast: String,
 }
 
@@ -111,6 +113,15 @@ pub fn litellm_prices_url() -> &'static str {
 
 pub fn frankfurter_latest_url() -> &'static str {
     ops().urls.frankfurter_latest.as_str()
+}
+
+/// Third-party trackers of the early limit resets each vendor announced.
+pub fn claude_announced_resets_url() -> &'static str {
+    ops().urls.claude_announced_resets.as_str()
+}
+
+pub fn gemini_announced_resets_url() -> &'static str {
+    ops().urls.gemini_announced_resets.as_str()
 }
 
 /// Third-party community tracker of OpenAI's unscheduled Codex limit resets.

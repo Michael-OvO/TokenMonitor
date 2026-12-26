@@ -139,6 +139,7 @@ describe("loadSettings", () => {
       rollingPeriods: false,
       codexResetWatch: false,
       dailyQuotaCapPercent: 25,
+      announcedResets: false,
       showProjects: true,
       showDailyPlan: true,
     });
@@ -214,6 +215,7 @@ describe("loadSettings", () => {
       rollingPeriods: false,
       codexResetWatch: false,
       dailyQuotaCapPercent: 25,
+      announcedResets: false,
       showProjects: true,
       showDailyPlan: true,
     });

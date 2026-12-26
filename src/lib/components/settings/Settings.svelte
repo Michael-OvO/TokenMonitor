@@ -164,6 +164,7 @@
   let otelStatus = $state<ClaudeOtelStatus | null>(null);
   let otelSetup = $state<ClaudeOtelSetupState | null>(null);
   let otelExpanded = $state(false);
+  let announcedResetsExpanded = $state(false);
   let resetWatchExpanded = $state(false);
   let otelScriptsExpanded = $state(false);
   let otelBusy = $state(false);
@@ -969,6 +970,32 @@
               <pre class="otel-snippet">{otelSnippet}</pre>
               <button type="button" class="btn secondary-btn" onclick={copyOtelSnippet}>{otelCopied ? $tr.common.copied : $tr.common.copy}</button>
             </SettingsDisclosure>
+          </div>
+        </SettingsDisclosure>
+        <CollapsibleRow label={$tr.settings.announcedResets} open={announcedResetsExpanded} onToggle={() => (announcedResetsExpanded = !announcedResetsExpanded)}>
+          {#snippet icon()}
+            <svg class="cursor-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+              <path d="M3 3v5h5"></path>
+            </svg>
+          {/snippet}
+          {#snippet right()}
+            <span class="status status-{current.announcedResets ? 'ok' : 'neutral'}">
+            <span class="status-dot"></span>{current.announcedResets ? $tr.permissions.status.on : $tr.permissions.status.off}
+            </span>
+          {/snippet}
+        </CollapsibleRow>
+        <SettingsDisclosure open={announcedResetsExpanded}>
+          <div class="cursor-section">
+            <div class="hint" style="margin-top: 0;">{$tr.settings.announcedResetsHint}</div>
+            <div class="row reset-watch-switch">
+              <span class="label">{$tr.permissions.status.enabled}</span>
+              <ToggleSwitch
+                label={$tr.settings.announcedResets}
+                checked={current.announcedResets}
+                onChange={(checked) => updateSetting("announcedResets", checked)}
+              />
+            </div>
           </div>
         </SettingsDisclosure>
         <CollapsibleRow label={$tr.settings.codexResetWatch} open={resetWatchExpanded} onToggle={() => (resetWatchExpanded = !resetWatchExpanded)}>

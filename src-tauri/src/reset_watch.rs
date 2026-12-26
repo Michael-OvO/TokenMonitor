@@ -1,9 +1,9 @@
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
-const CACHE_TTL: Duration = Duration::from_secs(10 * 60);
+pub(crate) const CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 const MAX_AGE_MINUTES: i64 = 30;
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -57,7 +57,11 @@ fn retry_delay(header: Option<&str>, now: DateTime<Utc>) -> Duration {
     Duration::from_secs(seconds.unwrap_or_default()).max(CACHE_TTL)
 }
 
-async fn fetch(url: &str) -> Result<(Option<ResetWatch>, Duration), String> {
+/// GET a tracker's JSON, with how long to keep the answer: none and the
+/// server's Retry-After on a 429, else [`CACHE_TTL`].
+pub(crate) async fn get_json<T: DeserializeOwned>(
+    url: &str,
+) -> Result<(Option<T>, Duration), String> {
     let client = reqwest::Client::builder()
         .timeout(TIMEOUT)
         .user_agent(concat!(
@@ -82,13 +86,21 @@ async fn fetch(url: &str) -> Result<(Option<ResetWatch>, Duration), String> {
         );
         return Ok((None, delay));
     }
-    let forecast: ForecastResponse = response
+    let body = response
         .error_for_status()
         .map_err(|error| error.to_string())?
         .json()
         .await
         .map_err(|error| error.to_string())?;
-    Ok((active_forecast(forecast, Utc::now()), CACHE_TTL))
+    Ok((Some(body), CACHE_TTL))
+}
+
+async fn fetch(url: &str) -> Result<(Option<ResetWatch>, Duration), String> {
+    let (raw, keep_for) = get_json::<ForecastResponse>(url).await?;
+    Ok((
+        raw.and_then(|raw| active_forecast(raw, Utc::now())),
+        keep_for,
+    ))
 }
 
 struct CachedForecast {

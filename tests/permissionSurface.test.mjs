@@ -34,6 +34,21 @@ describe("native permission surface", () => {
     expect(flatPermissions.some((permission) => permission.startsWith("notification:"))).toBe(false);
   });
 
+  it("may open every tracker link the limit bars show", () => {
+    const { permissions } = JSON.parse(readRepoFile("src-tauri/capabilities/default.json"));
+    const allowed = permissions
+      .find((permission) => permission.identifier === "opener:allow-open-url")
+      .allow.map(({ url }) => url);
+    const covers = (pattern, url) =>
+      pattern.endsWith("*") ? url.startsWith(pattern.replace(/\*+$/, "")) : pattern === url;
+
+    const bars = readRepoFile("src/lib/components/UsageBars.svelte");
+    const links = [...new Set(bars.match(/https:\/\/[^"'\s)]+/g))];
+    expect(links.length).toBeGreaterThanOrEqual(3);
+    // A link outside the list fails silently: openUrl rejects and nothing opens.
+    expect(links.filter((url) => !allowed.some((pattern) => covers(pattern, url)))).toEqual([]);
+  });
+
   it("keeps updater checks on the in-app banner path instead of OS notifications", () => {
     const scheduler = readRepoFile("src-tauri/src/updater/scheduler.rs");
 

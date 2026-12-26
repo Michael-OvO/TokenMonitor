@@ -15,7 +15,7 @@
     rateLimitWindowResetLabel,
     resetTimelineLayout,
   } from "../views/rateLimits.js";
-  import type { CreditsInfo, PlanBudget, ProviderRateLimits, RateLimitWindow, ResetWatch } from "../types/index.js";
+  import type { AnnouncedReset, CreditsInfo, PlanBudget, ProviderRateLimits, RateLimitWindow, ResetWatch } from "../types/index.js";
   import { settings } from "../stores/settings.js";
   import { invoke } from "@tauri-apps/api/core";
   import { openUrl } from "@tauri-apps/plugin-opener";
@@ -100,6 +100,35 @@
   function resetWatchTitle(w: ResetWatch): string {
     const observed = new Date(w.observedAt).toLocaleString($tr.time.intlLocale);
     return $tr.rateLimits.resetForecastTitle(w.resetChance24hPercent, w.resetChance48hPercent, observed, w.confidence);
+  }
+
+  // The last reset the vendor announced: why a meter may be back at zero early.
+  const RESET_TRACKERS: Record<string, { name: string; url: string }> = {
+    claude: { name: "Claude Reset", url: "https://claude-reset.com/?ref=gh-tokenmonitor" },
+    gemini: { name: "Gemini Resets", url: "https://gemini-resets.com/?ref=gh-tokenmonitor" },
+  };
+  let resetTracker = $derived($settings.announcedResets ? RESET_TRACKERS[rateLimits.provider] : undefined);
+  let announcedReset = $state<AnnouncedReset | null>(null);
+  $effect(() => {
+    const provider = rateLimits.provider;
+    void refreshTick;
+    if (!resetTracker) {
+      announcedReset = null;
+      return;
+    }
+    if (!$popoverVisible) return;
+    let cancelled = false;
+    invoke<AnnouncedReset | null>("get_announced_reset", { provider })
+      .then((reset) => { if (!cancelled) announcedReset = reset; })
+      .catch(() => { if (!cancelled) announcedReset = null; });
+    return () => { cancelled = true; };
+  });
+
+  function announcedResetLabel(reset: AnnouncedReset): string {
+    const at = new Date(reset.claimBy ?? reset.announcedAt).toLocaleString($tr.time.intlLocale, {
+      month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+    });
+    return reset.claimBy ? $tr.rateLimits.resetToClaim(at) : $tr.rateLimits.resetAnnounced(at);
   }
 
   function budgetFor(w: RateLimitWindow): PlanBudget | undefined {
@@ -323,6 +352,14 @@
     <div class="ub-watch" title={resetWatchTitle(currentResetWatch)}>
       <span>{$tr.rateLimits.resetForecast(currentResetWatch.resetChance24hPercent, currentResetWatch.resetChance48hPercent, currentResetWatch.confidence)}</span>
       <a href="https://codex-reset.com/" onclick={(event) => { event.preventDefault(); void openUrl("https://codex-reset.com/").catch(() => {}); }}>{$tr.rateLimits.resetForecastSource}</a>
+    </div>
+  {/if}
+
+  {#if resetTracker && announcedReset}
+    {@const { name, url } = resetTracker}
+    <div class="ub-watch" title={$tr.rateLimits.announcedResetTitle(name)}>
+      <span>{announcedResetLabel(announcedReset)}</span>
+      <a href={url} onclick={(event) => { event.preventDefault(); void openUrl(url).catch(() => {}); }}>{name}</a>
     </div>
   {/if}
 

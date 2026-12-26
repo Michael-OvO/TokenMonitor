@@ -134,6 +134,7 @@ export interface Messages {
     claudeOtel: PermissionCopy;
     loginItem: PermissionCopy;
     sshConfig: PermissionCopy;
+    announcedResets: PermissionCopy;
     codexResetWatch: PermissionCopy;
     updates: PermissionCopy;
     /** Paths with a note; the path part must stay exactly as written. */
@@ -279,6 +280,8 @@ export interface Messages {
     scriptsIsolateHintBefore: string;
     scriptsIsolateHintMiddle: string;
     scriptsIsolateHintAfter: string;
+    announcedResets: string;
+    announcedResetsHint: string;
     codexResetWatch: string;
     codexResetWatchHint: string;
 
@@ -529,6 +532,9 @@ export interface Messages {
     signInToClaude: string;
     waitingForBrowser: string;
     signInTitle: string;
+    resetAnnounced: (at: string) => string;
+    resetToClaim: (by: string) => string;
+    announcedResetTitle: (tracker: string) => string;
     resetForecast: (p24: number, p48: number, confidence: string) => string;
     resetForecastSource: string;
     resetForecastTitle: (p24: number, p48: number, observed: string, confidence: string) => string;
