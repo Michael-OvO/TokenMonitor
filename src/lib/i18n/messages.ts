@@ -281,6 +281,8 @@ export interface Messages {
     scriptsIsolateHintAfter: string;
     codexResetWatch: string;
     codexResetWatchHint: string;
+    codexResetDot: string;
+    codexResetDotHint: string;
 
     // System
     system: string;

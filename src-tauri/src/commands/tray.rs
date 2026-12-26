@@ -380,6 +380,7 @@ fn apply_tray_presentation(
     let beside_text = cfg!(target_os = "macos") && !title.is_empty();
     let scene = should_update_tray_icon(config, utilization).then(|| {
         crate::tray::scene::TrayScene::new(config, utilization, update_available, beside_text)
+            .with_reset_dot(crate::reset_dot::current())
     });
     crate::tray::present::present(app, title, scene);
 }
