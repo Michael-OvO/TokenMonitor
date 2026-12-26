@@ -544,7 +544,7 @@ pub async fn get_single_device_usage(
             });
         }
         let loaded = parser.load_entries_cached(&provider, Some(since));
-        for entry in &loaded.entries {
+        for entry in loaded.entries.iter() {
             if !bounds.contains_timestamp(entry.timestamp) {
                 continue;
             }

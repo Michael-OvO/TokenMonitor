@@ -94,7 +94,9 @@ weekly) followed by Gemini CLI's per-model windows; the tray shows the first. Th
 official 5h reset window from cached rate limits, or a rolling five hours when none is cached. Completed hours
 are persisted to the usage archive so history survives log deletion. Quiet Claude and Codex logs' parses
 are kept between launches in `<app data>/parse-store.sqlite` (`usage/parse_store.rs`), keyed by path, size and
-mtime (bump `FORMAT_VERSION` when a parser's output changes), so a launch re-reads only logs written since. Models missing from the static pricing
+mtime (bump `FORMAT_VERSION` when a parser's output changes), so a launch re-reads only logs written since. While
+the app runs, a quiet log's rows leave memory once a merge has taken them in and are read back from that store when
+another view needs them; a log being written is read on from where the last read stopped (`usage/append_cache.rs`). Models missing from the static pricing
 table (`usage/pricing.rs`, bump `PRICING_VERSION` when editing) resolve via LiteLLM/OpenRouter with 24h TTL.
 
 Refresh: `refresh.rs` owns all periodic work. Each refresh (launch, then every aligned interval tick) runs its

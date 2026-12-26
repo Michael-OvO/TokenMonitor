@@ -257,7 +257,7 @@ fn workload(log: Log, initial: usize, step: usize, batches: usize, content_bytes
         assert_eq!(actual.entries.len(), count, "{log:?} stage {stage}");
         assert_eq!(expected.entries.len(), count);
         assert!(actual.change_events.is_empty() && expected.change_events.is_empty());
-        for (a, b) in actual.entries.iter().zip(&expected.entries) {
+        for (a, b) in actual.entries.iter().zip(expected.entries.iter()) {
             check_entry(a, b);
         }
         let a = parser.get_daily(id.as_str(), "");
@@ -291,4 +291,107 @@ fn growing_log_benchmark() {
             workload(log, 2048, 32, 9, bytes);
         }
     }
+}
+
+/// The refresh loop's reads against this machine's own logs (never written),
+/// with what the caches hold after them. `TM_BENCH_STORE` is a *copy* of the
+/// app's `parse-store.sqlite`; without one the launch parses everything.
+#[test]
+#[ignore = "reads this machine's logs"]
+fn live_logs_benchmark() {
+    let Ok(store) = std::env::var("TM_BENCH_STORE") else {
+        return;
+    };
+    let parser = UsageParser::new();
+    parser.set_parse_store(Path::new(&store));
+    let today = chrono::Local::now().date_naive();
+    let ids = ["claude", "codex", "cursor", "kimi", "gemini"];
+    let inventory = |label: &str| {
+        let row = std::mem::size_of::<ParsedEntry>();
+        let files = parser.file_cache.lock().unwrap();
+        let file_rows: usize = files
+            .values()
+            .flat_map(|f| &f.entries)
+            .map(|r| r.len())
+            .sum();
+        let merged: Vec<_> = parser
+            .merge_states
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|((id, since), s)| format!("{}:{since:?}={}", id.as_str(), s.entries.len()))
+            .collect();
+        let loads: Vec<_> = parser
+            .entries_cache
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(key, (_, l))| format!("{key}={}", l.entries.len()))
+            .collect();
+        let footprint = std::process::Command::new("footprint")
+            .arg(std::process::id().to_string())
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        let footprint = footprint
+            .lines()
+            .find(|l| l.contains("Footprint:"))
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        eprintln!("{label}: row={row}B files={} file_rows={file_rows}\n  merged {merged:?}\n  loads {loads:?}\n  {footprint}", files.len());
+    };
+    let time = |label: &str, f: &dyn Fn()| {
+        let t = Instant::now();
+        f();
+        eprintln!("  {label}: {:.0} ms", t.elapsed().as_secs_f64() * 1000.);
+    };
+    let budget_since = chrono::Local::now() - chrono::Duration::days(14);
+    time("launch day", &|| {
+        for id in ids {
+            parser.load_entry_parts(id, Some(today));
+        }
+    });
+    time("launch budget", &|| {
+        parser.priced_entries_since("claude", budget_since);
+        parser.priced_entries_since("codex", budget_since);
+    });
+    inventory("after launch");
+    let cycles = |n: usize| {
+        for _ in 0..n {
+            std::thread::sleep(Duration::from_secs(6));
+            let t = Instant::now();
+            // As the refresh's sample does, at its own idle limit.
+            parser.evict_idle_entries(Duration::from_secs(600));
+            let changes = parser.sweep(false);
+            let sweep = t.elapsed();
+            let t = Instant::now();
+            for id in ids {
+                parser.load_entry_parts(id, Some(today));
+            }
+            let day = t.elapsed();
+            let t = Instant::now();
+            parser.priced_entries_since("claude", budget_since);
+            parser.priced_entries_since("codex", budget_since);
+            eprintln!(
+                "  cycle changed={} sweep={sweep:.0?} day={day:.0?} budget={:.0?}",
+                changes != super::LogChanges::None,
+                t.elapsed()
+            );
+        }
+    };
+    cycles(7);
+    let year = today - chrono::Duration::days(365);
+    time("open year", &|| {
+        parser.load_entry_parts("all", Some(year));
+    });
+    inventory("after year");
+    cycles(3);
+    time("year again", &|| {
+        parser.load_entry_parts("all", Some(year));
+    });
+    std::thread::sleep(Duration::from_secs(5));
+    parser.evict_idle_entries(Duration::from_secs(5));
+    cycles(2);
+    inventory("hidden again");
 }

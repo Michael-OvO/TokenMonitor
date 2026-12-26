@@ -10,6 +10,7 @@
 
 use crate::commands::AppState;
 use crate::models::RateLimitsPayload;
+use crate::usage::append_cache::ResumePoint;
 use crate::usage::parser::UsageParser;
 use chrono::{DateTime, Duration, Local, Utc};
 use serde::{Deserialize, Serialize};
@@ -757,6 +758,9 @@ struct CodexLog {
     history_complete: bool,
     /// The last reading whole, with when it was logged.
     last: Option<(DateTime<Utc>, serde_json::Value)>,
+    /// Where a history read stopped, after the last whole line, and how many
+    /// of `samples` came before that.
+    resume: Option<(ResumePoint, usize)>,
 }
 
 /// Per log path, reused while the log's length and mtime hold.
@@ -795,7 +799,14 @@ fn load_codex_logs(dir: &Path, since: DateTime<Utc>, need_history: bool) -> Vec<
             }) {
                 return Some(log.clone());
             }
-            let log = Arc::new(read_codex_log(&path, meta.len(), modified, need_history)?);
+            let before = cache.remove(&path);
+            let log = Arc::new(read_codex_log(
+                &path,
+                meta.len(),
+                modified,
+                need_history,
+                before,
+            )?);
             cache.insert(path, log.clone());
             Some(log)
         })
@@ -821,14 +832,16 @@ fn read_codex_log(
     len: u64,
     modified: SystemTime,
     need_history: bool,
+    before: Option<Arc<CodexLog>>,
 ) -> Option<CodexLog> {
-    let file = fs::File::open(path).ok()?;
+    let mut file = fs::File::open(path).ok()?;
     let mut log = CodexLog {
         len,
         modified,
         history_complete: need_history,
         samples: Vec::new(),
         last: None,
+        resume: None,
     };
     let parse = |line: &str| {
         if !line.contains("rate_limits") {
@@ -838,26 +851,47 @@ fn read_codex_log(
     };
     if !need_history {
         log.last = crate::usage::jsonl::last_matching(file, parse).ok()?;
+        // The history read before still stands: the next one resumes there.
+        if let Some(before) = before.and_then(Arc::into_inner) {
+            log.samples = before.samples;
+            log.resume = before.resume;
+        }
         return Some(log);
     }
+    let mut after = None;
+    if let Some(before) = before.and_then(Arc::into_inner) {
+        if let Some((point, settled)) = before.resume {
+            if point.resume(&mut file).ok()? {
+                log.samples = before.samples;
+                log.samples.truncate(settled);
+                log.last = before.last;
+                after = Some(point);
+            }
+        }
+    }
+    let mut offset = after.as_ref().map_or(0, ResumePoint::offset);
+    let mut settled = log.samples.len();
     let mut reader = BufReader::new(file);
-    let mut line = String::new();
+    let mut line = Vec::new();
     loop {
         line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) => break,
-            Ok(_) => {}
-            // A malformed line must not hide a later valid reading when a
-            // latest-only cache entry is upgraded to history.
-            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => continue,
-            Err(_) => return None,
+        if reader.read_until(b'\n', &mut line).ok()? == 0 {
+            break;
         }
-        let Some((t, rl)) = parse(&line) else {
-            continue;
-        };
-        log.samples.extend(codex_samples(t, &rl));
-        log.last = Some((t, rl));
+        // A malformed line must not hide a later valid reading when a
+        // latest-only cache entry is upgraded to history.
+        if let Some((t, rl)) = std::str::from_utf8(&line).ok().and_then(parse) {
+            log.samples.extend(codex_samples(t, &rl));
+            log.last = Some((t, rl));
+        }
+        if line.last() == Some(&b'\n') {
+            offset += line.len() as u64;
+            settled = log.samples.len();
+        }
     }
+    log.resume = ResumePoint::at(reader.get_mut(), offset, after.as_ref())
+        .ok()
+        .map(|point| (point, settled));
     Some(log)
 }
 
@@ -1480,6 +1514,41 @@ mod tests {
     }
 
     #[test]
+    fn a_growing_codex_log_is_read_on_from_its_last_whole_line() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        let line = |used: f64| {
+            serde_json::json!({
+                "timestamp": Utc::now().to_rfc3339(),
+                "payload": {"type": "token_count", "rate_limits": {
+                    "limit_id": "codex",
+                    "primary": {"used_percent": used, "window_minutes": 300, "resets_at": 1789174877}
+                }}
+            })
+            .to_string()
+        };
+        let since = Utc::now() - Duration::days(1);
+        let read = |text: String| -> Vec<f64> {
+            fs::write(&path, text).unwrap();
+            let logs = codex_logs(dir.path(), since);
+            logs[0].samples.iter().map(|s| s.u).collect()
+        };
+        let (one, two, three) = (line(1.0), line(2.0), line(3.0));
+        assert_eq!(read(format!("{one}\n{two}")), [1.0, 2.0]);
+        // The unended line is read again, not counted twice.
+        assert_eq!(read(format!("{one}\n{two}\n{three}\n")), [1.0, 2.0, 3.0]);
+        // A latest-only read in between keeps the history.
+        fs::write(&path, format!("{one}\n{two}\n{three}\n{one}\n")).unwrap();
+        assert!(latest_codex_reading(dir.path(), since).is_some());
+        assert_eq!(codex_logs(dir.path(), since)[0].samples.len(), 4);
+        // Rewritten and longer: from the start.
+        assert_eq!(
+            read(format!("{three}\n\n{two}\n{three}\n{one}\n{two}\n")),
+            [3.0, 2.0, 3.0, 1.0, 2.0]
+        );
+    }
+
+    #[test]
     fn a_codex_log_is_read_again_only_once_it_changes() {
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("rollout.jsonl");
@@ -1536,7 +1605,7 @@ mod tests {
         file.flush().unwrap();
         let meta = fs::metadata(&path).unwrap();
         let read =
-            |full| read_codex_log(&path, meta.len(), meta.modified().unwrap(), full).unwrap();
+            |full| read_codex_log(&path, meta.len(), meta.modified().unwrap(), full, None).unwrap();
         let expected = read(true).last.expect("fixture contains meter readings");
         assert_eq!(read(false).last, Some(expected));
         let mut times = [Vec::new(), Vec::new()];

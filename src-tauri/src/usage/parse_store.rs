@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use chrono::{DateTime, Local};
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::parser::{Interner, ParsedEntry};
+use super::parser::ParsedEntry;
 use crate::stats::change::{ChangeEventKind, FileCategory, ParsedChangeEvent};
 use crate::stats::project::SessionMeta;
 use crate::stats::subagent::AgentScope;
@@ -445,12 +445,12 @@ impl<'a> Reader<'a> {
 /// A store body back as rows and change events; `None` if it is damaged.
 pub(crate) fn decode(body: &[u8]) -> Option<StoredParse> {
     let mut r = Reader { bytes: body, at: 0 };
-    let mut interned = Interner::default();
     let n = r.u()? as usize;
     let mut strings: Vec<Arc<str>> = Vec::with_capacity(n.min(body.len()));
     for _ in 0..n {
         let len = r.u()? as usize;
-        strings.push(interned.get(r.str(len)?));
+        // The table holds each string once.
+        strings.push(r.str(len)?.into());
     }
     let string = |i: u64| strings.get(i as usize).cloned();
     let n = r.u()? as usize;
