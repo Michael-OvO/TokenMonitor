@@ -81,6 +81,7 @@ function makeSettings(overrides: Partial<Settings> = {}): Settings {
     announcedResets: false,
     showProjects: true,
     showDailyPlan: true,
+    celebratedResets: {},
     ...overrides,
   };
 }

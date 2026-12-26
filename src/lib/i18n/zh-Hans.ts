@@ -188,12 +188,12 @@ export const zhHans = {
     },
     announcedResets: {
       title: "重置公告",
-      why: "从 claude-reset.com 和 gemini-resets.com 两个第三方网站读取 Anthropic 或 Google 最近一次公布的提前重置，显示在对应限额上方，并附来源链接。",
-      requestCopy: "默认关闭，需在设置中开启。仅在弹窗显示对应限额时请求，每个网站最多每10分钟发起一次 GET 请求；请求会标明来自 TokenMonitor，但不发送任何账号或用量数据。",
+      why: "从 claude-reset.com 和 gemini-resets.com 两个第三方网站读取 Anthropic 或 Google 最近一次公布的提前重置，显示在对应限额上方，并附来源链接。有新的重置时撒花通告一次。",
+      requestCopy: "默认关闭，需在设置中开启。仅在弹窗显示期间请求，每个网站最多每10分钟发起一次 GET 请求；请求会标明来自 TokenMonitor，但不发送任何账号或用量数据。",
     },
     codexResetWatch: {
       title: "Codex 重置预测",
-      why: "读取 codex-reset.com 提供的第三方24小时/48小时重置预测，显示其概率和来源，并据此调整 Codex 每日建议用量。预测不可用或过期时使用常规计划。",
+      why: "读取 codex-reset.com 提供的第三方24小时/48小时重置预测，显示其概率和来源，并据此调整 Codex 每日建议用量。有新的重置时撒花通告一次。预测不可用或过期时使用常规计划。",
       requestCopy: "默认关闭，需在设置中开启。弹窗显示期间最多每10分钟发起一次 GET 请求；请求会标明来自 TokenMonitor，但不发送任何账号或用量数据。",
     },
     updates: {
@@ -345,10 +345,10 @@ export const zhHans = {
     scriptsIsolateHintAfter: "，请改为向子进程传入以下环境变量：",
     announcedResets: "重置公告",
     announcedResetsHint:
-      "在 Claude 和 Gemini 限额上方显示 Anthropic 或 Google 最近一次公布的提前重置，保留7天，需领取的则显示到领取截止。数据来自 claude-reset.com 和 gemini-resets.com，显示时最多每10分钟检查一次；不上传任何用量或账号数据。",
+      "在 Claude 和 Gemini 限额上方显示 Anthropic 或 Google 最近一次公布的提前重置，保留7天，需领取的则显示到领取截止；有新的重置时撒花通告一次。数据来自 claude-reset.com 和 gemini-resets.com，显示时最多每10分钟检查一次；不上传任何用量或账号数据。",
     codexResetWatch: "Codex 重置预测",
     codexResetWatchHint:
-      "参考 codex-reset.com 的24小时/48小时重置预测调整 Codex 每日建议用量（显示时最多每10分钟检查一次，预测不可用或过期时回退至常规计划；仅社区估算，不上传任何用量或账号数据）。",
+      "参考 codex-reset.com 的24小时/48小时重置预测调整 Codex 每日建议用量，有新的重置时撒花通告一次（显示时最多每10分钟检查一次，预测不可用或过期时回退至常规计划；仅社区估算，不上传任何用量或账号数据）。",
 
     // System
     system: "系统",
@@ -584,6 +584,10 @@ export const zhHans = {
     resetAnnounced: (at) => ["已重置", at],
     resetToClaim: (by) => ["重置待领取", `截止 ${by}`],
     announcedResetTitle: (tracker) => `厂商最近一次公布的提前重置，由第三方网站 ${tracker} 整理，不一定适用于所有套餐。`,
+    newReset: (provider) => `${provider} 限额已重置`,
+    newResetToClaim: (provider) => `${provider} 有一次重置待领取`,
+    newResetClaimBy: (by) => `领取截止 ${by}`,
+    newResetDismiss: "关闭",
     resetForecast: (p24, p48) => ["重置概率", `24小时 ${p24}%`, `48小时 ${p48}%`],
     resetForecastTitle: (p24, p48, observed, confidence) =>
       `社区重置预测：自 ${observed} 起24小时内 ${p24}%，48小时内 ${p48}%。可信度：${zhConfidence(confidence)}。这是估计，不是官方公告。每日建议会参考这项预测；预测不可用或已过期时按常规计划。`,

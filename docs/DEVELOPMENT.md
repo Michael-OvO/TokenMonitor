@@ -155,7 +155,10 @@ Anthropic or Google announced above the Claude and Gemini limits, from
 `claude-reset.com` and `gemini-resets.com` (`/api/v1/status`, CC BY 4.0: keep the
 source link). It shares Reset Watch's client, 10-minute cache time and Retry-After
 handling. A reset shows for 7 days, a `banked` one until `usable_until`. It feeds no
-plan. Links the popover opens must be listed in `src-tauri/capabilities/default.json`.
+plan. A reset announced in the last 48 hours, or still to be claimed, is celebrated once
+(`ResetCelebration.svelte`): a card with confetti the first time the popover opens after
+it, on any tab. Codex's comes from the forecast's `last_reset_at` when Reset Watch is on.
+`celebratedResets` in the settings holds the last one per provider. Links the popover opens must be listed in `src-tauri/capabilities/default.json`.
 
 Codex Reset Watch is an opt-in forecast used by the popover's daily plan. It reads
 `https://codex-reset.com/api/forecast` with an identifying User-Agent, caches requests

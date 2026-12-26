@@ -89,8 +89,8 @@ async fn latest(url: &str, cache: &Cache) -> Option<AnnouncedReset> {
     reset.is_current(Utc::now()).then_some(reset)
 }
 
-/// The last announced reset of `provider` ("claude" or "gemini"), while it is
-/// worth showing. Asked by the popover only with the setting on.
+/// The last announced reset of `provider`, while it is worth showing. Asked by
+/// the popover only with the setting on. Codex's comes with its forecast.
 #[tauri::command]
 pub async fn get_announced_reset(provider: String) -> Option<AnnouncedReset> {
     static CLAUDE: Cache = Mutex::const_new(None);
@@ -98,6 +98,13 @@ pub async fn get_announced_reset(provider: String) -> Option<AnnouncedReset> {
     match provider.as_str() {
         "claude" => latest(crate::ops::claude_announced_resets_url(), &CLAUDE).await,
         "gemini" => latest(crate::ops::gemini_announced_resets_url(), &GEMINI).await,
+        "codex" => {
+            let reset = AnnouncedReset {
+                announced_at: crate::reset_watch::last_codex_reset().await?,
+                claim_by: None,
+            };
+            reset.is_current(Utc::now()).then_some(reset)
+        }
         _ => None,
     }
 }

@@ -535,6 +535,10 @@ export interface Messages {
     resetAnnounced: (at: string) => string[];
     resetToClaim: (by: string) => string[];
     announcedResetTitle: (tracker: string) => string;
+    newReset: (provider: string) => string;
+    newResetToClaim: (provider: string) => string;
+    newResetClaimBy: (by: string) => string;
+    newResetDismiss: string;
     /** Reset badges: the kind of reset, then its facts. */
     resetForecast: (p24: number, p48: number) => string[];
     resetForecastTitle: (p24: number, p48: number, observed: string, confidence: string) => string;

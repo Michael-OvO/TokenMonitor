@@ -22,6 +22,7 @@ struct ForecastResponse {
     probabilities: Probabilities,
     confidence: String,
     updated_at: String,
+    last_reset_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -95,8 +96,24 @@ pub(crate) async fn get_json<T: DeserializeOwned>(
     Ok((Some(body), CACHE_TTL))
 }
 
+/// When the tracker last saw a Codex reset, from its latest answer. Kept apart
+/// from the forecast: it stays true when the probabilities expire.
+static LAST_RESET: std::sync::Mutex<Option<DateTime<Utc>>> = std::sync::Mutex::new(None);
+
+pub(crate) async fn last_codex_reset() -> Option<DateTime<Utc>> {
+    get_codex_reset_watch().await;
+    *LAST_RESET.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn last_reset(raw: &ForecastResponse) -> Option<DateTime<Utc>> {
+    raw.last_reset_at.as_deref()?.parse().ok()
+}
+
 async fn fetch(url: &str) -> Result<(Option<ResetWatch>, Duration), String> {
     let (raw, keep_for) = get_json::<ForecastResponse>(url).await?;
+    if let Some(raw) = &raw {
+        *LAST_RESET.lock().unwrap_or_else(|e| e.into_inner()) = last_reset(raw);
+    }
     Ok((
         raw.and_then(|raw| active_forecast(raw, Utc::now())),
         keep_for,
@@ -164,6 +181,24 @@ mod tests {
         let json = serde_json::to_value(forecast).unwrap();
         assert_eq!(json["resetChance24hPercent"], 22);
         assert_eq!(json["resetChance48hPercent"], 39);
+    }
+
+    #[test]
+    fn the_last_reset_outlives_the_forecast_and_a_bad_one_does_not_break_it() {
+        let read = |last_reset_at: serde_json::Value| {
+            let mut raw = forecast();
+            raw["updated_at"] = "2026-10-20T00:00:00Z".into();
+            raw["last_reset_at"] = last_reset_at;
+            assert!(parse(raw.clone()).is_none(), "the forecast expired");
+            last_reset(&serde_json::from_value(raw).unwrap())
+        };
+        assert_eq!(
+            read("2026-10-19T22:49:12.000Z".into()),
+            Some("2026-10-19T22:49:12Z".parse().unwrap())
+        );
+        assert_eq!(read("soon".into()), None);
+        assert_eq!(read(serde_json::Value::Null), None);
+        assert!(serde_json::from_value::<ForecastResponse>(forecast()).is_ok());
     }
 
     #[test]

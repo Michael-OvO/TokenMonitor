@@ -128,12 +128,12 @@ export const en = {
     },
     announcedResets: {
       title: "Announced resets",
-      why: "Reads the last early limit reset Anthropic or Google announced from claude-reset.com and gemini-resets.com, two third-party trackers, and shows it above that provider's limits with a link to its source.",
-      requestCopy: "Off until you turn it on in Settings. At most one GET per site every 10 minutes, only while the popover shows that provider's limits; identifies TokenMonitor but sends no account or usage data.",
+      why: "Reads the last early limit reset Anthropic or Google announced from claude-reset.com and gemini-resets.com, two third-party trackers, and shows it above that provider's limits with a link to its source. A new one is announced once with confetti.",
+      requestCopy: "Off until you turn it on in Settings. At most one GET per site every 10 minutes, only while the popover is shown; identifies TokenMonitor but sends no account or usage data.",
     },
     codexResetWatch: {
       title: "Codex reset watch",
-      why: "Reads codex-reset.com's third-party 24h/48h reset forecast, shows its probabilities and source, and adjusts Codex daily recommendations. Unavailable or expired forecasts use the normal plan.",
+      why: "Reads codex-reset.com's third-party 24h/48h reset forecast, shows its probabilities and source, and adjusts Codex daily recommendations. A new reset is announced once with confetti. Unavailable or expired forecasts use the normal plan.",
       requestCopy: "Off until you turn it on in Settings. At most one GET every 10 minutes while the popover is shown; identifies TokenMonitor but sends no account or usage data.",
     },
     updates: {
@@ -285,10 +285,10 @@ export const en = {
     scriptsIsolateHintAfter: ". Pass these variables to their child processes instead:",
     announcedResets: "Announced Resets",
     announcedResetsHint:
-      "Shows the last early limit reset Anthropic or Google announced above the Claude and Gemini limits, for 7 days or until it can no longer be claimed. From claude-reset.com and gemini-resets.com, checked at most every 10 min while shown; no usage or account data is sent.",
+      "Shows the last early limit reset Anthropic or Google announced above the Claude and Gemini limits, for 7 days or until it can no longer be claimed, and celebrates a new one once. From claude-reset.com and gemini-resets.com, checked at most every 10 min while shown; no usage or account data is sent.",
     codexResetWatch: "Codex Reset Watch",
     codexResetWatchHint:
-      "Uses codex-reset.com's 24h/48h reset forecast to adjust Codex daily recommendations. Checks at most every 10 min while shown; unavailable or expired forecasts use the normal plan. Community estimates, not announcements; no usage or account data is sent.",
+      "Uses codex-reset.com's 24h/48h reset forecast to adjust Codex daily recommendations, and celebrates a new reset once. Checks at most every 10 min while shown; unavailable or expired forecasts use the normal plan. Community estimates, not announcements; no usage or account data is sent.",
 
     // System
     system: "System",
@@ -529,6 +529,10 @@ export const en = {
     resetAnnounced: (at) => ["Reset", at],
     resetToClaim: (by) => ["Claim reset", `by ${by}`],
     announcedResetTitle: (tracker) => `The last early limit reset the vendor announced, as tracked by ${tracker}, a third party. It may not apply to every plan.`,
+    newReset: (provider) => `${provider} limits were reset`,
+    newResetToClaim: (provider) => `A ${provider} limit reset is yours to claim`,
+    newResetClaimBy: (by) => `Claim by ${by}`,
+    newResetDismiss: "Dismiss",
     resetForecast: (p24, p48) => ["Reset odds", `24h ${p24}%`, `48h ${p48}%`],
     resetForecastTitle: (p24, p48, observed, confidence) =>
       `Community reset forecast: ${p24}% within 24h, ${p48}% within 48h of ${observed}. Confidence: ${confidence}. An estimate, not an announcement. Daily recommendations account for this forecast; unavailable or expired forecasts use the normal plan.`,

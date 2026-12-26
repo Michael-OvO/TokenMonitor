@@ -42,8 +42,8 @@ describe("native permission surface", () => {
     const covers = (pattern, url) =>
       pattern.endsWith("*") ? url.startsWith(pattern.replace(/\*+$/, "")) : pattern === url;
 
-    const bars = readRepoFile("src/lib/components/UsageBars.svelte");
-    const links = [...new Set(bars.match(/https:\/\/[^"'\s)]+/g))];
+    const trackers = readRepoFile("src/lib/views/resetTrackers.ts");
+    const links = [...new Set(trackers.match(/https:\/\/[^"'\s)]+/g))];
     expect(links.length).toBeGreaterThanOrEqual(3);
     // A link outside the list fails silently: openUrl rejects and nothing opens.
     expect(links.filter((url) => !allowed.some((pattern) => covers(pattern, url)))).toEqual([]);

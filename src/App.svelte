@@ -95,6 +95,7 @@
   import DevicesView from "./lib/components/DevicesView.svelte";
   import SingleDeviceView from "./lib/components/SingleDeviceView.svelte";
   import UpdateBanner from "./lib/components/UpdateBanner.svelte";
+  import ResetCelebration from "./lib/components/ResetCelebration.svelte";
   import PermissionsOnboarding from "./lib/components/PermissionsOnboarding.svelte";
   import type { ChartHoverDetail, HeaderTabs, UsagePeriod, UsageProvider, RateLimitsPayload } from "./lib/types/index.js";
 
@@ -242,6 +243,11 @@
     rateLimitProvidersForScope(backendScope(provider)).filter((candidate) =>
       hasRateLimitWindows(providerPayload(rateLimits, candidate)),
     ),
+  );
+  let resetProviders = $derived(
+    $settings.rateLimitsEnabled
+      ? (["claude", "codex", "gemini"] as const).filter((p) => hasRateLimitWindows(providerPayload(rateLimits, p)))
+      : [],
   );
   // Subscribe to stores
   $effect(() => {
@@ -992,6 +998,9 @@
     style:overflow-y={chartPinH !== null || isScrollLocked || scrollThresholdH < DEFAULT_MAX_WINDOW_HEIGHT ? 'auto' : 'visible'}
   >
       {#if !showSettings}<UpdateBanner />{/if}
+      {#if !showSplash && !showPermissionsOnboarding && !showSettings}
+        <ResetCelebration providers={resetProviders} />
+      {/if}
       {#if showSplash}
         <SplashScreen ready={appReady} onComplete={() => { showSplash = false; tick().then(() => syncSizeAndVerify("splash-complete")); }} />
       {:else if showPermissionsOnboarding}

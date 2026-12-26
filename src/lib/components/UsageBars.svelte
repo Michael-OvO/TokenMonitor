@@ -21,6 +21,7 @@
   import { untrack } from "svelte";
   import { budgetAsks, budgetRange, untrackedLabel, untrackedTitle, windowSpan, windowStart, type BudgetAsk } from "../views/planBudget.js";
   import { activeResetForecast, planToday, startOfLocalDay, type DailyPlan } from "../views/dailyQuota.js";
+  import { RESET_TRACKERS } from "../views/resetTrackers.js";
   import { popoverVisible } from "../visibility.js";
   import { fetchRateLimits } from "../stores/rateLimits.js";
   import ResetBadges from "./ResetBadges.svelte";
@@ -103,11 +104,11 @@
   }
 
   // The last reset the vendor announced: why a meter may be back at zero early.
-  const RESET_TRACKERS: Record<string, { name: string; url: string }> = {
-    claude: { name: "Claude Reset", url: "https://claude-reset.com/?ref=gh-tokenmonitor" },
-    gemini: { name: "Gemini Resets", url: "https://gemini-resets.com/?ref=gh-tokenmonitor" },
-  };
-  let resetTracker = $derived($settings.announcedResets ? RESET_TRACKERS[rateLimits.provider] : undefined);
+  let resetTracker = $derived.by(() => {
+    const { provider } = rateLimits;
+    const tracked = provider === "claude" || provider === "gemini";
+    return $settings.announcedResets && tracked ? RESET_TRACKERS[provider] : undefined;
+  });
   let announcedReset = $state<AnnouncedReset | null>(null);
   $effect(() => {
     const provider = rateLimits.provider;
@@ -352,8 +353,8 @@
   {#if currentResetWatch}
     <ResetBadges
       badges={$tr.rateLimits.resetForecast(currentResetWatch.resetChance24hPercent, currentResetWatch.resetChance48hPercent)}
-      source="codex-reset.com"
-      url="https://codex-reset.com/"
+      source={RESET_TRACKERS.codex.name}
+      url={RESET_TRACKERS.codex.url}
       title={resetWatchTitle(currentResetWatch)}
     />
   {/if}

@@ -63,6 +63,7 @@ function settings(overrides: Partial<Settings> = {}): Settings {
     codexResetWatch: false,
     dailyQuotaCapPercent: 25,
     announcedResets: false,
+      celebratedResets: {},
     showProjects: true,
     showDailyPlan: true,
     ...overrides,
