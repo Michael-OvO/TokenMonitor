@@ -1,63 +1,58 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { advance, burst, CONFETTI_SECONDS, draw, inPlay } from "../views/confetti.js";
 
-  // One shower of confetti over the whole popover. It takes no clicks, removes
+  // One burst of confetti over the whole popover. It takes no clicks, removes
   // itself, and does not play with reduced motion.
-  const COLORS = ["#D97757", "#E8B06F", "#7FB285", "#6C9BD2", "#B58BC9"];
-  const PIECES = 48;
-  const LONGEST_MS = 3200;
+  const PIECES = 90;
 
   let playing = $state(!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
-  const between = (min: number, max: number) => min + Math.random() * (max - min);
-  const pieces = Array.from({ length: PIECES }, (_, i) => {
-    const round = i % 4 === 0;
-    const width = between(4, 6);
-    return [
-      `left: ${between(0, 100)}%`,
-      `width: ${width}px`,
-      `height: ${round ? width : between(7, 11)}px`,
-      `border-radius: ${round ? "50%" : "1px"}`,
-      `background: ${COLORS[i % COLORS.length]}`,
-      `--drift: ${between(-50, 50)}px`,
-      `--turn: ${between(-540, 540)}deg`,
-      `--tilt: ${between(360, 1080)}deg`,
-      `animation-duration: ${between(1700, 2600)}ms`,
-      `animation-delay: ${between(0, 500)}ms`,
-    ].join("; ");
-  });
+  let canvas = $state<HTMLCanvasElement>();
 
   onMount(() => {
-    const timer = setTimeout(() => { playing = false; }, LONGEST_MS);
-    return () => clearTimeout(timer);
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) {
+      playing = false;
+      return;
+    }
+    const target = canvas;
+    const pieces = burst(target.clientWidth, target.clientHeight, PIECES);
+    let started: number | null = null;
+    let last = 0;
+    let frame = requestAnimationFrame(function paint(now) {
+      started ??= last = now;
+      const elapsed = (now - started) / 1000;
+      // The popover resizes as the card arrives: follow it, or pieces stretch.
+      const { clientWidth: width, clientHeight: height } = target;
+      const scale = window.devicePixelRatio || 1;
+      const [w, h] = [Math.round(width * scale), Math.round(height * scale)];
+      if (target.width !== w || target.height !== h) {
+        target.width = w;
+        target.height = h;
+      }
+      advance(pieces, (now - last) / 1000);
+      last = now;
+      ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      draw(ctx, pieces, elapsed);
+      if (elapsed < CONFETTI_SECONDS && inPlay(pieces, height)) frame = requestAnimationFrame(paint);
+      else playing = false;
+    });
+    return () => cancelAnimationFrame(frame);
   });
 </script>
 
 {#if playing}
-  <div class="confetti" aria-hidden="true">
-    {#each pieces as style, i (i)}<span {style}></span>{/each}
-  </div>
+  <canvas bind:this={canvas} aria-hidden="true"></canvas>
 {/if}
 
 <style>
-  .confetti {
+  canvas {
     position: fixed;
     inset: 0;
     z-index: 50;
-    overflow: hidden;
+    width: 100%;
+    height: 100%;
     pointer-events: none;
-  }
-  span {
-    position: absolute;
-    top: -14px;
-    opacity: 0;
-    animation: fall linear both;
-  }
-  @keyframes fall {
-    0% { opacity: 1; transform: translate(0, 0) rotate(0) rotateX(0); }
-    75% { opacity: 1; }
-    100% {
-      opacity: 0;
-      transform: translate(var(--drift), 100vh) rotate(var(--turn)) rotateX(var(--tilt));
-    }
   }
 </style>
