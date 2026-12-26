@@ -835,7 +835,7 @@ pub(crate) async fn build_device_time_chart_buckets(
 
     let loaded = parser.load_entries_cached(provider, Some(since));
     let local_entries = &loaded.entries;
-    for entry in local_entries {
+    for entry in local_entries.iter() {
         if !bounds.contains_timestamp(entry.timestamp) {
             continue;
         }
