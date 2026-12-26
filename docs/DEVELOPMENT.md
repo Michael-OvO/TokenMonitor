@@ -162,8 +162,10 @@ Announced Resets (`announced_resets.rs`, off by default) shows the last early re
 Anthropic or Google announced above the Claude and Gemini limits, from
 `claude-reset.com` and `gemini-resets.com` (`/api/v1/status`, CC BY 4.0: keep the
 source link). It shares Reset Watch's client, 10-minute cache time and Retry-After
-handling. A reset shows for 7 days, a `banked` one until `usable_until`. It feeds no
-plan. A reset announced in the last 48 hours, or still to be claimed, is celebrated once
+handling. A reset shows for 7 days, a `banked` one until `usable_until`. The same
+row carries the site's odds of another reset (`forecast`, 7 days; not in its published
+schema, so an unreadable one is only left out), alone when no reset shows. Neither feeds
+a plan. A reset announced in the last 48 hours, or still to be claimed, is celebrated once
 (`ResetCelebration.svelte`): a card with confetti the first time the popover opens after
 it, on any tab. Codex's comes from the forecast's `last_reset_at` when Reset Watch is on.
 `celebratedResets` in the settings holds the last one per provider. Links the popover

@@ -188,7 +188,7 @@ export const zhHans = {
     },
     announcedResets: {
       title: "重置公告",
-      why: "从 claude-reset.com 和 gemini-resets.com 两个第三方网站读取 Anthropic 或 Google 最近一次公布的提前重置，显示在对应限额上方，并附来源链接。有新的重置时撒花通告一次；开启 Codex 重置预测后，Codex 的重置也会通告。",
+      why: "从 claude-reset.com 和 gemini-resets.com 两个第三方网站读取 Anthropic 或 Google 最近一次公布的提前重置，显示在对应限额上方，并附该网站估计的再次重置概率和来源链接。有新的重置时撒花通告一次；开启 Codex 重置预测后，Codex 的重置也会通告。",
       requestCopy: "默认关闭，需在设置中开启。仅在弹窗显示期间请求，每个网站最多每10分钟发起一次 GET 请求；请求会标明来自 TokenMonitor，但不发送任何账号或用量数据。",
     },
     codexResetWatch: {
@@ -345,7 +345,7 @@ export const zhHans = {
     scriptsIsolateHintAfter: "，请改为向子进程传入以下环境变量：",
     announcedResets: "重置公告",
     announcedResetsHint:
-      "在 Claude 和 Gemini 限额上方显示 Anthropic 或 Google 最近一次公布的提前重置，保留7天，需领取的则显示到领取截止；有新的重置时撒花通告一次（开启 Codex 重置预测后也包括 Codex）。数据来自 claude-reset.com 和 gemini-resets.com，显示时最多每10分钟检查一次；不上传任何用量或账号数据。",
+      "在 Claude 和 Gemini 限额上方显示 Anthropic 或 Google 最近一次公布的提前重置，保留7天，需领取的则显示到领取截止，并显示7天内再次重置的概率；有新的重置时撒花通告一次（开启 Codex 重置预测后也包括 Codex）。数据来自 claude-reset.com 和 gemini-resets.com，显示时最多每10分钟检查一次；不上传任何用量或账号数据。",
     codexResetWatch: "Codex 重置预测",
     codexResetWatchHint:
       "参考 codex-reset.com 的24小时/48小时重置预测调整 Codex 每日建议用量（显示时最多每10分钟检查一次，预测不可用或过期时回退至常规计划；仅社区估算，不上传任何用量或账号数据）。",
@@ -586,6 +586,9 @@ export const zhHans = {
     signInTitle: "在浏览器中打开 Claude Code 的登录页，与运行 `claude auth login` 相同；只在桌面应用中使用 Claude Code 时也可用。",
     resetAnnounced: (at) => ["已重置", at],
     resetToClaim: (by) => ["重置待领取", `截止 ${by}`],
+    resetAgain: (days, percent) => `${days}天内再重置 ${percent}%`,
+    resetOdds: (days, percent) => ["重置概率", `${days}天 ${percent}%`],
+    resetOddsTitle: (tracker, days, percent) => `${tracker} 估计${days}天内宣布提前重置的概率为 ${percent}%。这是估计，不是官方公告；每日建议不参考它。`,
     announcedResetTitle: (tracker) => `厂商最近一次公布的提前重置，由第三方网站 ${tracker} 整理，不一定适用于所有套餐。`,
     newReset: (provider) => `${provider} 限额已重置`,
     newResetToClaim: (provider) => `${provider} 有一次重置待领取`,

@@ -536,6 +536,10 @@ export interface Messages {
     signInTitle: string;
     resetAnnounced: (at: string) => string[];
     resetToClaim: (by: string) => string[];
+    /** After a reset's date: the odds of another. */
+    resetAgain: (days: number, percent: number) => string;
+    resetOdds: (days: number, percent: number) => string[];
+    resetOddsTitle: (tracker: string, days: number, percent: number) => string;
     announcedResetTitle: (tracker: string) => string;
     newReset: (provider: string) => string;
     newResetToClaim: (provider: string) => string;
