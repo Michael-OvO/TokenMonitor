@@ -262,7 +262,7 @@ export const en = {
     openCursorToRefresh: "Open Cursor to refresh token",
     claudeDirs: "Claude directories",
     claudeDirsHint:
-      "Claude Code config directories to count besides CLAUDE_CONFIG_DIR or the default ones, such as a second account's. Each one's past usage is added once; removing it keeps what was added.",
+      "Claude Code config directories to count besides CLAUDE_CONFIG_DIR or the default ones, such as a second account's. Each one's past usage is added once; removing it keeps what was added. The 5h view shows each other account's limits under the main one's.",
     claudeDirAdd: "Add directory",
     claudeDirAlias: "Name (optional)",
     claudeDirAliasAria: (path) => `Name for ${path}`,

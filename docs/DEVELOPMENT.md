@@ -150,6 +150,14 @@ whose host key fails verification is left out for an hour, doubling to a day, un
 manual sync, a passing Test or an SSH host change. Results that arrive in the
 background are shown at the next publish.
 
+The Claude meters follow the main config directory. Every other one (Settings → Claude
+directories, or further `CLAUDE_CONFIG_DIR` entries) signed in to another account gets
+its own bars under them (`rate_limits/claude_profiles.rs`), read from the usage response
+in its `.claude.json` while fresh, else by `claude -p /usage` with that directory as
+`CLAUDE_CONFIG_DIR`, at most every 5 minutes and only while the popover shows them.
+Directories sharing an account and organization share its limits, so they show once.
+These readings never reach the tray, the meter samples, plan budgets or estimates.
+
 Codex Reset Watch is an opt-in forecast used by the popover's daily plan. It reads
 `https://codex-reset.com/api/forecast` with an identifying User-Agent, caches requests
 for 10 minutes, and honors longer HTTP 429 Retry-After delays. Concurrent readers
