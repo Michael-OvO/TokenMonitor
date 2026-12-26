@@ -526,11 +526,10 @@ export const en = {
     waitingForBrowser: "Waiting for browser…",
     signInTitle:
       "Opens Claude Code's sign-in in your browser. Same as running `claude auth login`; works when you use Claude Code only from the desktop app.",
-    resetAnnounced: (at) => `Reset announced ${at}`,
-    resetToClaim: (by) => `Reset to claim by ${by}`,
+    resetAnnounced: (at) => ["Reset", at],
+    resetToClaim: (by) => ["Claim reset", `by ${by}`],
     announcedResetTitle: (tracker) => `The last early limit reset the vendor announced, as tracked by ${tracker}, a third party. It may not apply to every plan.`,
-    resetForecast: (p24, p48, confidence) => `Reset: 24h ${p24}%, 48h ${p48}%, ${confidence}`,
-    resetForecastSource: "Data: codex-reset.com",
+    resetForecast: (p24, p48) => ["Reset odds", `24h ${p24}%`, `48h ${p48}%`],
     resetForecastTitle: (p24, p48, observed, confidence) =>
       `Community reset forecast: ${p24}% within 24h, ${p48}% within 48h of ${observed}. Confidence: ${confidence}. An estimate, not an announcement. Daily recommendations account for this forecast; unavailable or expired forecasts use the normal plan.`,
     today: "today",

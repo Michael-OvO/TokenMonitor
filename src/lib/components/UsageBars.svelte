@@ -18,12 +18,12 @@
   import type { AnnouncedReset, CreditsInfo, PlanBudget, ProviderRateLimits, RateLimitWindow, ResetWatch } from "../types/index.js";
   import { settings } from "../stores/settings.js";
   import { invoke } from "@tauri-apps/api/core";
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import { untrack } from "svelte";
   import { budgetAsks, budgetRange, untrackedLabel, untrackedTitle, windowSpan, windowStart, type BudgetAsk } from "../views/planBudget.js";
   import { activeResetForecast, planToday, startOfLocalDay, type DailyPlan } from "../views/dailyQuota.js";
   import { popoverVisible } from "../visibility.js";
   import { fetchRateLimits } from "../stores/rateLimits.js";
+  import ResetBadges from "./ResetBadges.svelte";
   import ResetTimeline from "./ResetTimeline.svelte";
 
   interface Props {
@@ -124,9 +124,10 @@
     return () => { cancelled = true; };
   });
 
-  function announcedResetLabel(reset: AnnouncedReset): string {
+  function announcedResetBadges(reset: AnnouncedReset): string[] {
     const at = new Date(reset.claimBy ?? reset.announcedAt).toLocaleString($tr.time.intlLocale, {
-      month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+      month: "short", day: "numeric",
+      ...(reset.claimBy ? { hour: "numeric", minute: "2-digit" } as const : {}),
     });
     return reset.claimBy ? $tr.rateLimits.resetToClaim(at) : $tr.rateLimits.resetAnnounced(at);
   }
@@ -349,18 +350,23 @@
   {/if}
 
   {#if currentResetWatch}
-    <div class="ub-watch" title={resetWatchTitle(currentResetWatch)}>
-      <span>{$tr.rateLimits.resetForecast(currentResetWatch.resetChance24hPercent, currentResetWatch.resetChance48hPercent, currentResetWatch.confidence)}</span>
-      <a href="https://codex-reset.com/" onclick={(event) => { event.preventDefault(); void openUrl("https://codex-reset.com/").catch(() => {}); }}>{$tr.rateLimits.resetForecastSource}</a>
-    </div>
+    <ResetBadges
+      badges={$tr.rateLimits.resetForecast(currentResetWatch.resetChance24hPercent, currentResetWatch.resetChance48hPercent)}
+      source="codex-reset.com"
+      url="https://codex-reset.com/"
+      title={resetWatchTitle(currentResetWatch)}
+    />
   {/if}
 
   {#if resetTracker && announcedReset}
     {@const { name, url } = resetTracker}
-    <div class="ub-watch" title={$tr.rateLimits.announcedResetTitle(name)}>
-      <span>{announcedResetLabel(announcedReset)}</span>
-      <a href={url} onclick={(event) => { event.preventDefault(); void openUrl(url).catch(() => {}); }}>{name}</a>
-    </div>
+    <ResetBadges
+      badges={announcedResetBadges(announcedReset)}
+      source={name}
+      {url}
+      title={$tr.rateLimits.announcedResetTitle(name)}
+      strong={announcedReset.claimBy !== null}
+    />
   {/if}
 
   {#if notice && viewState === "ready"}
@@ -510,23 +516,6 @@
     padding: 2px 5px;
     border-radius: 3px;
   }
-  .ub-watch {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-    align-self: flex-start;
-    max-width: 100%;
-    white-space: nowrap;
-    margin-bottom: 4px;
-    font: 500 var(--fs-small)/1.4 var(--font-ui);
-    color: var(--t2);
-    background: var(--surface-2);
-    padding: 3px 6px;
-    border-radius: 3px;
-    cursor: help;
-  }
-  .ub-watch span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .ub-watch a { flex-shrink: 0; color: inherit; }
   .ub-row {
     display: flex;
     flex-direction: column;

@@ -174,7 +174,7 @@ planning heuristic, not an inferred exact reset time. The existing daily cap gro
 by `1 + 1.5 * pEarly` and keeps its weekend factor of 0.75; the target never exceeds
 remaining quota. Without a valid forecast, the original even-spread/cap calculation
 applies exactly. Today's consumption reduces what is left to use, not the target.
-The UI shows the source link, both probabilities and confidence. Other providers
+The badges show both probabilities and the source they link to, their tooltip the confidence. Other providers
 and short windows retain their existing calculations.
 
 Rules that keep this working:

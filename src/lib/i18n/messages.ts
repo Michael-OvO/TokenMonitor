@@ -532,11 +532,11 @@ export interface Messages {
     signInToClaude: string;
     waitingForBrowser: string;
     signInTitle: string;
-    resetAnnounced: (at: string) => string;
-    resetToClaim: (by: string) => string;
+    resetAnnounced: (at: string) => string[];
+    resetToClaim: (by: string) => string[];
     announcedResetTitle: (tracker: string) => string;
-    resetForecast: (p24: number, p48: number, confidence: string) => string;
-    resetForecastSource: string;
+    /** Reset badges: the kind of reset, then its facts. */
+    resetForecast: (p24: number, p48: number) => string[];
     resetForecastTitle: (p24: number, p48: number, observed: string, confidence: string) => string;
     today: string;
     /** After today's used share: " of 17%". */
