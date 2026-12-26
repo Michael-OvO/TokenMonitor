@@ -1,40 +1,54 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { burst, CONFETTI_SECONDS, FADE_SECONDS, flight, type Piece } from "../views/confetti.js";
 
-  // One shower of confetti over the whole popover. It takes no clicks, removes
-  // itself, and does not play with reduced motion.
-  const COLORS = ["#D97757", "#E8B06F", "#7FB285", "#6C9BD2", "#B58BC9"];
-  const PIECES = 48;
-  const LONGEST_MS = 3200;
+  // One burst of confetti over the whole popover. It takes no clicks, removes
+  // itself, and does not play with reduced motion. Only transforms and one
+  // opacity animate, so the compositor plays it without the page's help.
+  const PIECES = 90;
 
-  let playing = $state(!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
-  const between = (min: number, max: number) => min + Math.random() * (max - min);
-  const pieces = Array.from({ length: PIECES }, (_, i) => {
-    const round = i % 4 === 0;
-    const width = between(4, 6);
-    return [
-      `left: ${between(0, 100)}%`,
-      `width: ${width}px`,
-      `height: ${round ? width : between(7, 11)}px`,
-      `border-radius: ${round ? "50%" : "1px"}`,
-      `background: ${COLORS[i % COLORS.length]}`,
-      `--drift: ${between(-50, 50)}px`,
-      `--turn: ${between(-540, 540)}deg`,
-      `--tilt: ${between(360, 1080)}deg`,
-      `animation-duration: ${between(1700, 2600)}ms`,
-      `animation-delay: ${between(0, 500)}ms`,
-    ].join("; ");
-  });
+  let layer = $state<HTMLDivElement>();
+  let pieces = $state.raw<Piece[]>(
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+      ? []
+      : burst(window.innerWidth, window.innerHeight, PIECES),
+  );
 
   onMount(() => {
-    const timer = setTimeout(() => { playing = false; }, LONGEST_MS);
-    return () => clearTimeout(timer);
+    if (!layer) return;
+    const height = window.innerHeight;
+    [...layer.children].forEach((el, i) => {
+      const { keyframes, ...timing } = flight(pieces[i], height);
+      el.animate(keyframes, { ...timing, fill: "both" });
+    });
+    const fade = layer.animate([{ opacity: 1 }, { opacity: 0 }], {
+      delay: (CONFETTI_SECONDS - FADE_SECONDS) * 1000,
+      duration: FADE_SECONDS * 1000,
+      fill: "both",
+    });
+    fade.onfinish = () => { pieces = []; };
+    return () => fade.cancel();
   });
 </script>
 
-{#if playing}
-  <div class="confetti" aria-hidden="true">
-    {#each pieces as style, i (i)}<span {style}></span>{/each}
+{#if pieces.length > 0}
+  <div class="confetti" aria-hidden="true" bind:this={layer}>
+    {#each pieces as p, i (i)}
+      <div
+        class="piece {p.shape}"
+        style:width="{p.width}px"
+        style:height="{p.height}px"
+        style:margin="{-p.height / 2}px 0 0 {-p.width / 2}px"
+        style:--front={p.colors[0]}
+        style:--back={p.colors[1]}
+      >
+        {#if p.shape === "ribbon"}
+          <svg viewBox="0 0 10 30" fill="none" stroke-width="2.6" stroke-linecap="round">
+            <path stroke={p.colors[i % 2]} d="M5 2 C11 6 11 8 5 11 S-1 16 5 20 S11 25 5 28" />
+          </svg>
+        {/if}
+      </div>
+    {/each}
   </div>
 {/if}
 
@@ -46,18 +60,32 @@
     overflow: hidden;
     pointer-events: none;
   }
-  span {
+  .piece {
     position: absolute;
-    top: -14px;
-    opacity: 0;
-    animation: fall linear both;
+    top: 0;
+    left: 0;
+    will-change: transform;
   }
-  @keyframes fall {
-    0% { opacity: 1; transform: translate(0, 0) rotate(0) rotateX(0); }
-    75% { opacity: 1; }
-    100% {
-      opacity: 0;
-      transform: translate(var(--drift), 100vh) rotate(var(--turn)) rotateX(var(--tilt));
-    }
+  /* Two sides: the darker back lies just behind the front, so whichever faces
+     the viewer covers the other as the paper turns. */
+  .paper,
+  .dot {
+    transform-style: preserve-3d;
+    background: linear-gradient(135deg, color-mix(in srgb, var(--front) 72%, white), var(--front) 60%);
+  }
+  .paper::after,
+  .dot::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: var(--back);
+    transform: translateZ(-0.5px);
+  }
+  .dot { border-radius: 50%; }
+  svg {
+    display: block;
+    width: 100%;
+    height: 100%;
   }
 </style>
