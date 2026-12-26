@@ -97,6 +97,12 @@
     return () => { cancelled = true; };
   });
 
+  // The tray dot turns gray once its forecast has been on screen.
+  $effect(() => {
+    if (!$popoverVisible || !$settings.codexResetDot || !currentResetWatch) return;
+    invoke("codex_reset_forecast_seen").catch(() => {});
+  });
+
   function resetWatchTitle(w: ResetWatch): string {
     const observed = new Date(w.observedAt).toLocaleString($tr.time.intlLocale);
     return $tr.rateLimits.resetForecastTitle(w.resetChance24hPercent, w.resetChance48hPercent, observed, w.confidence);

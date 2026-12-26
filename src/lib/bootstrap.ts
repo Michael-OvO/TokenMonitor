@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { activePeriod, activeProvider } from "./stores/usage.js";
-import { applyGlass, applyTheme, detectedProviders, hideUndetectedTabs, resolveVisibleProvider, updateSetting, type Settings } from "./stores/settings.js";
+import { applyGlass, applyTheme, codexResetDotOn, detectedProviders, hideUndetectedTabs, resolveVisibleProvider, updateSetting, type Settings } from "./stores/settings.js";
 import { applyLanguage } from "./i18n/locale.js";
 import { syncTrayConfig } from "./tray/sync.js";
 import { effectiveIntegrationIds } from "./providerMetadata.js";
@@ -186,6 +186,7 @@ export async function initializeRuntimeFromSettings(
     invokeFn("set_refresh_interval", { interval: saved.refreshInterval }),
     invokeFn("set_period_config", { weekStart: saved.weekStart, rolling: saved.rollingPeriods }),
     invokeFn("set_rate_limits_enabled", { enabled: saved.rateLimitsEnabled }),
+    invokeFn("set_codex_reset_dot", { enabled: codexResetDotOn(saved) }),
     invokeFn("set_enabled_integrations", {
       ids: effectiveIntegrationIds(hideUndetectedTabs(saved.headerTabs, detected)),
     }),

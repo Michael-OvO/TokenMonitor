@@ -97,6 +97,8 @@ struct CachedForecast {
     forecast: Option<ResetWatch>,
 }
 
+/// The current forecast, for the popover and, with the tray dot on, for each
+/// refresh. Both share the cache.
 #[tauri::command]
 pub async fn get_codex_reset_watch() -> Option<ResetWatch> {
     static CACHE: Mutex<Option<CachedForecast>> = Mutex::const_new(None);
@@ -115,6 +117,9 @@ pub async fn get_codex_reset_watch() -> Option<ResetWatch> {
             tracing::debug!("codex reset forecast unavailable: {error}");
             (None, CACHE_TTL)
         });
+    if let Some(forecast) = &forecast {
+        crate::reset_dot::observe_forecast(forecast);
+    }
     *cache = Some(CachedForecast {
         fetched_at: Instant::now(),
         retry_after,

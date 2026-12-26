@@ -138,6 +138,7 @@ describe("loadSettings", () => {
       weekStart: "mon",
       rollingPeriods: false,
       codexResetWatch: false,
+      codexResetDot: false,
       dailyQuotaCapPercent: 25,
       showProjects: true,
       showDailyPlan: true,
@@ -213,6 +214,7 @@ describe("loadSettings", () => {
       weekStart: "mon",
       rollingPeriods: false,
       codexResetWatch: false,
+      codexResetDot: false,
       dailyQuotaCapPercent: 25,
       showProjects: true,
       showDailyPlan: true,
@@ -606,6 +608,18 @@ describe("updateSetting", () => {
     release();
     await Promise.all([first, second]);
     expect(sent).toEqual([[{ path: "/a" }], [{ path: "/b" }]]);
+  });
+
+  it("sends the tray dot as on only while the reset watch is on too", async () => {
+    mockInvoke.mockResolvedValue(undefined);
+    const { settings, updateSetting } = await loadSettingsModule();
+    mockInvoke.mockClear();
+    await updateSetting("codexResetDot", true);
+    await updateSetting("codexResetWatch", true);
+    await updateSetting("codexResetWatch", false);
+    const sent = mockInvoke.mock.calls.filter((call) => call[0] === "set_codex_reset_dot");
+    expect(sent.map((call) => call[1])).toEqual([{ enabled: false }, { enabled: true }, { enabled: false }]);
+    expect(get(settings).codexResetDot).toBe(true);
   });
 
   it("updates the store, persists the merged payload, and applies currency changes immediately", async () => {

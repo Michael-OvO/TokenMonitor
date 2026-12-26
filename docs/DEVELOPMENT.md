@@ -158,6 +158,14 @@ network errors and HTTP errors produce no forecast; both backend and frontend
 expire predictions. The visible popover rechecks through its existing 30-second
 timer, including when normal usage refresh is off. No account or usage data is sent.
 
+Its Tray Dot (`reset_dot.rs`, off by default) also checks the forecast at each refresh,
+through the same 10-minute cache. A 48h chance of 50% or more draws a red dot, gray once
+the popover has shown the forecast. It goes when the chance falls below 40%, when no
+current forecast is available, or when Codex's longest meter drops by 5 points or more
+before its reset time; after such a reset it stays away until the forecast has fallen.
+A redeemed usage-limit reset looks the same and clears it too. The phase is kept in
+`<app data>/codex-reset-dot.json`.
+
 The daily plan uses the quota remaining at the start of the day (or window) and
 three scenarios: reset by 24h, between 24h and 48h, or at the official reset. Their
 weights are `p24`, `p48 - p24`, and `1 - p48`; the first two use the ends of those
