@@ -1,5 +1,51 @@
 # CHANGELOG
 
+## v0.26.0 — Far lighter in the background, limits per Claude account, Claude and Gemini resets / 后台占用大幅降低、Claude 多账号限额、Claude 与 Gemini 重置公告
+
+### English
+
+#### Added
+- **Limits for each Claude account**: with more than one Claude directory (Settings → Integrations → Claude directories, or `CLAUDE_CONFIG_DIR`), the 5h view shows each other account's own bars and reset times under the main one's. Directories signed in to the same account show once. The tray, float ball and budgets stay with the main account (#80, asked for by zzy-swimming in #48)
+- **Announced Resets**: a new switch in Settings → Integrations, off by default. The Claude and Gemini limits show the last early reset the vendor announced and the estimated odds of another within 7 days; a reset you have to claim shows its deadline. Data from claude-reset.com and gemini-resets.com; no usage or account data is sent (#79, #83, suggested by legitimate-apps in #77)
+- **A new reset is celebrated once**: the first time the popover opens after one, a card says which limits were reset, with a short burst of paper confetti. For Claude and Gemini with Announced Resets on, and for Codex with Codex Reset Watch on. No confetti with reduced motion (#79, #82)
+- **Tray Dot for Codex resets**: a new switch under Codex Reset Watch, off by default. A red dot on the tray icon means a reset within 48 hours is likely; it turns gray once you have opened the popover, and goes after the reset (#78, suggested by XFSeven7 in #73)
+- **Cost or tokens in the breakdown**: the `$` / `T` switch on the chart now also applies to Agents, Projects, Profiles and Devices (thanks zzy-swimming, #71)
+
+#### Performance
+- **Far less CPU and memory with large, active logs**: a log being written is now read from where the last refresh stopped instead of from the start, and rows of quiet logs leave memory once counted. On one machine with a 3.3 GB live log, refreshing every 30 s: CPU time from 8.5 s to 0.45 s per minute, idle memory from 923 MB to 257 MB. Memory still peaks while logs are first read at launch (#81)
+
+#### Changed
+- Codex Reset Watch shows its odds as small badges instead of a gray line (#79)
+
+#### Fixed
+- **Antigravity CLI usage** (`agy`) was not counted under Gemini. New usage is; hours already archived keep their totals (thanks zzy-swimming, #72)
+- **Claude directories**: a renamed or symlinked directory is no longer counted a second time, and one that could not be read is picked up once it can be. Hours already counted twice are not corrected (#74)
+- **Remote devices in Agents**: token totals and shares now include them (#75)
+- **When clocks go back**, usage archived in the repeated hour no longer moves to the current time (thanks zzy-swimming, #76)
+- The source link of Codex Reset Watch did not open (#79)
+
+### 中文
+
+#### 新增
+- **每个 Claude 账号各自的限额**：配置了多个 Claude 目录时（设置 → 集成 → Claude 目录，或 `CLAUDE_CONFIG_DIR`），5 小时视图会在主账号下方显示其他账号各自的限额和重置时间。登录同一账号的多个目录只显示一次。托盘、悬浮球和预算仍以主账号为准（#80，由 zzy-swimming 在 #48 提出）
+- **重置公告**：设置 → 集成 中新增开关，默认关闭。开启后，Claude 和 Gemini 限额上方会显示厂商最近一次公布的提前重置，以及 7 天内再次重置的估计概率；需要领取的重置会显示截止时间。数据来自 claude-reset.com 和 gemini-resets.com，不上传任何用量或账号数据（#79、#83，由 legitimate-apps 在 #77 建议）
+- **新的重置撒花通告一次**：重置后第一次打开弹窗时，会有一张卡片说明哪家的限额已重置，并撒一次纸花。Claude 和 Gemini 需开启 重置公告，Codex 需开启 Codex 重置预测；系统开启减弱动态效果时不撒花（#79、#82）
+- **Codex 重置的托盘圆点**：Codex 重置预测 下新增 托盘圆点 开关，默认关闭。托盘图标上的红点表示 48 小时内很可能重置；打开弹窗看过后变灰，重置后消失（#78，由 XFSeven7 在 #73 建议）
+- **明细可切换费用或 token**：图表上的 `$` / `T` 开关现在也作用于代理、项目、账号和设备（感谢 zzy-swimming，#71）
+
+#### 性能
+- **日志很大且持续写入时，CPU 和内存占用大幅降低**：正在写入的日志改为从上次读到的位置继续，不再每次从头读；不再变化的日志统计完后不再占用内存。在一台有 3.3 GB 活跃日志、每 30 秒刷新的机器上，每分钟 CPU 时间从 8.5 秒降到 0.45 秒，空闲内存从 923 MB 降到 257 MB。启动时首次读取日志仍会有短暂的内存高峰（#81）
+
+#### 变更
+- Codex 重置预测的概率改用小徽章显示，不再是一行灰字（#79）
+
+#### 修复
+- **Antigravity CLI 用量**（`agy`）此前没有计入 Gemini，现在新的用量会计入；已归档的小时保持原有数值（感谢 zzy-swimming，#72）
+- **Claude 目录**：目录改名或通过符号链接访问时不再重复计入；曾经无法读取的目录，恢复后会补入。此前已重复计入的小时不会更正（#74）
+- **代理中的远程设备**：token 总数和占比现在包含远程设备（#75）
+- **时钟回拨时**，重复的那一小时的归档用量不再被算到当前时间（感谢 zzy-swimming，#76）
+- Codex 重置预测的来源链接此前点不开，现已修复（#79）
+
 ## v0.25.0 — Native-feeling macOS popover, Claude profiles and directories / 原生质感的 macOS 弹窗、Claude 多账号与目录
 
 ### English
