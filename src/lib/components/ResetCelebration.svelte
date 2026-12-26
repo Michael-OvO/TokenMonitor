@@ -6,7 +6,7 @@
   import { settings, updateSetting } from "../stores/settings.js";
   import { RESET_TRACKERS, resetToCelebrate, type NewReset, type ResetProvider } from "../views/resetTrackers.js";
   import { popoverVisible } from "../visibility.js";
-  import type { AnnouncedReset } from "../types/index.js";
+  import type { ResetStatus } from "../types/index.js";
   import Confetti from "./Confetti.svelte";
   import ProviderLogo from "./ProviderLogo.svelte";
 
@@ -35,8 +35,8 @@
     let cancelled = false;
     void Promise.all(
       from.map((provider) =>
-        invoke<AnnouncedReset | null>("get_announced_reset", { provider })
-          .then((reset) => (reset ? [{ ...reset, provider }] : []))
+        invoke<ResetStatus>("get_reset_status", { provider })
+          .then(({ reset }) => (reset ? [{ ...reset, provider }] : []))
           .catch(() => []),
       ),
     ).then((found) => {

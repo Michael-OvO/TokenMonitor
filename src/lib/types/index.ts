@@ -308,6 +308,13 @@ export interface AnnouncedReset {
   claimBy: string | null;
 }
 
+/** A provider's last announced reset, while worth showing, and the tracker's
+ * odds of another within `days`. */
+export interface ResetStatus {
+  reset: AnnouncedReset | null;
+  odds: { percent: number; days: number } | null;
+}
+
 export interface ResetWatch {
   resetChance24hPercent: number;
   resetChance48hPercent: number;

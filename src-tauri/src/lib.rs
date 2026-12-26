@@ -528,7 +528,7 @@ pub fn run() {
             usage::claude_otel_setup::disable_claude_otel,
             usage::claude_otel_setup::check_claude_otel,
             plan_budget::get_meter_reading_at,
-            announced_resets::get_announced_reset,
+            announced_resets::get_reset_status,
             reset_watch::get_codex_reset_watch,
             reset_dot::set_codex_reset_dot,
             reset_dot::codex_reset_forecast_seen,

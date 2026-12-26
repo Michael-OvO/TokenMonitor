@@ -15,13 +15,13 @@
     rateLimitWindowResetLabel,
     resetTimelineLayout,
   } from "../views/rateLimits.js";
-  import type { AnnouncedReset, CreditsInfo, PlanBudget, ProviderRateLimits, RateLimitWindow, ResetWatch } from "../types/index.js";
+  import type { CreditsInfo, PlanBudget, ProviderRateLimits, RateLimitWindow, ResetStatus, ResetWatch } from "../types/index.js";
   import { settings } from "../stores/settings.js";
   import { invoke } from "@tauri-apps/api/core";
   import { untrack } from "svelte";
   import { budgetAsks, budgetRange, untrackedLabel, untrackedTitle, windowSpan, windowStart, type BudgetAsk } from "../views/planBudget.js";
   import { activeResetForecast, planToday, startOfLocalDay, type DailyPlan } from "../views/dailyQuota.js";
-  import { RESET_TRACKERS } from "../views/resetTrackers.js";
+  import { RESET_TRACKERS, resetStatusBadges, resetStatusTitle } from "../views/resetTrackers.js";
   import { popoverVisible } from "../visibility.js";
   import { fetchRateLimits } from "../stores/rateLimits.js";
   import ResetBadges from "./ResetBadges.svelte";
@@ -109,35 +109,28 @@
     return $tr.rateLimits.resetForecastTitle(w.resetChance24hPercent, w.resetChance48hPercent, observed, w.confidence);
   }
 
-  // The last reset the vendor announced: why a meter may be back at zero early.
+  // The last reset the vendor announced: why a meter may be back at zero early,
+  // and the odds of another.
   let resetTracker = $derived.by(() => {
     const { provider } = rateLimits;
     const tracked = provider === "claude" || provider === "gemini";
     return $settings.announcedResets && tracked ? RESET_TRACKERS[provider] : undefined;
   });
-  let announcedReset = $state<AnnouncedReset | null>(null);
+  let resetStatus = $state<ResetStatus | null>(null);
   $effect(() => {
     const provider = rateLimits.provider;
     void refreshTick;
     if (!resetTracker) {
-      announcedReset = null;
+      resetStatus = null;
       return;
     }
     if (!$popoverVisible) return;
     let cancelled = false;
-    invoke<AnnouncedReset | null>("get_announced_reset", { provider })
-      .then((reset) => { if (!cancelled) announcedReset = reset; })
-      .catch(() => { if (!cancelled) announcedReset = null; });
+    invoke<ResetStatus>("get_reset_status", { provider })
+      .then((status) => { if (!cancelled) resetStatus = status; })
+      .catch(() => { if (!cancelled) resetStatus = null; });
     return () => { cancelled = true; };
   });
-
-  function announcedResetBadges(reset: AnnouncedReset): string[] {
-    const at = new Date(reset.claimBy ?? reset.announcedAt).toLocaleString($tr.time.intlLocale, {
-      month: "short", day: "numeric",
-      ...(reset.claimBy ? { hour: "numeric", minute: "2-digit" } as const : {}),
-    });
-    return reset.claimBy ? $tr.rateLimits.resetToClaim(at) : $tr.rateLimits.resetAnnounced(at);
-  }
 
   function budgetFor(w: RateLimitWindow): PlanBudget | undefined {
     return budgets[budgetKey(rateLimits.provider, w.windowId)];
@@ -365,14 +358,14 @@
     />
   {/if}
 
-  {#if resetTracker && announcedReset}
+  {#if resetTracker && resetStatus && (resetStatus.reset || resetStatus.odds)}
     {@const { name, url } = resetTracker}
     <ResetBadges
-      badges={announcedResetBadges(announcedReset)}
+      badges={resetStatusBadges(resetStatus, $tr)}
       source={name}
       {url}
-      title={$tr.rateLimits.announcedResetTitle(name)}
-      strong={announcedReset.claimBy !== null}
+      title={resetStatusTitle(resetStatus, name, $tr)}
+      strong={!!resetStatus.reset?.claimBy}
     />
   {/if}
 

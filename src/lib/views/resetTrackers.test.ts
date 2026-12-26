@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { resetToCelebrate, type NewReset } from "./resetTrackers.js";
+import { en } from "../i18n/en.js";
+import { zhHans } from "../i18n/zh-Hans.js";
+import { resetStatusBadges, resetStatusTitle, resetToCelebrate, type NewReset } from "./resetTrackers.js";
 
 const NOW = Date.parse("2026-12-26T06:00:00Z");
 const reset = (provider: NewReset["provider"], announcedAt: string, claimBy: string | null = null): NewReset =>
@@ -32,5 +34,30 @@ describe("resetToCelebrate", () => {
 
   it("celebrates again when the saved time cannot be read", () => {
     expect(resetToCelebrate([codex], { codex: "?" }, NOW)).toBe(codex);
+  });
+});
+
+describe("resetStatusBadges", () => {
+  const odds = { percent: 49, days: 7 };
+  const announced = { announcedAt: "2026-12-24T12:00:00Z", claimBy: null };
+  const banked = { announcedAt: "2026-12-21T19:00:00Z", claimBy: "2026-12-27T12:00:00Z" };
+
+  it("puts the reset and the odds of another in one row", () => {
+    expect(resetStatusBadges({ reset: announced, odds }, en)).toEqual(["Reset", "Dec 24", "49% again in 7d"]);
+    expect(resetStatusBadges({ reset: announced, odds }, zhHans)).toEqual(["已重置", "12月24日", "7天内再重置 49%"]);
+  });
+
+  it("shows whichever of the two there is", () => {
+    expect(resetStatusBadges({ reset: null, odds }, en)).toEqual(["Reset odds", "7d 49%"]);
+    expect(resetStatusBadges({ reset: announced, odds: null }, en)).toEqual(["Reset", "Dec 24"]);
+    expect(resetStatusBadges({ reset: null, odds: null }, en)).toEqual([]);
+  });
+
+  it("leaves the odds out beside a reset still to be claimed", () => {
+    const status = { reset: banked, odds };
+    expect(resetStatusBadges(status, en)[0]).toBe("Claim reset");
+    expect(resetStatusBadges(status, en)).toHaveLength(2);
+    expect(resetStatusTitle(status, "Claude Reset", en)).not.toContain("49%");
+    expect(resetStatusTitle({ reset: null, odds }, "Claude Reset", en)).toContain("49%");
   });
 });

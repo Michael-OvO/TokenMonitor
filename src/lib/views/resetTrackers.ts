@@ -1,4 +1,5 @@
-import type { AnnouncedReset } from "../types/index.js";
+import type { Messages } from "../i18n/messages.js";
+import type { AnnouncedReset, ResetStatus } from "../types/index.js";
 
 /** The third-party site each provider's announced resets come from. */
 export const RESET_TRACKERS = {
@@ -8,6 +9,28 @@ export const RESET_TRACKERS = {
 } as const;
 
 export type ResetProvider = keyof typeof RESET_TRACKERS;
+
+/** The row above the limits: the reset, then the odds of another. A reset still
+ * to be claimed stands alone, so its deadline is the one thing to read. */
+export function resetStatusBadges({ reset, odds }: ResetStatus, tr: Messages): string[] {
+  const at = (iso: string, time?: Intl.DateTimeFormatOptions) =>
+    new Date(iso).toLocaleString(tr.time.intlLocale, { month: "short", day: "numeric", ...time });
+  if (reset?.claimBy) {
+    return tr.rateLimits.resetToClaim(at(reset.claimBy, { hour: "numeric", minute: "2-digit" }));
+  }
+  if (reset) {
+    const again = odds ? [tr.rateLimits.resetAgain(odds.days, odds.percent)] : [];
+    return [...tr.rateLimits.resetAnnounced(at(reset.announcedAt)), ...again];
+  }
+  return odds ? tr.rateLimits.resetOdds(odds.days, odds.percent) : [];
+}
+
+export function resetStatusTitle({ reset, odds }: ResetStatus, tracker: string, tr: Messages): string {
+  return [
+    reset && tr.rateLimits.announcedResetTitle(tracker),
+    odds && !reset?.claimBy && tr.rateLimits.resetOddsTitle(tracker, odds.days, odds.percent),
+  ].filter(Boolean).join("\n");
+}
 
 /** An older reset is not news any more; its badge still explains the meter. */
 const NEWS_MS = 48 * 3600_000;
