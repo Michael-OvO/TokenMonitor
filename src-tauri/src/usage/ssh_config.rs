@@ -92,15 +92,54 @@ fn parse_ssh_config_inner(
     hosts: &mut Vec<SshHostEntry>,
     depth: u8,
 ) {
+    let mut blocks = Vec::new();
+    parse_ssh_config_blocks(content, config_path, home, &mut blocks, depth);
+    resolve_ssh_blocks(&blocks, home, hosts);
+}
+
+/// One `Host` block, or the global section before the first `Host` line
+/// (empty `aliases`), with the directives written under it.
+struct SshBlock {
+    aliases: Vec<String>,
+    directives: HashMap<String, String>,
+}
+
+fn parse_ssh_config_blocks(
+    content: &str,
+    config_path: &Path,
+    home: &Path,
+    blocks: &mut Vec<SshBlock>,
+    depth: u8,
+) {
     if depth > 5 {
         return; // Guard against Include loops
     }
 
     let config_dir = config_path.parent().unwrap_or(Path::new("."));
 
-    // Accumulate directives for the current Host block.
+    // Accumulate directives for the current block. Blocks are kept in file
+    // order (an Include splices its blocks in where it appears) because SSH
+    // config resolves each directive by first match across every block that
+    // applies to a host: the global section, wildcard `Host` patterns, and
+    // repeated blocks for the same alias all contribute.
     let mut current_aliases: Vec<String> = Vec::new();
     let mut directives: HashMap<String, String> = HashMap::new();
+    let mut in_match_block = false;
+
+    // A macro rather than a closure: it mutates both accumulators.
+    macro_rules! flush_block {
+        () => {
+            if !current_aliases.is_empty() || !directives.is_empty() {
+                blocks.push(SshBlock {
+                    aliases: std::mem::take(&mut current_aliases),
+                    directives: std::mem::take(&mut directives),
+                });
+            } else {
+                current_aliases.clear();
+                directives.clear();
+            }
+        };
+    }
 
     for raw_line in content.lines() {
         let line = raw_line.trim();
@@ -119,10 +158,8 @@ fn parse_ssh_config_inner(
 
         // Handle Include before anything else.
         if keyword_lower == "include" {
-            // Flush any in-progress host block.
-            flush_host_block(&current_aliases, &directives, home, hosts);
-            current_aliases.clear();
-            directives.clear();
+            flush_block!();
+            in_match_block = false;
 
             // Resolve Include path (expand ~ and globs).
             let patterns = resolve_include_path(value, config_dir, home);
@@ -130,7 +167,7 @@ fn parse_ssh_config_inner(
                 if let Ok(entries) = glob_paths(&pattern) {
                     for path in entries {
                         if let Ok(inc_content) = std::fs::read_to_string(&path) {
-                            parse_ssh_config_inner(&inc_content, &path, home, hosts, depth + 1);
+                            parse_ssh_config_blocks(&inc_content, &path, home, blocks, depth + 1);
                         }
                     }
                 }
@@ -139,9 +176,8 @@ fn parse_ssh_config_inner(
         }
 
         if keyword_lower == "host" {
-            // Flush previous host block.
-            flush_host_block(&current_aliases, &directives, home, hosts);
-            directives.clear();
+            flush_block!();
+            in_match_block = false;
 
             // Parse all aliases on this Host line.
             current_aliases = value.split_whitespace().map(String::from).collect();
@@ -149,60 +185,97 @@ fn parse_ssh_config_inner(
         }
 
         if keyword_lower == "match" {
-            // Flush previous host block; skip Match blocks entirely.
-            flush_host_block(&current_aliases, &directives, home, hosts);
-            current_aliases.clear();
-            directives.clear();
+            // Flush previous block; skip Match blocks entirely.
+            flush_block!();
+            in_match_block = true;
             continue;
         }
 
-        // Store directives for the current host block.
+        if in_match_block {
+            continue;
+        }
+
+        // Store directives for the current block.
         // SSH config uses first-match semantics, so don't overwrite.
         directives
             .entry(keyword_lower)
             .or_insert_with(|| value.to_string());
     }
 
-    // Flush the last host block.
-    flush_host_block(&current_aliases, &directives, home, hosts);
+    // Flush the last block.
+    flush_block!();
 }
 
-/// Flush accumulated directives into concrete SshHostEntry items.
-fn flush_host_block(
-    aliases: &[String],
-    directives: &HashMap<String, String>,
-    home: &Path,
-    hosts: &mut Vec<SshHostEntry>,
-) {
+/// Whether a `Host` block's patterns apply to a concrete alias: at least
+/// one positive pattern matches and no negated pattern does.
+fn block_applies_to(aliases: &[String], alias: &str) -> bool {
+    let mut positive = false;
+    for pattern in aliases {
+        if let Some(negated) = pattern.strip_prefix('!') {
+            if glob_match(alias, negated) {
+                return false;
+            }
+        } else if glob_match(alias, pattern) {
+            positive = true;
+        }
+    }
+    positive
+}
+
+/// Turn the parsed blocks into concrete hosts. Each directive takes the
+/// first value from the blocks that apply to the alias, in file order, so
+/// global defaults, a `Host *` block, and a repeated block for the same
+/// alias fill in whatever an earlier block left unset.
+fn resolve_ssh_blocks(blocks: &[SshBlock], home: &Path, hosts: &mut Vec<SshHostEntry>) {
+    // Concrete aliases in first-appearance order; wildcard and negated
+    // patterns are not hosts of their own.
+    let mut aliases: Vec<&str> = Vec::new();
+    for block in blocks {
+        for alias in &block.aliases {
+            if alias.contains('*') || alias.contains('?') || alias.starts_with('!') {
+                continue;
+            }
+            if !aliases.contains(&alias.as_str()) {
+                aliases.push(alias);
+            }
+        }
+    }
+
     for alias in aliases {
-        // Skip wildcard and negated patterns.
-        if alias.contains('*') || alias.contains('?') || alias.starts_with('!') {
+        // Skip if this alias was already discovered (first match wins).
+        if hosts.iter().any(|h| h.alias == alias) {
             continue;
+        }
+
+        let mut directives: HashMap<&str, &str> = HashMap::new();
+        for block in blocks {
+            if !block.aliases.is_empty() && !block_applies_to(&block.aliases, alias) {
+                continue;
+            }
+            for (keyword, value) in &block.directives {
+                directives.entry(keyword.as_str()).or_insert(value.as_str());
+            }
         }
 
         let hostname = directives
             .get("hostname")
-            .cloned()
-            .unwrap_or_else(|| alias.clone());
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| alias.to_string());
 
-        let user = directives.get("user").cloned();
+        let user = directives.get("user").map(|value| value.to_string());
 
         let port = directives
             .get("port")
             .and_then(|p| p.parse::<u16>().ok())
+            .filter(|p| *p > 0)
             .unwrap_or(22);
 
         let identity_file = directives
             .get("identityfile")
             .map(|p| expand_tilde(p, home));
 
-        // Skip if this alias was already discovered (first match wins).
-        if hosts.iter().any(|h| h.alias == *alias) {
-            continue;
-        }
-
         hosts.push(SshHostEntry {
-            alias: alias.clone(),
+            alias: alias.to_string(),
             hostname,
             user,
             port,
@@ -308,6 +381,12 @@ fn matches_simple_glob(name: &str, pattern: &str) -> bool {
     if pattern == "*" {
         return !name.starts_with('.');
     }
+    glob_match(name, pattern)
+}
+
+/// Match a name against a simple glob pattern (only `*` and `?`), with no
+/// dotfile rule: `Host *` applies to every alias.
+fn glob_match(name: &str, pattern: &str) -> bool {
 
     let name_bytes = name.as_bytes();
     let pattern_bytes = pattern.as_bytes();
@@ -492,6 +571,59 @@ Host myhost
         assert_eq!(hosts.len(), 1);
         assert_eq!(hosts[0].hostname, "first.example.com");
         assert_eq!(hosts[0].port, 2222);
+    }
+
+    #[test]
+    fn global_and_wildcard_defaults_fill_unset_directives() {
+        let content = "User alice
+Port 2222
+
+Host foo
+    HostName foo.example.com
+
+Host bar
+    HostName bar.example.com
+    User bob
+
+Host *
+    IdentityFile ~/.ssh/id_shared
+";
+        let home = PathBuf::from("/home/test");
+        let config_path = home.join(".ssh/config");
+        let mut hosts = Vec::new();
+        parse_ssh_config_inner(content, &config_path, &home, &mut hosts, 0);
+
+        assert_eq!(hosts.len(), 2);
+        assert_eq!(hosts[0].user.as_deref(), Some("alice"));
+        assert_eq!(hosts[0].port, 2222);
+        assert_eq!(
+            hosts[0].identity_file,
+            Some(PathBuf::from("/home/test/.ssh/id_shared"))
+        );
+        // The host's own User wins over the global default (first match).
+        assert_eq!(hosts[1].user.as_deref(), Some("bob"));
+        assert_eq!(hosts[1].port, 2222);
+    }
+
+    #[test]
+    fn repeated_block_fills_directives_the_first_block_left_unset() {
+        let content = "Host myhost
+    HostName first.example.com
+
+Host myhost
+    HostName second.example.com
+    User carol
+    Port 3333
+";
+        let home = PathBuf::from("/tmp");
+        let config_path = PathBuf::from("/tmp/.ssh/config");
+        let mut hosts = Vec::new();
+        parse_ssh_config_inner(content, &config_path, &home, &mut hosts, 0);
+
+        assert_eq!(hosts.len(), 1);
+        assert_eq!(hosts[0].hostname, "first.example.com");
+        assert_eq!(hosts[0].user.as_deref(), Some("carol"));
+        assert_eq!(hosts[0].port, 3333);
     }
 }
 
